@@ -75,6 +75,29 @@
   .badge.del { top: 4px; left: 4px; }
   .badge.vid { bottom: 4px; left: 4px; }
   .badge.yr { bottom: 4px; right: 4px; }
+  .badge.bag { bottom: 4px; right: 4px; }
+  .grid.cols-1 { grid-template-columns: 1fr; }
+  .grid.cols-2 { grid-template-columns: repeat(2, 1fr); }
+  .grid.cols-3 { grid-template-columns: repeat(3, 1fr); }
+  .grid.cols-4 { grid-template-columns: repeat(4, 1fr); }
+  .resultbar { flex-wrap: wrap; }
+  .resultbar .spacer { flex: 1; }
+  .colpick { display: inline-flex; }
+  .colpick button { min-width: 40px; border-radius: 0; margin-left: -1px; }
+  .colpick button:first-child { border-radius: 8px 0 0 8px; }
+  .colpick button:last-child { border-radius: 0 8px 8px 0; }
+  .colpick button.on, .bag-actions button.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  .selbar { position: sticky; top: -12px; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    padding: 8px 0; background: var(--bg); }
+  .bag-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+  #view-bag h2 { margin: 0; font-size: 18px; }
+  .tile.sel { outline: 3px solid var(--accent); outline-offset: -3px; }
+  .tile.sel::after { content: "✓"; position: absolute; top: 4px; left: 4px; width: 24px; height: 24px; border-radius: 50%;
+    background: var(--accent); color: var(--accent-fg); display: grid; place-items: center; font-size: 15px; }
+  #bagbtn { white-space: nowrap; padding-left: 8px; padding-right: 8px; }
+  #bagbtn.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  #viewer .top #v-bag.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  .chip.album { background: #4a3a2c; color: #f6ece2; }
   #viewer { position: fixed; inset: 0; z-index: 20; background: #000; color: #eee; display: flex; flex-direction: column; }
   #viewer .top { display: flex; align-items: center; gap: 8px; padding: 8px 12px; padding-top: max(8px, env(safe-area-inset-top)); }
   #viewer .top button, #viewer .actions button { background: #222; border-color: #333; color: #eee; }
@@ -124,6 +147,7 @@
       <button data-view="search">Search</button>
       <button data-view="settings" id="gear" aria-label="Settings">⚙</button>
     </nav>
+    <button id="bagbtn" title="Bag: photos picked for a batch change">👜 <span id="bagcount">0</span></button>
     <button id="sync" title="Labels saved">✓</button>
   </header>
   <main>
@@ -156,6 +180,7 @@
           <option value="date">Date set by hand</option>
           <option value="place">With a place</option>
           <option value="tagged">Tagged</option>
+          <option value="albumed">In an album</option>
           <option value="none">No labels</option>
         </select>
         <select name="ev">
@@ -165,6 +190,7 @@
           <option value="folderonly">Date from the folder only</option>
         </select>
         <select name="tag"></select>
+        <select name="lab"></select>
         <input name="place" placeholder="Place contains">
         <select name="pat"></select>
         <select name="dev"></select>
@@ -176,8 +202,28 @@
         <label class="check"><input type="checkbox" name="showdel"> Show 🗑 marked to delete</label>
         <div class="row"><button type="submit" class="primary">Search</button><button type="reset">Clear</button></div>
       </form>
-      <div class="resultbar"><span id="result-count" class="muted"></span><button id="resample" hidden>New sample</button></div>
+      <div class="resultbar"><span id="result-count" class="muted"></span><button id="resample" hidden>New sample</button>
+        <span class="spacer"></span><button data-select="grid">Select</button><span class="colpick"></span></div>
+      <div class="selbar" id="sel-grid" hidden></div>
       <div id="grid" class="grid"></div>
+    </section>
+
+    <section id="view-bag" class="view" hidden>
+      <h2 id="bag-title">Bag</h2>
+      <p class="muted small">Photos picked for a batch change (kept on this phone). Add them from Search
+        (Select) or from the 👜 button while viewing a photo.</p>
+      <div class="bag-actions">
+        <button data-batch="tag" data-on="1">+ Tag all</button>
+        <button data-batch="tag" data-on="0">− Remove a tag</button>
+        <button data-batch="album" data-on="1">+ Add all to album</button>
+        <button data-batch="album" data-on="0">− Remove from album</button>
+        <button id="bag-undo" hidden>↶ Undo last change</button>
+        <button id="bag-empty">Empty bag</button>
+      </div>
+      <div class="resultbar"><span id="bag-count" class="muted"></span><span class="spacer"></span>
+        <button data-select="bag-grid">Select</button><span class="colpick"></span></div>
+      <div class="selbar" id="sel-bag-grid" hidden></div>
+      <div id="bag-grid" class="grid"></div>
     </section>
 
     <section id="view-settings" class="view" hidden>
@@ -191,6 +237,7 @@
     <span id="v-pos"></span>
     <button id="v-prev" aria-label="Previous">‹</button>
     <button id="v-next" aria-label="Next">›</button>
+    <button id="v-bag" title="Put this photo in the bag">👜 <span id="v-bagcount">0</span></button>
     <button id="v-close" aria-label="Close">✕</button>
   </div>
   <div id="v-media"></div>
@@ -199,6 +246,7 @@
       <button id="v-fav">★ Favourite</button>
       <button id="v-del">🗑 To delete</button>
       <button data-ask="tag">+ Tag</button>
+      <button data-ask="album">+ Album</button>
       <button data-ask="date">Date</button>
       <button data-ask="place">Place</button>
       <button data-ask="move">Move…</button>
@@ -212,6 +260,7 @@
 <div id="sheet" hidden></div>
 <div id="toast" hidden></div>
 <datalist id="dl-tags"></datalist>
+<datalist id="dl-albums"></datalist>
 <datalist id="dl-places"></datalist>
 <datalist id="dl-folders"></datalist>
 

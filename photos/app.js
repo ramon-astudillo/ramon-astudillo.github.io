@@ -98,6 +98,50 @@ const Index = {
 
 // -- labels: append-only event logs, one per phone ------------------------------
 
+// The labels of a photo nobody has labelled.
+const EMPTY_LABELS = Object.freeze({ fav: false, del: false, tags: new Set(), albums: new Set(), date: "", place: null, move: "" });
+
+// The bag: photos picked for one batch change, kept on this phone only.
+const Bag = {
+  hashes: [],
+  load() {
+    try {
+      this.hashes = JSON.parse(lsGet("photos_bag") || "[]");
+    } catch (e) {
+      this.hashes = [];
+    }
+    this.set = new Set(this.hashes);
+  },
+  save() {
+    this.hashes = Array.from(this.set);
+    lsSet("photos_bag", JSON.stringify(this.hashes));
+    UI.bagBadge();
+  },
+  has(h) {
+    return this.set.has(h);
+  },
+  add(rows) {
+    const n = this.set.size;
+    rows.forEach((r) => this.set.add(r.h));
+    this.save();
+    return this.set.size - n;
+  },
+  remove(rows) {
+    rows.forEach((r) => this.set.delete(r.h));
+    this.save();
+  },
+  clear() {
+    this.set.clear();
+    this.save();
+  },
+  // Photos still in the photo list, oldest first.
+  rows() {
+    const rows = this.hashes.map((h) => Index.byHash.get(h)).filter(Boolean);
+    sortRows(rows, "old");
+    return rows;
+  },
+};
+
 const Labels = {
   device: null,
   user: null,
@@ -174,20 +218,32 @@ const Labels = {
     lsSet("photos_events", JSON.stringify(this.own));
   },
 
-  add(row, op, fields) {
-    const e = Object.assign({
-      id: this.device + "-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 6),
+  event(row, op, fields) {
+    return Object.assign({
+      id: this.device + "-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8),
       t: new Date().toISOString(),
       by: this.user || "?",
       h: row.h,
       p: row.p,
       op,
     }, fields);
-    this.own.push(e);
+  },
+
+  add(row, op, fields) {
+    this.addMany([row], op, fields);
+  },
+
+  // One label change on many photos: one event each, stored and sent once.
+  addMany(rows, op, fields) {
+    if (!rows.length) return;
+    rows.forEach((row) => {
+      const e = this.event(row, op, fields);
+      this.own.push(e);
+      this.applyOne(e);
+    });
     this.persistLocal();
     this.dirty = true;
     lsSet("photos_dirty", "1");
-    this.applyOne(e);
     UI.syncBadge();
     clearTimeout(this.timer);
     this.timer = setTimeout(() => this.push(), 1500);
@@ -208,12 +264,14 @@ const Labels = {
   applyOne(e) {
     let s = this.state.get(e.h);
     if (!s) {
-      s = { fav: false, del: false, tags: new Set(), date: "", place: null, move: "", last: null };
+      s = { fav: false, del: false, tags: new Set(), albums: new Set(), date: "", place: null, move: "", last: null };
       this.state.set(e.h, s);
     }
     if (e.op === "fav") s.fav = !!e.on;
     else if (e.op === "del") s.del = !!e.on;
     else if (e.op === "tag") e.on ? s.tags.add(e.tag) : s.tags.delete(e.tag);
+    // An album is a tag of its own kind: same rules, kept apart from tags.
+    else if (e.op === "album") e.on ? s.albums.add(e.album) : s.albums.delete(e.album);
     else if (e.op === "date") s.date = e.d || "";
     else if (e.op === "place") s.place = e.place ? { place: e.place, lat: e.lat, lon: e.lon } : null;
     else if (e.op === "move") s.move = e.to || "";
@@ -224,6 +282,12 @@ const Labels = {
     const n = new Map();
     for (const s of this.state.values()) for (const t of s.tags) n.set(t, (n.get(t) || 0) + 1);
     return Array.from(n.keys()).sort();
+  },
+
+  allAlbums() {
+    const n = new Set();
+    for (const s of this.state.values()) for (const t of s.albums) n.add(t);
+    return Array.from(n).sort();
   },
 
   allPlaces() {
@@ -321,6 +385,7 @@ const Search = {
       if (f.dev && r.dev !== f.dev) return false;
       if (f.kind && r.k !== f.kind) return false;
       if (f.tag && !(s && s.tags.has(f.tag))) return false;
+      if (f.lab && !(s && s.albums.has(f.lab))) return false;
       if (f.ev) {
         const fd = folderDate(r.p);
         if (f.ev === "conflict" && !(fd && ((r.ex && !agrees(r.ex, fd)) || (r.nd && !agrees(r.nd, fd))))) return false;
@@ -329,7 +394,8 @@ const Search = {
       }
       if (place && !(s && s.place && s.place.place.toLowerCase().includes(place))) return false;
       if (f.label) {
-        if (f.label === "none" && s && (s.fav || s.del || s.tags.size || s.date || s.place || s.move)) return false;
+        if (f.label === "none" && s && (s.fav || s.del || s.tags.size || s.albums.size || s.date || s.place || s.move)) return false;
+        if (f.label === "albumed" && !(s && s.albums.size)) return false;
         if (f.label === "fav" && !(s && s.fav)) return false;
         if (f.label === "del" && !(s && s.del)) return false;
         if (f.label === "move" && !(s && s.move)) return false;
@@ -358,6 +424,7 @@ const Search = {
       UI.grid([]);
       return;
     }
+    this.found = found;
     let shown = found;
     let note;
     if (found.length > CONFIG.EXHAUSTIVE_LIMIT) {
@@ -529,39 +596,46 @@ const Thumbs = {
   timer: null,
   memo: new Map(),
 
-  async want(img, row) {
-    const hit = this.memo.get(row.p) || (await Store.get("thumbs", row.h));
+  // size: a Dropbox thumbnail size; the default one is cached under the bare
+  // hash (as before), others under hash@size.
+  async want(img, row, size) {
+    size = size || "w256h256";
+    const key = size === "w256h256" ? row.h : row.h + "@" + size;
+    const mkey = row.p + "@" + size;
+    const hit = this.memo.get(mkey) || (await Store.get("thumbs", key));
     if (hit) {
-      this.memo.set(row.p, hit);
+      this.memo.set(mkey, hit);
       img.src = hit;
       return;
     }
-    if (!this.queue.has(row.p)) this.queue.set(row.p, []);
-    this.queue.get(row.p).push({ img, row });
+    if (!this.queue.has(mkey)) this.queue.set(mkey, { size, key, p: row.p, waiters: [] });
+    this.queue.get(mkey).waiters.push({ img, row });
     clearTimeout(this.timer);
     this.timer = setTimeout(() => this.flush(), 60);
   },
 
   async flush() {
-    const batch = Array.from(this.queue.entries()).slice(0, 25);
-    batch.forEach(([p]) => this.queue.delete(p));
-    if (!batch.length) return;
+    const first = this.queue.values().next().value;
+    if (!first) return;
+    // One request per size, up to 25 photos.
+    const batch = Array.from(this.queue.entries()).filter(([, q]) => q.size === first.size).slice(0, 25);
+    batch.forEach(([k]) => this.queue.delete(k));
     if (this.queue.size) this.timer = setTimeout(() => this.flush(), 60);
     let got = {};
     try {
-      got = await Backend.thumbs(batch.map(([p]) => p));
+      got = await Backend.thumbs(batch.map(([, q]) => q.p), first.size);
     } catch (e) {
       UI.toast("Thumbnails: " + e.message);
     }
-    for (const [p, waiters] of batch) {
-      const url = got[p];
-      for (const w of waiters) {
+    for (const [mkey, q] of batch) {
+      const url = got[q.p];
+      for (const w of q.waiters) {
         if (url) w.img.src = url;
         else w.img.closest(".tile").classList.add("nothumb");
       }
       if (url) {
-        this.memo.set(p, url);
-        if (url.startsWith("data:")) Store.put("thumbs", waiters[0].row.h, url);
+        this.memo.set(mkey, url);
+        if (url.startsWith("data:")) Store.put("thumbs", q.key, url);
       }
     }
   },
@@ -586,7 +660,10 @@ const UI = {
     $$(".view").forEach((v) => (v.hidden = v.id !== "view-" + view));
     $$("nav button").forEach((b) => b.classList.toggle("on", b.dataset.view === view));
     lsSet("photos_view", view);
+    $("#bagbtn").classList.toggle("on", view === "bag");
+    if (this.selMode) this.endSelect();
     if (view === "settings") this.settings();
+    if (view === "bag") this.renderBag();
   },
 
   syncBadge() {
@@ -606,42 +683,214 @@ const UI = {
   grid(rows) {
     this.list = rows;
     this.gridRows = rows;
-    const g = $("#grid");
+    this.renderGrid($("#grid"), rows);
+  },
+
+  // Photos per row in the grids (1-4), remembered on this phone.
+  cols() {
+    const n = parseInt(lsGet("photos_cols") || "3", 10);
+    return n >= 1 && n <= 4 ? n : 3;
+  },
+  setCols(n) {
+    lsSet("photos_cols", String(n));
+    this.colPickers();
+    if (this.gridRows) this.renderGrid($("#grid"), this.gridRows);
+    if (!$("#view-bag").hidden) this.renderBag();
+  },
+  colPickers() {
+    const n = this.cols();
+    $$(".colpick").forEach((c) => {
+      c.innerHTML = [1, 2, 3, 4].map((k) => '<button type="button" data-cols="' + k + '" class="' + (k === n ? "on" : "") +
+        '" aria-label="' + k + ' per row">' + k + "</button>").join("");
+      $$("[data-cols]", c).forEach((b) => (b.onclick = () => this.setCols(parseInt(b.dataset.cols, 10))));
+    });
+  },
+
+  tileBadges(tile, r) {
+    const s = Labels.get(r.h);
+    $$(".badge.fav,.badge.del,.badge.bag", tile).forEach((b) => b.remove());
+    if (s && s.fav) tile.insertAdjacentHTML("beforeend", '<span class="badge fav">★</span>');
+    if (s && s.del) tile.insertAdjacentHTML("beforeend", '<span class="badge del">🗑</span>');
+    if (Bag.has(r.h)) tile.insertAdjacentHTML("beforeend", '<span class="badge bag">👜</span>');
+  },
+
+  // A grid of tiles; a tap opens the viewer, or picks the photo while selecting.
+  renderGrid(g, rows) {
+    g._rows = rows;
+    const n = this.cols();
+    g.className = "grid cols-" + n;
+    const size = n <= 2 ? "w640h480" : "w256h256";
     g.innerHTML = "";
-    if (this.observer) this.observer.disconnect();
-    this.observer = new IntersectionObserver((entries) => {
+    if (g._observer) g._observer.disconnect();
+    g._observer = new IntersectionObserver((entries) => {
       for (const en of entries) {
         if (!en.isIntersecting) continue;
         const tile = en.target;
-        this.observer.unobserve(tile);
-        Thumbs.want($("img", tile), rows[tile.dataset.i]);
+        g._observer.unobserve(tile);
+        Thumbs.want($("img", tile), rows[tile.dataset.i], size);
       }
     }, { root: $("main"), rootMargin: "400px" });
+    const picking = this.selMode === g.id;
     rows.forEach((r, i) => {
-      const s = Labels.get(r.h);
       const tile = document.createElement("button");
-      tile.className = "tile";
+      tile.className = "tile" + (picking && this.sel.has(r.h) ? " sel" : "");
       tile.dataset.i = i;
-      tile.innerHTML = '<img alt="">' +
-        (r.k === "video" ? '<span class="badge vid">▶</span>' : "") +
-        (s && s.fav ? '<span class="badge fav">★</span>' : "") +
-        (s && s.del ? '<span class="badge del">🗑</span>' : "");
-      tile.onclick = () => this.open(i, rows);
+      tile.innerHTML = '<img alt="">' + (r.k === "video" ? '<span class="badge vid">▶</span>' : "");
+      this.tileBadges(tile, r);
+      tile.onclick = () => {
+        if (this.selMode !== g.id) return this.open(i, rows);
+        this.sel.has(r.h) ? this.sel.delete(r.h) : this.sel.add(r.h);
+        tile.classList.toggle("sel", this.sel.has(r.h));
+        this.drawSelbar();
+      };
       g.appendChild(tile);
-      this.observer.observe(tile);
+      g._observer.observe(tile);
     });
+  },
+
+  // -- selecting photos in a grid -------------------------------------------
+  startSelect(id) {
+    if (this.selMode) this.endSelect();
+    this.selMode = id;
+    this.sel = new Set();
+    this.drawSelbar();
+  },
+  endSelect() {
+    const id = this.selMode;
+    this.selMode = null;
+    this.sel = new Set();
+    if (!id) return;
+    $("#sel-" + id).hidden = true;
+    $$("#" + id + " .tile.sel").forEach((t) => t.classList.remove("sel"));
+  },
+  selectAll(id) {
+    $$("#" + id + " .tile").forEach((t) => {
+      if (t.hidden) return;
+      this.sel.add($("#" + id)._rows[t.dataset.i].h);
+      t.classList.add("sel");
+    });
+    this.drawSelbar();
+  },
+  selectedRows(id) {
+    return $("#" + id)._rows.filter((r) => this.sel.has(r.h));
+  },
+  drawSelbar() {
+    const id = this.selMode;
+    const bar = $("#sel-" + id);
+    const n = this.sel.size;
+    const found = (Search.found || []).length;
+    bar.innerHTML = '<span class="muted">' + n + " selected</span>" +
+      '<button type="button" data-s="all">All shown</button>' +
+      (id === "grid"
+        ? '<button type="button" data-s="add" class="primary"' + (n ? "" : " disabled") + ">👜 Add " + n + " to bag</button>" +
+          (found > $("#grid")._rows.length ? '<button type="button" data-s="every">👜 Add all ' + found.toLocaleString() + " results</button>" : "")
+        : '<button type="button" data-s="out"' + (n ? "" : " disabled") + ">Take " + n + " out of the bag</button>") +
+      '<button type="button" data-s="done">Done</button>';
+    bar.hidden = false;
+    $('[data-s="all"]', bar).onclick = () => this.selectAll(id);
+    $('[data-s="done"]', bar).onclick = () => this.endSelect();
+    const add = (rows) => {
+      const k = Bag.add(rows);
+      this.toast(k + " added to the bag (" + Bag.set.size + " in it)");
+      this.endSelect();
+      $$("#grid .tile").forEach((t) => this.tileBadges(t, $("#grid")._rows[t.dataset.i]));
+    };
+    if (id === "grid") {
+      $('[data-s="add"]', bar).onclick = () => add(this.selectedRows(id));
+      const every = $('[data-s="every"]', bar);
+      if (every) every.onclick = () => add(Search.found);
+    } else {
+      $('[data-s="out"]', bar).onclick = () => {
+        Bag.remove(this.selectedRows(id));
+        this.endSelect();
+        this.renderBag();
+      };
+    }
+  },
+
+  // -- the bag ----------------------------------------------------------------
+  bagBadge() {
+    $("#bagcount").textContent = Bag.set.size;
+    if (!$("#viewer").hidden && this.list) this.drawBagButton();
+  },
+  drawBagButton() {
+    const r = this.list[this.at];
+    $("#v-bagcount").textContent = Bag.set.size;
+    $("#v-bag").classList.toggle("on", Bag.has(r.h));
+    $("#v-bag").title = Bag.has(r.h) ? "In the bag: tap to take it out" : "Put this photo in the bag";
+  },
+  toggleBag() {
+    const r = this.list[this.at];
+    Bag.has(r.h) ? Bag.remove([r]) : Bag.add([r]);
+    this.bagChanged = true;
+    this.refreshTile(r);
+  },
+  renderBag() {
+    const rows = Bag.rows();
+    $("#bag-title").textContent = "Bag (" + rows.length + ")";
+    $("#bag-count").textContent = rows.length ? rows.length + (rows.length === 1 ? " photo" : " photos") : "The bag is empty.";
+    $$(".bag-actions [data-batch], #bag-empty").forEach((b) => (b.disabled = !rows.length));
+    $("#bag-undo").hidden = !this.undoBatch;
+    if (this.undoBatch) $("#bag-undo").textContent = "↶ Undo: " + this.undoBatch.what;
+    this.renderGrid($("#bag-grid"), rows);
+  },
+  // A tag or album added to (on) or removed from (off) every photo in the bag.
+  batch(op, on) {
+    const rows = Bag.rows();
+    const noun = op === "tag" ? "tag" : "album";
+    const sheet = $("#sheet");
+    sheet.innerHTML = '<form><h3>' + esc((on ? (op === "tag" ? "Tag all " : "Add all to an album: ") : "Remove " + noun + " from all ") +
+      rows.length + " photos") + "</h3>" +
+      '<input name="v" list="' + (op === "tag" ? "dl-tags" : "dl-albums") + '" placeholder="' +
+      (op === "tag" ? "e.g. beach, family" : "e.g. Lisbon 2024") + '" autocomplete="off">' +
+      '<p class="muted small">One label change per photo; “Undo” in the bag reverses it.</p>' +
+      '<div class="row"><button type="submit" class="primary">' + (on ? "Add" : "Remove") + "</button>" +
+      '<button type="button" data-cancel>Cancel</button></div></form>';
+    this.datalists();
+    sheet.hidden = false;
+    const f = $("form", sheet);
+    $("input", f).focus();
+    $("[data-cancel]", f).onclick = () => (sheet.hidden = true);
+    f.onsubmit = (ev) => {
+      ev.preventDefault();
+      let v = $("input", f).value.trim();
+      if (!v) return;
+      if (op === "tag") v = v.toLowerCase();
+      const has = (r) => {
+        const s = Labels.get(r.h);
+        return !!(s && (op === "tag" ? s.tags : s.albums).has(v));
+      };
+      // Only photos whose label changes get an event (and an undo).
+      const change = rows.filter((r) => has(r) !== on);
+      const fields = op === "tag" ? { tag: v, on } : { album: v, on };
+      Labels.addMany(change, op, fields);
+      sheet.hidden = true;
+      const what = (on ? "added " : "removed ") + noun + " “" + v + "” " + (on ? "to " : "from ") + change.length;
+      this.undoBatch = change.length ? { op, fields: Object.assign({}, fields, { on: !on }), rows: change, what } : null;
+      this.toast(what + " photos" + (rows.length > change.length ? " (" + (rows.length - change.length) + " already " + (on ? "had it)" : "did not)") : ""));
+      this.tagOptions();
+      this.renderBag();
+    };
+  },
+  undoLast() {
+    const u = this.undoBatch;
+    if (!u) return;
+    Labels.addMany(u.rows, u.op, u.fields);
+    this.undoBatch = null;
+    this.toast("Undone: " + u.what + " photos");
+    this.tagOptions();
+    this.renderBag();
   },
 
   // Re-draws the badges of the search tiles showing this photo after a label
   // changes. A photo just marked to delete leaves the results (unless the
   // search shows them) when the viewer closes, so swiping is not disturbed.
   refreshTile(r) {
-    const s = Labels.get(r.h);
-    $$("#grid .tile").forEach((tile) => {
-      if (!this.gridRows || this.gridRows[tile.dataset.i].h !== r.h) return;
-      $$(".badge.fav,.badge.del", tile).forEach((b) => b.remove());
-      if (s && s.fav) tile.insertAdjacentHTML("beforeend", '<span class="badge fav">★</span>');
-      if (s && s.del) tile.insertAdjacentHTML("beforeend", '<span class="badge del">🗑</span>');
+    ["#grid", "#bag-grid"].forEach((id) => {
+      const g = $(id);
+      $$(".tile", g).forEach((tile) => {
+        if (g._rows && g._rows[tile.dataset.i].h === r.h) this.tileBadges(tile, r);
+      });
     });
   },
 
@@ -657,6 +906,11 @@ const UI = {
     if (this.delChanged) {
       this.delChanged = false;
       this.today();
+    }
+    // Photos taken out of the bag while viewing it leave it now.
+    if (this.bagChanged) {
+      this.bagChanged = false;
+      if (!$("#view-bag").hidden) this.renderBag();
     }
   },
 
@@ -717,10 +971,11 @@ const UI = {
 
   drawInfo() {
     const r = this.list[this.at];
-    const s = Labels.get(r.h) || { fav: false, del: false, tags: new Set(), date: "", place: null, move: "" };
+    const s = Labels.get(r.h) || EMPTY_LABELS;
     const d = dateOf(r);
     const src = s.date ? "set by hand" : { exif: "camera", video: "video", name: "file name", folder: "folder", none: "unknown" }[r.ds] || r.ds;
     $("#v-fav").classList.toggle("on", s.fav);
+    this.drawBagButton();
     $("#v-del").classList.toggle("on", s.del);
     $("#v-info").innerHTML =
       '<div class="when">' + esc(d || "Date unknown") + ' <span class="muted">(' + esc(src) + ")</span></div>" +
@@ -729,10 +984,13 @@ const UI = {
       (s.place ? '<div>📍 ' + esc(s.place.place) + (s.place.lat != null ? ' <span class="muted">(' + s.place.lat + ", " + s.place.lon + ")</span>" : "") + "</div>" : "") +
       (s.move ? '<div>➜ move to ' + esc(s.move) + ' <span class="muted">(requested)</span></div>' : "") +
       (s.del ? '<div>🗑 <span class="muted">marked to delete (a request only)</span></div>' : "") +
-      '<div class="chips">' + Array.from(s.tags).sort().map((t) =>
+      '<div class="chips">' + Array.from(s.albums).sort().map((t) =>
+        '<span class="chip album">📒 ' + esc(t) + ' <button data-unalbum="' + esc(t) + '" aria-label="remove">×</button></span>').join("") +
+      Array.from(s.tags).sort().map((t) =>
         '<span class="chip">' + esc(t) + ' <button data-untag="' + esc(t) + '" aria-label="remove">×</button></span>').join("") + "</div>" +
       (s.last ? '<div class="muted small">Last change: ' + esc(s.last.by) + ", " + esc(new Date(s.last.t).toLocaleString()) + "</div>" : "");
     $$("[data-untag]").forEach((b) => (b.onclick = () => this.label("tag", { tag: b.dataset.untag, on: false })));
+    $$("[data-unalbum]").forEach((b) => (b.onclick = () => this.label("album", { album: b.dataset.unalbum, on: false })));
   },
 
   label(op, fields) {
@@ -747,7 +1005,7 @@ const UI = {
   // fixes from the evidence (a label, like typing it under Date).
   info() {
     const r = this.list[this.at];
-    const s = Labels.get(r.h) || { fav: false, del: false, tags: new Set(), date: "", place: null, move: "" };
+    const s = Labels.get(r.h) || EMPTY_LABELS;
     const d = dateOf(r);
     const kb = r.s >= 1048576 ? (r.s / 1048576).toFixed(1) + " MB" : Math.round(r.s / 1024) + " KB";
     const exState = { exif: "trusted", video: "trusted", suspicious: "not trusted", exif_nodate: "no date in it", video_nodate: "no date in it" }[r.exs] || r.exs;
@@ -773,10 +1031,11 @@ const UI = {
         '<p class="muted small">Sets the date label (like Date…). Nothing is moved.</p>' : "") +
       "<h4>File</h4><dl>" +
       row("Path", esc(r.p)) + row("Size", esc(kb)) + row("Kind", esc(r.k)) +
-      row("Named by", esc(r.dev)) + row("Name pattern", esc(r.pat)) + row("Album", esc(r.al)) +
+      row("Named by", esc(r.dev)) + row("Name pattern", esc(r.pat)) + row("Undated folder", esc(r.al)) +
       row("Content hash", '<span class="small">' + esc(r.h.slice(0, 16)) + "…</span>") + "</dl>" +
       "<h4>Labels</h4><dl>" +
       row("Favourite", s.fav ? "★ yes" : "") + row("To delete", s.del ? "🗑 yes (a request)" : "") +
+      row("Albums", esc(Array.from(s.albums).sort().join(", "))) +
       row("Tags", esc(Array.from(s.tags).sort().join(", "))) +
       row("Place", s.place ? esc(s.place.place) + (s.place.lat != null ? " (" + s.place.lat + ", " + s.place.lon + ")" : "") : "") +
       row("Move to", esc(s.move)) + row("Date", esc(s.date)) +
@@ -821,6 +1080,12 @@ const UI = {
         title: "Add a tag",
         html: '<input name="v" list="dl-tags" placeholder="e.g. beach, family" autocomplete="off">',
         ok: (f) => f.v && this.label("tag", { tag: f.v.toLowerCase(), on: true }),
+      },
+      album: {
+        title: "Add to an album",
+        html: '<input name="v" list="dl-albums" placeholder="e.g. Lisbon 2024" autocomplete="off">' +
+          '<p class="muted small">An album is a label like a tag, kept apart from tags.</p>',
+        ok: (f) => f.v && this.label("album", { album: f.v, on: true }),
       },
       date: {
         title: "Date taken",
@@ -886,6 +1151,7 @@ const UI = {
   datalists() {
     const opts = (arr) => arr.map((v) => '<option value="' + esc(v) + '">').join("");
     $("#dl-tags").innerHTML = opts(Labels.allTags());
+    $("#dl-albums").innerHTML = opts(Labels.allAlbums());
     $("#dl-places").innerHTML = opts(Labels.allPlaces());
     if (!this.folders) {
       this.folders = Array.from(new Set(Index.rows.map((r) => r.folder))).sort();
@@ -906,8 +1172,8 @@ const UI = {
     };
     fill("pat", count("pat"), "Any name pattern");
     fill("dev", count("dev"), "Any device");
-    $('#filters [name="album"]').innerHTML = '<option value="">Dated and albums</option><option value="dated">Dated only</option>' +
-      count("al").map(([v, n]) => '<option value="' + esc(v) + '">Album: ' + esc(v) + " (" + n + ")</option>").join("");
+    $('#filters [name="album"]').innerHTML = '<option value="">All folders</option><option value="dated">Dated folders only</option>' +
+      count("al").map(([v, n]) => '<option value="' + esc(v) + '">Undated folder: ' + esc(v) + " (" + n + ")</option>").join("");
     this.tagOptions();
   },
 
@@ -916,6 +1182,10 @@ const UI = {
     const cur = sel.value;
     sel.innerHTML = '<option value="">Any tag</option>' + Labels.allTags().map((t) => '<option>' + esc(t) + "</option>").join("");
     sel.value = cur;
+    const alb = $('#filters [name="lab"]');
+    const curA = alb.value;
+    alb.innerHTML = '<option value="">Any album</option>' + Labels.allAlbums().map((t) => '<option>' + esc(t) + "</option>").join("");
+    alb.value = curA;
   },
 
   restoreFilters() {
@@ -1029,7 +1299,7 @@ const UI = {
     const box = $("#settings-body");
     const linked = (a) => (a.isLinked() ? "connected" : "not connected");
     let n = 0;
-    for (const s of Labels.state.values()) if (s.fav || s.del || s.tags.size || s.date || s.place || s.move) n++;
+    for (const s of Labels.state.values()) if (s.fav || s.del || s.tags.size || s.albums.size || s.date || s.place || s.move) n++;
     box.innerHTML =
       "<h3>You</h3><p>" + esc(Labels.user || "?") + ' <button id="s-name">Change</button></p>' +
       (Backend.mock ? '<p class="warn">Mock mode: test data from the dev server, not Dropbox.</p>' :
@@ -1127,6 +1397,7 @@ function checkDesktopMode() {
 async function start() {
   checkDesktopMode();
   Labels.init();
+  Bag.load();
   if (!Backend.mock) {
     try {
       await Auth.handleRedirect();
@@ -1155,6 +1426,8 @@ async function start() {
   UI.filterOptions();
   UI.restoreFilters();
   UI.syncBadge();
+  UI.bagBadge();
+  UI.colPickers();
   await syncNow(false);
   UI.tagOptions();
   UI.restoreFilters();
@@ -1174,6 +1447,25 @@ function wire() {
   };
   $("#filters").onreset = () => setTimeout(() => Search.run(), 0);
   $("#resample").onclick = () => Search.run(true);
+  $("#bagbtn").onclick = () => UI.show("bag");
+  $("#v-bag").onclick = () => UI.toggleBag();
+  $$("[data-select]").forEach((b) => (b.onclick = () =>
+    (UI.selMode === b.dataset.select ? UI.endSelect() : UI.startSelect(b.dataset.select))));
+  $$("[data-batch]").forEach((b) => (b.onclick = () => UI.batch(b.dataset.batch, b.dataset.on === "1")));
+  $("#bag-undo").onclick = () => UI.undoLast();
+  $("#bag-empty").onclick = () => {
+    const b = $("#bag-empty");
+    if (!b.classList.contains("on")) {
+      b.classList.add("on");
+      b.textContent = "Tap again to empty (labels stay)";
+      setTimeout(() => { b.classList.remove("on"); b.textContent = "Empty bag"; }, 3000);
+      return;
+    }
+    b.classList.remove("on");
+    b.textContent = "Empty bag";
+    Bag.clear();
+    UI.renderBag();
+  };
   $("#sync").onclick = () => syncNow(true);
   $("#v-close").onclick = () => UI.close();
   $("#v-prev").onclick = () => UI.step(-1);
