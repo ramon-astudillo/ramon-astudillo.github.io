@@ -64,6 +64,9 @@
   #filters .wide { grid-column: 1 / -1; }
   #filters label.check { display: flex; align-items: center; gap: 8px; }
   #filters label.check input { width: auto; }
+  #filters label.date { display: flex; align-items: center; gap: 6px; }
+  #filters label.date input { flex: 1; min-width: 0; }
+  #date-hint { margin-top: -4px; }
   #filters .row { grid-column: 1 / -1; display: flex; gap: 8px; }
   @media (min-width: 700px) { #filters { grid-template-columns: repeat(4, 1fr); } }
   .resultbar { display: flex; align-items: center; gap: 10px; margin: 6px 0 10px; }
@@ -165,16 +168,9 @@
 
     <section id="view-search" class="view" hidden>
       <form id="filters" autocomplete="off">
-        <input name="from" placeholder="From year" inputmode="numeric">
-        <input name="to" placeholder="To year" inputmode="numeric">
-        <select name="month">
-          <option value="">Any month</option>
-          <option value="01">January</option><option value="02">February</option><option value="03">March</option>
-          <option value="04">April</option><option value="05">May</option><option value="06">June</option>
-          <option value="07">July</option><option value="08">August</option><option value="09">September</option>
-          <option value="10">October</option><option value="11">November</option><option value="12">December</option>
-        </select>
-        <input name="day" placeholder="Day of month" inputmode="numeric">
+        <label class="date">From <input type="date" name="from"></label>
+        <label class="date">To <input type="date" name="to"></label>
+        <div class="wide muted small" id="date-hint"></div>
         <select name="album"></select>
         <select name="kind">
           <option value="">Photos and videos</option><option value="photo">Photos</option><option value="video">Videos</option>

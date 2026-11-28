@@ -369,20 +369,23 @@ const Search = {
   match(f) {
     let re = null;
     if (f.regex) re = new RegExp(f.regex, "i"); // a bad pattern throws; caller shows it
-    const fromY = f.from ? parseInt(f.from, 10) : null;
-    const toY = f.to ? parseInt(f.to, 10) : null;
+    // From/To are days; one left empty means the first or last photo. With
+    // neither, photos of unknown date are included too. A date known only to
+    // the year or month is in range when that year or month overlaps it.
+    const from = f.from || "";
+    const to = f.to || "";
     const place = f.place.toLowerCase();
     return Index.rows.filter((r) => {
       const s = Labels.get(r.h);
       const d = dateOf(r);
       if (f.undated) {
         if (d) return false;
-      } else if (fromY || toY) {
-        const y = d ? parseInt(d.slice(0, 4), 10) : null;
-        if (!y || (fromY && y < fromY) || (toY && y > toY)) return false;
+      } else if (from || to) {
+        if (!d) return false;
+        const day = d.slice(0, 10);
+        if (from && (day + "-99-99").slice(0, 10) < from) return false;
+        if (to && (day + "-00-00").slice(0, 10) > to) return false;
       }
-      if (f.month && d.slice(5, 7) !== f.month.padStart(2, "0")) return false;
-      if (f.day && d.slice(8, 10) !== f.day.padStart(2, "0")) return false;
       if (f.album === "dated" && r.al) return false;
       if (f.album && f.album !== "dated" && r.al !== f.album) return false;
       if (f.pat && r.pat !== f.pat) return false;
@@ -1240,6 +1243,20 @@ const UI = {
       $('#filters [name="' + name + '"]').innerHTML = '<option value="">' + first + "</option>" +
         pairs.map(([v, n]) => '<option value="' + esc(v) + '">' + esc(v) + " (" + n.toLocaleString() + ")</option>").join("");
     };
+    // The date pickers run from the first photo to the last.
+    // A date known only to the year or month counts from its first day to its last.
+    const days = Index.rows.map((r) => r.d).filter(Boolean).map((d) => d.slice(0, 10)).sort();
+    if (days.length) {
+      const first = (days[0] + "-01-01").slice(0, 10);
+      const end = days[days.length - 1];
+      const last = end.length >= 10 ? end : end.length === 7 ? end + "-31" : end + "-12-31";
+      ["from", "to"].forEach((n) => {
+        const el = $('#filters [name="' + n + '"]');
+        el.min = first;
+        el.max = last;
+      });
+      $("#date-hint").textContent = "Empty: from the first photo (" + first + ") to the last (" + last + "), and photos with no date.";
+    }
     fill("pat", count("pat"), "Any name pattern");
     fill("dev", count("dev"), "Any device");
     $('#filters [name="album"]').innerHTML = '<option value="">All folders</option><option value="dated">Dated folders only</option>' +
