@@ -722,7 +722,7 @@ const UI = {
   tileBadges(tile, r) {
     const s = Labels.get(r.h);
     $$(".badge.fav,.badge.del,.badge.bag", tile).forEach((b) => b.remove());
-    if (s && s.fav) tile.insertAdjacentHTML("beforeend", '<span class="badge fav">★</span>');
+    if (s && s.fav) tile.insertAdjacentHTML("beforeend", '<span class="badge fav">♥</span>');
     if (s && s.del) tile.insertAdjacentHTML("beforeend", '<span class="badge del">🗑</span>');
     if (Bag.has(r.h)) tile.insertAdjacentHTML("beforeend", '<span class="badge bag">👜</span>');
   },
@@ -1100,7 +1100,7 @@ const UI = {
       row("Named by", esc(r.dev)) + row("Name pattern", esc(r.pat)) + row("Undated folder", esc(r.al)) +
       row("Content hash", '<span class="small">' + esc(r.h.slice(0, 16)) + "…</span>") + "</dl>" +
       "<h4>Labels</h4><dl>" +
-      row("Favourite", s.fav ? "★ yes" : "") + row("To delete", s.del ? "🗑 yes (a request)" : "") +
+      row("Favourite", s.fav ? "♥ yes" : "") + row("To delete", s.del ? "🗑 yes (a request)" : "") +
       row("Albums", esc(Array.from(s.albums).sort().join(", "))) +
       row("Tags", esc(Array.from(s.tags).sort().join(", "))) +
       row("Place", s.place ? esc(s.place.place) + (s.place.lat != null ? " (" + s.place.lat + ", " + s.place.lon + ")" : "") : "") +

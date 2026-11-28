@@ -71,7 +71,7 @@
   .tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .tile.nothumb::after { content: "no preview"; position: absolute; inset: 0; display: grid; place-items: center; font-size: 12px; color: var(--muted); }
   .badge { position: absolute; font-size: 13px; padding: 1px 5px; border-radius: 8px; background: rgba(0,0,0,.55); color: #fff; }
-  .badge.fav { top: 4px; right: 4px; color: #ffd24a; }
+  .badge.fav { top: 4px; right: 4px; color: #ff5a78; }
   .badge.del { top: 4px; left: 4px; }
   .badge.vid { bottom: 4px; left: 4px; }
   .badge.yr { bottom: 4px; right: 4px; }
@@ -112,7 +112,7 @@
   #v-media .loading { color: #aaa; padding: 20px; text-align: center; }
   #viewer .panel { background: #111; padding: 10px 12px; padding-bottom: max(10px, env(safe-area-inset-bottom)); max-height: 42vh; overflow-y: auto; }
   #viewer .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
-  #viewer #v-fav.on { background: var(--fav); color: #000; border-color: var(--fav); }
+  #viewer #v-fav.on { background: #e0304f; color: #fff; border-color: #e0304f; }
   #viewer #v-del.on { background: var(--del); color: #fff; border-color: var(--del); }
   #v-info .when { font-weight: 600; }
   #v-info .muted { color: #999; }
@@ -179,7 +179,7 @@
         </select>
         <select name="label">
           <option value="">Any label</option>
-          <option value="fav">★ Favourites</option>
+          <option value="fav">♥ Favourites</option>
           <option value="del">🗑 Marked to delete</option>
           <option value="move">Move requested</option>
           <option value="date">Date set by hand</option>
@@ -248,7 +248,7 @@
   <div id="v-media"></div>
   <div class="panel">
     <div class="actions">
-      <button id="v-fav">★ Favourite</button>
+      <button id="v-fav">♥ Favourite</button>
       <button id="v-del">🗑 To delete</button>
       <button data-ask="tag">+ Tag</button>
       <button data-ask="album">+ Album</button>
