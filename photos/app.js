@@ -489,6 +489,23 @@ const Daily = {
     ].filter((c) => c.rows.length);
   },
 
+  // Photos taken on this month-day in earlier years: year -> rows (by path).
+  years(today) {
+    const md = today.slice(5);
+    const year = parseInt(today.slice(0, 4), 10);
+    const out = new Map();
+    Index.rows.forEach((r) => {
+      if (r.k !== "photo" || (Labels.get(r.h) || {}).del) return;
+      const d = dateOf(r);
+      if (d.length < 10 || d.slice(5, 10) !== md || parseInt(d, 10) >= year) return;
+      const y = d.slice(0, 4);
+      if (!out.has(y)) out.set(y, []);
+      out.get(y).push(r);
+    });
+    out.forEach((rows) => rows.sort((x, z) => (x.p < z.p ? -1 : 1)));
+    return out;
+  },
+
   pick(today) {
     const cats = this.categories(today);
     if (!cats.length) return null;
@@ -913,10 +930,78 @@ const UI = {
     });
   },
 
-  async today() {
+  // Today: one photo from one earlier year on this day, and below it one
+  // photo from each other year on this day. Pressing Today again moves to the
+  // next year (a shuffled order per day, every year once before repeating);
+  // advance=false keeps the year (re-drawing after a photo is marked to delete).
+  async today(advance) {
     const t = todayString();
+    const byYear = Daily.years(t);
+    if (!byYear.size) return this.todayFallback(t);
+    if (this.dayKey !== t) {
+      this.dayKey = t;
+      this.dayIdx = 0;
+      this.dayPick = new Map();
+      this.dayOrder = Array.from(byYear.keys()).sort((x, z) => hashString(t + x) - hashString(t + z));
+    } else if (advance) {
+      this.dayIdx += 1;
+    }
+    // Years whose photos were all marked to delete drop out of the order.
+    const order = this.dayOrder.filter((y) => byYear.has(y));
+    Array.from(byYear.keys()).forEach((y) => order.includes(y) || order.push(y));
+    this.dayOrder = order;
+    this.dayIdx %= order.length;
+    const year = order[this.dayIdx];
+    // Each year keeps the photo it showed today, unless that one is gone.
+    const pickOf = (y) => {
+      const rows = byYear.get(y);
+      let r = this.dayPick.get(y);
+      if (!r || !rows.includes(r)) {
+        r = rows[hashString(t + y + rows.length) % rows.length];
+        this.dayPick.set(y, r);
+      }
+      return r;
+    };
+    const r = pickOf(year);
+    const d = dateOf(r);
+    const ago = parseInt(t, 10) - parseInt(year, 10);
+    const box = $("#daily");
+    box.innerHTML = "<h2>" + esc("On this day, " + year + " (" + ago + (ago === 1 ? " year" : " years") + " ago)") + "</h2>" +
+      '<button class="daily-photo"><img alt=""></button>' +
+      '<div class="muted">' + esc(d) + " · " + esc(byYear.get(year).length + " from this year") +
+      (order.length > 1 ? " · " + esc("year " + (this.dayIdx + 1) + " of " + order.length + ", tap Today for another") : "") + "</div>";
+    const img = $("img", box);
+    try {
+      const url = (await Backend.thumbs([r.p], "w1024h768"))[r.p];
+      if (url) img.src = url;
+    } catch (e) {
+      UI.toast(e.message);
+    }
+    $(".daily-photo", box).onclick = () => this.open(0, [r]);
+    // One photo from each other year, oldest first.
+    const strip = $("#daily-more");
+    strip.innerHTML = "";
+    const others = order.filter((y) => y !== year).sort().map(pickOf);
+    if (!others.length) return;
+    strip.innerHTML = "<h3>" + esc("Other years on this day (" + others.length + ")") + "</h3>";
+    const g = document.createElement("div");
+    g.className = "strip";
+    others.forEach((x, i) => {
+      const tile = document.createElement("button");
+      tile.className = "tile";
+      tile.innerHTML = '<img alt=""><span class="badge yr">' + esc(dateOf(x).slice(0, 4)) + "</span>";
+      tile.onclick = () => this.open(i, others);
+      g.appendChild(tile);
+      Thumbs.want($("img", tile), x);
+    });
+    strip.appendChild(g);
+  },
+
+  // No photo on this day in any year: a favourite, a place or a year instead.
+  async todayFallback(t) {
     const pick = Daily.pick(t);
     const box = $("#daily");
+    $("#daily-more").innerHTML = "";
     if (!pick) {
       box.innerHTML = '<p class="muted">No photos yet.</p>';
       return;
@@ -938,27 +1023,6 @@ const UI = {
       UI.toast(e.message);
     }
     $(".daily-photo", box).onclick = () => this.open(0, [r]);
-    // The rest of today's "on this day", as a strip.
-    const day = pick.all.find((c) => c.key === "day");
-    const strip = $("#daily-more");
-    strip.innerHTML = "";
-    if (day && day.rows.length > 1) {
-      const rows = day.rows.filter((x) => x !== r);
-      sortRows(rows, "old");
-      const shown = rows.length > 60 ? sample(rows, 60).sort((a, b) => (dateOf(a) < dateOf(b) ? -1 : 1)) : rows;
-      strip.innerHTML = "<h3>More from this day (" + rows.length + ")</h3>";
-      const g = document.createElement("div");
-      g.className = "strip";
-      shown.forEach((x, i) => {
-        const tile = document.createElement("button");
-        tile.className = "tile";
-        tile.innerHTML = '<img alt=""><span class="badge yr">' + esc(dateOf(x).slice(0, 4)) + "</span>";
-        tile.onclick = () => this.open(i, shown);
-        g.appendChild(tile);
-        Thumbs.want($("img", tile), x);
-      });
-      strip.appendChild(g);
-    }
   },
 
   settings() {
@@ -1100,7 +1164,10 @@ async function start() {
 }
 
 function wire() {
-  $$("nav button").forEach((b) => (b.onclick = () => UI.show(b.dataset.view)));
+  $$("nav button").forEach((b) => (b.onclick = () => {
+    UI.show(b.dataset.view);
+    if (b.dataset.view === "today") UI.today(true);
+  }));
   $("#filters").onsubmit = (ev) => {
     ev.preventDefault();
     Search.run();
