@@ -1,6 +1,6 @@
 // App-shell cache so the page opens offline. Dropbox calls pass straight
 // through (other origin); the photo list and thumbnails live in IndexedDB.
-const CACHE_NAME = "photos-shell-v11";
+const CACHE_NAME = "photos-shell-v12";
 const SHELL_FILES = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js",
   "./manifest.json", "./icon-192.png", "./icon-512.png"];
 

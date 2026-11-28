@@ -98,6 +98,9 @@ const Index = {
 
 // -- labels: append-only event logs, one per phone ------------------------------
 
+// The album filter's value for "in no album".
+const NO_ALBUM = "(no album)";
+
 // The labels of a photo nobody has labelled.
 const EMPTY_LABELS = Object.freeze({ fav: false, del: false, tags: new Set(), albums: new Set(), date: "", place: null, move: "" });
 
@@ -385,7 +388,8 @@ const Search = {
       if (f.dev && r.dev !== f.dev) return false;
       if (f.kind && r.k !== f.kind) return false;
       if (f.tag && !(s && s.tags.has(f.tag))) return false;
-      if (f.lab && !(s && s.albums.has(f.lab))) return false;
+      // The "No album" option: photos in no album.
+      if (f.lab === NO_ALBUM ? s && s.albums.size : f.lab && !(s && s.albums.has(f.lab))) return false;
       if (f.ev) {
         const fd = folderDate(r.p);
         if (f.ev === "conflict" && !(fd && ((r.ex && !agrees(r.ex, fd)) || (r.nd && !agrees(r.nd, fd))))) return false;
@@ -1209,7 +1213,7 @@ const UI = {
     sel.value = cur;
     const alb = $('#filters [name="lab"]');
     const curA = alb.value;
-    alb.innerHTML = '<option value="">Any album</option>' + Labels.allAlbums().map((t) => '<option>' + esc(t) + "</option>").join("");
+    alb.innerHTML = '<option value="">Any album</option><option value="' + NO_ALBUM + '">No album</option>' + Labels.allAlbums().filter((t) => t !== NO_ALBUM).map((t) => '<option>' + esc(t) + "</option>").join("");
     alb.value = curA;
   },
 
