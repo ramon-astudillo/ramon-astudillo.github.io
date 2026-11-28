@@ -660,7 +660,16 @@ const UI = {
     this.toastTimer = setTimeout(() => (t.hidden = true), 3500);
   },
 
-  show(view) {
+  // how: "start" (first page: replaces the entry), "back" (from the history),
+  // else a tap (a new entry when the page changes).
+  show(view, how) {
+    if (how === "start") {
+      history.replaceState({ view }, "");
+      this.top = { view };
+    } else if (how !== "back" && view !== this.current) {
+      this.push({ view });
+    }
+    this.current = view;
     $$(".view").forEach((v) => (v.hidden = v.id !== "view-" + view));
     $$("nav button").forEach((b) => b.classList.toggle("on", b.dataset.view === view));
     lsSet("photos_view", view);
@@ -946,12 +955,40 @@ const UI = {
   open(i, list) {
     if (list) this.list = list;
     this.at = i;
+    if ($("#viewer").hidden) this.push({ view: this.current, viewer: true });
     $("#viewer").hidden = false;
     document.body.classList.add("noscroll");
     this.drawViewer();
   },
 
+  // Android's back gesture walks the browser history, so the viewer and each
+  // page switch get an entry: back closes the photo, then returns to the page
+  // before. Forms and selecting have no entry of their own: back dismisses
+  // them and puts the consumed entry back.
+  push(state) {
+    history.pushState(state, "");
+    this.top = state;
+  },
+  onBack(ev) {
+    const st = ev.state || { view: "today" };
+    if (!$("#sheet").hidden || this.selMode) {
+      if (!$("#sheet").hidden) $("#sheet").hidden = true;
+      else this.endSelect();
+      history.pushState(this.top, "");
+      return;
+    }
+    this.top = st;
+    if (!$("#viewer").hidden && !st.viewer) return this.closeNow();
+    if (st.view && st.view !== this.current) this.show(st.view, "back");
+  },
+
+  // ✕ or Escape: the same as back, so the history stays in step.
   close() {
+    if (this.top && this.top.viewer) history.back();
+    else this.closeNow();
+  },
+
+  closeNow() {
     $("#viewer").hidden = true;
     document.body.classList.remove("noscroll");
     $("#v-media").innerHTML = "";
@@ -1462,7 +1499,7 @@ async function start() {
   UI.restoreFilters();
   UI.today();
   Search.run();
-  UI.show(lsGet("photos_view") === "search" ? "search" : "today");
+  UI.show(lsGet("photos_view") === "search" ? "search" : "today", "start");
 }
 
 function wire() {
@@ -1477,6 +1514,7 @@ function wire() {
   $("#filters").onreset = () => setTimeout(() => Search.run(), 0);
   $("#resample").onclick = () => Search.run(true);
   $("#bagbtn").onclick = () => UI.show("bag");
+  window.addEventListener("popstate", (ev) => UI.onBack(ev));
   document.addEventListener("click", (ev) => {
     if (UI.swallowClick && Date.now() < UI.swallowClick) {
       UI.swallowClick = 0;
