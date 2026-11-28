@@ -1,11 +1,13 @@
 // App-shell cache so the page opens offline. Dropbox calls pass straight
 // through (other origin); the photo list and thumbnails live in IndexedDB.
-const CACHE_NAME = "photos-shell-v14";
+const CACHE_NAME = "photos-shell-v15";
 const SHELL_FILES = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js",
   "./manifest.json", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_FILES)));
+  // From the network, not the browser's HTTP cache: a new worker must get the new files.
+  event.waitUntil(caches.open(CACHE_NAME).then((cache) =>
+    cache.addAll(SHELL_FILES.map((f) => new Request(f, { cache: "reload" })))));
   self.skipWaiting();
 });
 
@@ -15,14 +17,13 @@ self.addEventListener("activate", (event) => {
   self.clients.claim();
 });
 
-// Network first, cache when offline: a deploy shows up on the next open.
+// The app files come from this cache, so the installed version keeps running
+// until "Update" in Settings (the gear shows a dot when a newer one is
+// deployed, as in SharedTODO). Anything else (the update check, test data)
+// goes to the network.
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin || event.request.method !== "GET") return;
-  event.respondWith(fetch(event.request).then((resp) => {
-    const copy = resp.clone();
-    caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-    return resp;
-  }).catch(() => caches.match(event.request, { ignoreSearch: true }).then((hit) => hit ||
+  event.respondWith(caches.match(event.request).then((hit) => hit || fetch(event.request).catch(() =>
     new Response("Offline and not saved yet.", { status: 503, headers: { "Content-Type": "text/plain" } }))));
 });

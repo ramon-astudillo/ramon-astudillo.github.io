@@ -139,7 +139,8 @@ const Bag = {
   },
   // Photos still in the photo list, oldest first.
   rows() {
-    const rows = this.hashes.map((h) => Index.byHash.get(h)).filter(Boolean);
+    const rows = this.hashes.map((h) => Index.byHash.get(h))
+      .filter((r) => r && !(Labels.get(r.h) || {}).del);
     sortRows(rows, "old");
     return rows;
   },
@@ -407,8 +408,8 @@ const Search = {
         if (f.label === "place" && !(s && s.place)) return false;
         if (f.label === "tagged" && !(s && s.tags.size)) return false;
       }
-      // Marked to delete: hidden everywhere unless asked for.
-      if (s && s.del && !f.showdel && f.label !== "del") return false;
+      // Marked to delete: hidden everywhere unless the box is ticked.
+      if (s && s.del && !f.showdel) return false;
       if (re && !re.test(r.p)) return false;
       return true;
     });
@@ -935,16 +936,19 @@ const UI = {
   // After the viewer closes: photos marked to delete disappear from Today and
   // from the search results (unless the search shows them).
   hideDeleted() {
-    const f = Search.filters();
-    const showdel = f.showdel || f.label === "del";
+    const showdel = Search.filters().showdel;
     $$("#grid .tile").forEach((tile) => {
       const s = this.gridRows && Labels.get(this.gridRows[tile.dataset.i].h);
       tile.hidden = !!(s && s.del && !showdel);
     });
-    if (this.delChanged) {
+    // Today re-draws when one of its photos is now marked (here or, after a
+    // sync, on another phone); the bag drops them too.
+    const gone = (r) => (Labels.get(r.h) || {}).del;
+    if (this.delChanged || (this.todayRows || []).some(gone)) {
       this.delChanged = false;
       this.today();
     }
+    if (!$("#view-bag").hidden && $("#bag-grid")._rows && $("#bag-grid")._rows.some(gone)) this.bagChanged = true;
     // Photos taken out of the bag while viewing it leave it now.
     if (this.bagChanged) {
       this.bagChanged = false;
@@ -1318,6 +1322,7 @@ const UI = {
     const strip = $("#daily-more");
     strip.innerHTML = "";
     const others = order.filter((y) => y !== year).sort().map(pickOf);
+    this.todayRows = [r].concat(others);
     if (!others.length) return;
     strip.innerHTML = "<h3>" + esc("Other years on this day (" + others.length + ")") + "</h3>";
     const g = document.createElement("div");
@@ -1336,6 +1341,7 @@ const UI = {
   // No photo on this day in any year: a favourite, a place or a year instead.
   async todayFallback(t) {
     const pick = Daily.pick(t);
+    this.todayRows = pick ? [pick.row] : [];
     const box = $("#daily");
     $("#daily-more").innerHTML = "";
     if (!pick) {
@@ -1425,6 +1431,7 @@ async function syncNow(loud) {
     await Labels.pull();
     UI.tagOptions();
     UI.syncBadge();
+    if ($("#viewer").hidden) UI.hideDeleted();
     if (loud) UI.toast("Labels up to date");
   } catch (e) {
     Labels.syncError = e.message;
@@ -1512,6 +1519,9 @@ function wire() {
     Search.run();
   };
   $("#filters").onreset = () => setTimeout(() => Search.run(), 0);
+  $('#filters [name="label"]').addEventListener("change", (ev) => {
+    if (ev.target.value === "del") $('#filters [name="showdel"]').checked = true;
+  });
   $("#resample").onclick = () => Search.run(true);
   $("#bagbtn").onclick = () => UI.show("bag");
   window.addEventListener("popstate", (ev) => UI.onBack(ev));

@@ -38,7 +38,8 @@
   header h1 { font-size: 18px; margin: 0 auto 0 0; }
   nav { display: flex; gap: 6px; }
   #gear { position: relative; }
-  #gear.has-update::after { content: ""; position: absolute; top: 3px; right: 3px; width: 8px; height: 8px;
+  #gear.has-update::after { content: ""; position: absolute; top: 3px; right: 3px; width: 9px; height: 9px;
+    border: 2px solid var(--bg);
     border-radius: 50%; background: #e0a100; }
   button.update-ready { background: #e0a100; color: #000; border-color: #e0a100; }
   nav button.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
