@@ -1318,20 +1318,20 @@ const UI = {
       UI.toast(e.message);
     }
     $(".daily-photo", box).onclick = () => this.open(0, [r]);
-    // One photo from each other year, oldest first.
+    // One photo from every year on this day, oldest first; the one above is marked.
     const strip = $("#daily-more");
     strip.innerHTML = "";
-    const others = order.filter((y) => y !== year).sort().map(pickOf);
-    this.todayRows = [r].concat(others);
-    if (!others.length) return;
-    strip.innerHTML = "<h3>" + esc("Other years on this day (" + others.length + ")") + "</h3>";
+    const all = order.slice().sort().map(pickOf);
+    this.todayRows = all;
+    if (all.length < 2) return;
+    strip.innerHTML = "<h3>" + esc("Every year on this day (" + all.length + ")") + "</h3>";
     const g = document.createElement("div");
     g.className = "strip";
-    others.forEach((x, i) => {
+    all.forEach((x, i) => {
       const tile = document.createElement("button");
-      tile.className = "tile";
+      tile.className = "tile" + (x === r ? " current" : "");
       tile.innerHTML = '<img alt=""><span class="badge yr">' + esc(dateOf(x).slice(0, 4)) + "</span>";
-      tile.onclick = () => this.open(i, others);
+      tile.onclick = () => this.open(i, all);
       g.appendChild(tile);
       Thumbs.want($("img", tile), x);
     });
