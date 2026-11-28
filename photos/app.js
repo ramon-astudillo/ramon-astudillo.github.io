@@ -737,12 +737,35 @@ const UI = {
       tile.dataset.i = i;
       tile.innerHTML = '<img alt="">' + (r.k === "video" ? '<span class="badge vid">▶</span>' : "");
       this.tileBadges(tile, r);
-      tile.onclick = () => {
-        if (this.selMode !== g.id) return this.open(i, rows);
+      const pick = () => {
         this.sel.has(r.h) ? this.sel.delete(r.h) : this.sel.add(r.h);
         tile.classList.toggle("sel", this.sel.has(r.h));
         this.drawSelbar();
       };
+      tile.onclick = () => {
+        if (this.selMode !== g.id) return this.open(i, rows);
+        pick();
+      };
+      // Hold a photo: start selecting with it (or pick it, if already selecting).
+      let timer = null, x0 = 0, y0 = 0;
+      const cancel = () => clearTimeout(timer);
+      tile.onpointerdown = (ev) => {
+        x0 = ev.clientX;
+        y0 = ev.clientY;
+        timer = setTimeout(() => {
+          // The finger is lifted after this: that click is not a tap.
+          this.swallowClick = Date.now() + 800;
+          if (this.selMode !== g.id) this.startSelect(g.id);
+          if (!this.sel.has(r.h)) pick();
+          if (navigator.vibrate) navigator.vibrate(30);
+        }, 450);
+      };
+      tile.onpointermove = (ev) => {
+        if (Math.abs(ev.clientX - x0) > 10 || Math.abs(ev.clientY - y0) > 10) cancel();
+      };
+      tile.onpointerup = cancel;
+      tile.onpointercancel = cancel;
+      tile.oncontextmenu = (ev) => ev.preventDefault();
       g.appendChild(tile);
       g._observer.observe(tile);
     });
@@ -761,6 +784,7 @@ const UI = {
     this.sel = new Set();
     if (!id) return;
     $("#sel-" + id).hidden = true;
+    document.body.classList.remove("selecting");
     $$("#" + id + " .tile.sel").forEach((t) => t.classList.remove("sel"));
   },
   selectAll(id) {
@@ -787,6 +811,7 @@ const UI = {
         : '<button type="button" data-s="out"' + (n ? "" : " disabled") + ">Take " + n + " out of the bag</button>") +
       '<button type="button" data-s="done">Done</button>';
     bar.hidden = false;
+    document.body.classList.add("selecting");
     $('[data-s="all"]', bar).onclick = () => this.selectAll(id);
     $('[data-s="done"]', bar).onclick = () => this.endSelect();
     const add = (rows) => {
@@ -1448,6 +1473,13 @@ function wire() {
   $("#filters").onreset = () => setTimeout(() => Search.run(), 0);
   $("#resample").onclick = () => Search.run(true);
   $("#bagbtn").onclick = () => UI.show("bag");
+  document.addEventListener("click", (ev) => {
+    if (UI.swallowClick && Date.now() < UI.swallowClick) {
+      UI.swallowClick = 0;
+      ev.stopPropagation();
+      ev.preventDefault();
+    }
+  }, true);
   $("#v-bag").onclick = () => UI.toggleBag();
   $$("[data-select]").forEach((b) => (b.onclick = () =>
     (UI.selMode === b.dataset.select ? UI.endSelect() : UI.startSelect(b.dataset.select))));

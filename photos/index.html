@@ -87,10 +87,15 @@
   .colpick button:first-child { border-radius: 8px 0 0 8px; }
   .colpick button:last-child { border-radius: 0 8px 8px 0; }
   .colpick button.on, .bag-actions button.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
-  .selbar { position: sticky; top: -12px; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
-    padding: 8px 0; background: var(--bg); }
+  .selbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center;
+    justify-content: center; gap: 6px; padding: 10px 16px max(10px, env(safe-area-inset-bottom));
+    background: var(--bg); border-top: 1px solid var(--line, #ccc); box-shadow: 0 -4px 12px rgba(0,0,0,.12); }
+  .selbar[hidden] { display: none; }
+  body.selecting main { padding-bottom: 140px; }
   .bag-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
   #view-bag h2 { margin: 0; font-size: 18px; }
+  .tile { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+  .tile img { -webkit-user-drag: none; pointer-events: none; }
   .tile.sel { outline: 3px solid var(--accent); outline-offset: -3px; }
   .tile.sel::after { content: "✓"; position: absolute; top: 4px; left: 4px; width: 24px; height: 24px; border-radius: 50%;
     background: var(--accent); color: var(--accent-fg); display: grid; place-items: center; font-size: 15px; }
