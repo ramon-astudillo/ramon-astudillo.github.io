@@ -87,7 +87,12 @@
   .grid.cols-4 { grid-template-columns: repeat(4, 1fr); }
   .resultbar { flex-wrap: wrap; }
   .resultbar .spacer { flex: 1; }
-  .colpick { display: inline-flex; }
+  /* Photos per row: floats at the bottom, in reach while scrolling. Hidden with
+     no photos, and while selecting (the select bar takes the bottom). */
+  .colpick { display: inline-flex; position: fixed; z-index: 4; right: 16px;
+    bottom: max(16px, env(safe-area-inset-bottom)); border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,.25); }
+  .grid:empty + .colpick, body.selecting .colpick { display: none; }
+  .grid:not(:empty) { margin-bottom: 64px; }
   .colpick button { min-width: 40px; border-radius: 0; margin-left: -1px; }
   .colpick button:first-child { border-radius: 8px 0 0 8px; }
   .colpick button:last-child { border-radius: 0 8px 8px 0; }
@@ -206,9 +211,9 @@
         <div class="row"><button type="submit" class="primary">Search</button><button type="reset">Clear</button></div>
       </form>
       <div class="resultbar"><span id="result-count" class="muted"></span><button id="resample" hidden>New sample</button>
-        <span class="spacer"></span><button data-select="grid">Select</button><span class="colpick"></span></div>
+        <span class="spacer"></span><button data-select="grid">Select</button></div>
       <div class="selbar" id="sel-grid" hidden></div>
-      <div id="grid" class="grid"></div>
+      <div id="grid" class="grid"></div><span class="colpick"></span>
     </section>
 
     <section id="view-bag" class="view" hidden>
@@ -224,9 +229,9 @@
         <button id="bag-empty">Empty bag</button>
       </div>
       <div class="resultbar"><span id="bag-count" class="muted"></span><span class="spacer"></span>
-        <button data-select="bag-grid">Select</button><span class="colpick"></span></div>
+        <button data-select="bag-grid">Select</button></div>
       <div class="selbar" id="sel-bag-grid" hidden></div>
-      <div id="bag-grid" class="grid"></div>
+      <div id="bag-grid" class="grid"></div><span class="colpick"></span>
     </section>
 
     <section id="view-settings" class="view" hidden>
