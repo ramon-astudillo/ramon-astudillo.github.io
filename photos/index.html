@@ -96,6 +96,13 @@
   #sheet form { background: var(--card); color: var(--fg); width: 100%; max-width: 520px; border-radius: 16px 16px 0 0; padding: 16px;
     padding-bottom: max(16px, env(safe-area-inset-bottom)); display: grid; gap: 10px; }
   #sheet h3 { margin: 0; }
+  #sheet form.info { max-height: 88vh; overflow-y: auto; }
+  .info h4 { margin: 6px 0 0; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+  .info dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; }
+  .info dt { color: var(--muted); }
+  .info dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+  .info .why p { margin: 0 0 4px; }
+  .info .fixes { display: flex; flex-wrap: wrap; gap: 6px; }
   #sheet p { margin: 0; }
   #sheet .row { display: flex; gap: 8px; }
   #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 40; background: #333; color: #fff;
@@ -151,6 +158,12 @@
           <option value="tagged">Tagged</option>
           <option value="none">No labels</option>
         </select>
+        <select name="ev">
+          <option value="">Any date evidence</option>
+          <option value="conflict">Camera or name date disagrees with folder</option>
+          <option value="distrusted">Camera date not trusted</option>
+          <option value="folderonly">Date from the folder only</option>
+        </select>
         <select name="tag"></select>
         <input name="place" placeholder="Place contains">
         <select name="pat"></select>
@@ -189,6 +202,8 @@
       <button data-ask="date">Date</button>
       <button data-ask="place">Place</button>
       <button data-ask="move">Move…</button>
+      <button id="v-infobtn">ⓘ Info</button>
+      <button id="v-download">⬇ Download</button>
     </div>
     <div id="v-info"></div>
   </div>

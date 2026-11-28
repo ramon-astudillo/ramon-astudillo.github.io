@@ -186,6 +186,13 @@ const DropboxBackend = {
     return r.link;
   },
 
+  // The original file, as a Blob (read-only token: files/download).
+  async download(path) {
+    const resp = await contentCall(Auth.viewer, "files/download", { path });
+    if (!resp) throw new Error("not found on Dropbox");
+    return resp.blob();
+  },
+
   async listEventFiles() {
     const r = await rpc(Auth.labels, "files/list_folder", { path: CONFIG.EVENTS_DIR });
     if (r.error) return []; // folder not made yet: no labels anywhere
@@ -226,6 +233,9 @@ const MockBackend = {
   },
   async link(path) {
     return "mock/thumb?big=1&p=" + encodeURIComponent(path);
+  },
+  async download(path) {
+    return (await fetch(await this.link(path))).blob();
   },
   async listEventFiles() {
     return (await fetch("mock/events")).json();

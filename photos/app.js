@@ -78,12 +78,16 @@ const Index = {
     const col = {};
     data.cols.forEach((c, i) => (col[c] = i));
     this.built = data.built;
+    this.evidence = "ex" in col;
     this.rows = data.rows.map((r) => {
       const p = r[col.p];
       const d = r[col.d];
       return {
         p, h: r[col.h], s: r[col.s], d, ds: r[col.ds], k: r[col.k],
         pat: r[col.pat], dev: r[col.dev], al: r[col.al],
+        // The evidence behind d (imgrepo/app_index.py); "" in older lists.
+        ex: r[col.ex] || "", exs: r[col.exs] || "", exr: r[col.exr] || "", cam: r[col.cam] || "",
+        nd: r[col.nd] || "", cm: r[col.cm] || "", op: r[col.op] || "", osrc: r[col.osrc] || "",
         name: p.slice(p.lastIndexOf("/") + 1),
         folder: p.slice(0, p.lastIndexOf("/")),
       };
@@ -238,6 +242,45 @@ function byTime(a, b) {
   return a.t < b.t ? -1 : a.t > b.t ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
+// What the folder says: ["2014", "07"], ["2014", null], or null (undated).
+function folderDate(p) {
+  const m = p.match(/^\/Pictures\/((?:19|20)\d\d)(?:\/(0[1-9]|1[0-2]))?(?:\/|$)/i);
+  return m ? [m[1], m[2] || null] : null;
+}
+// A date agrees with the folder: same year, and same month when the folder has one.
+const agrees = (date, fd) => !!(date && fd && date.slice(0, 4) === fd[0] && (!fd[1] || date.slice(5, 7) === fd[1]));
+
+// Why a photo shows the date it shows, in the order the index decided it
+// (imgrepo/app_index.py pick_date): the folder's year is trusted; a camera
+// date, else a file-name date, adds month/day/time only when it agrees.
+function dateWhy(r, s) {
+  const out = [];
+  if (s && s.date) out.push("Set by hand to " + s.date + ": it overrides everything below.");
+  const fd = folderDate(r.p);
+  if (!fd) {
+    out.push(r.al ? "It is in the undated folder “" + r.al + "”, so it has no date." : "It is not in a dated folder.");
+  } else {
+    out.push("Filed under " + fd.filter(Boolean).join("/") + ". The folder is trusted most; a camera or file-name date only adds the day and time when it agrees with it.");
+    if (!Index.evidence) {
+      out.push("Used: " + ({ exif: "the camera date", video: "the video's own date", name: "the date in the file name", folder: "the folder only" }[r.ds] || r.ds) +
+        ". The full evidence comes with the next nightly photo list.");
+    } else if (r.ds === "exif" || r.ds === "video") {
+      out.push((r.ds === "video" ? "The video's own date " : "The camera date ") + r.ex + " agrees, so it is used.");
+    } else {
+      if (!r.ex) out.push("There is no camera date" + (r.exs === "exif_nodate" ? " (the file has camera data but no date)" : "") + ".");
+      else if (r.exs === "suspicious") out.push("The camera date " + r.ex + " is not trusted: " + r.exr + ".");
+      else if (!agrees(r.ex, fd)) out.push("The camera date " + r.ex + " does not agree with the folder.");
+      if (r.ds === "name") out.push("The date in the file name, " + r.nd + ", agrees, so it is used.");
+      else {
+        out.push(r.nd ? "The date in the file name, " + r.nd + ", does not agree with the folder." : "The file name has no date.");
+        out.push("So only the folder's " + (fd[1] ? "month" : "year") + " is known.");
+      }
+    }
+  }
+  if (r.op) out.push("Before it was filed it was at " + r.op + (r.osrc ? " (its folder was chosen from: " + r.osrc + ")" : "") + ".");
+  return out;
+}
+
 // The date a photo is shown under: a person's date beats the index's.
 function dateOf(row) {
   const s = Labels.get(row.h);
@@ -278,6 +321,12 @@ const Search = {
       if (f.dev && r.dev !== f.dev) return false;
       if (f.kind && r.k !== f.kind) return false;
       if (f.tag && !(s && s.tags.has(f.tag))) return false;
+      if (f.ev) {
+        const fd = folderDate(r.p);
+        if (f.ev === "conflict" && !(fd && ((r.ex && !agrees(r.ex, fd)) || (r.nd && !agrees(r.nd, fd))))) return false;
+        if (f.ev === "distrusted" && r.exs !== "suspicious") return false;
+        if (f.ev === "folderonly" && r.ds !== "folder") return false;
+      }
       if (place && !(s && s.place && s.place.place.toLowerCase().includes(place))) return false;
       if (f.label) {
         if (f.label === "none" && s && (s.fav || s.del || s.tags.size || s.date || s.place || s.move)) return false;
@@ -677,6 +726,74 @@ const UI = {
     if (op === "del") this.delChanged = true;
   },
 
+  // Everything known about the photo, why it has its date, and one-tap date
+  // fixes from the evidence (a label, like typing it under Date).
+  info() {
+    const r = this.list[this.at];
+    const s = Labels.get(r.h) || { fav: false, del: false, tags: new Set(), date: "", place: null, move: "" };
+    const d = dateOf(r);
+    const kb = r.s >= 1048576 ? (r.s / 1048576).toFixed(1) + " MB" : Math.round(r.s / 1024) + " KB";
+    const exState = { exif: "trusted", video: "trusted", suspicious: "not trusted", exif_nodate: "no date in it", video_nodate: "no date in it" }[r.exs] || r.exs;
+    const row = (k, v) => (v ? "<dt>" + esc(k) + "</dt><dd>" + v + "</dd>" : "");
+    const fixes = [["camera date", r.ex], ["file-name date", r.nd], ["file date", r.cm]]
+      .map(([k, v]) => [k, (v || "").slice(0, 10)])
+      .filter(([, v]) => v && v !== (d || "").slice(0, 10));
+    const sheet = $("#sheet");
+    sheet.innerHTML = '<form class="info"><h3>' + esc(r.name) + "</h3>" +
+      "<h4>Date</h4><dl>" + row("Shown", esc(d || "unknown") + (s.date ? " (set by hand)" : "")) + "</dl>" +
+      '<div class="why">' + dateWhy(r, s).map((x) => "<p>" + esc(x) + "</p>").join("") + "</div>" +
+      "<h4>Evidence</h4><dl>" +
+      row("Folder", esc(r.folder)) +
+      row("Camera date", Index.evidence ? (r.ex ? esc(r.ex) + (exState ? ' <span class="muted">(' + esc(exState) + ")</span>" : "") : "none") : "") +
+      row("Why not trusted", esc(r.exr)) +
+      row("Camera", esc(r.cam)) +
+      row("File-name date", Index.evidence ? esc(r.nd || "none") : "") +
+      row("File date", esc(r.cm) + (r.cm ? ' <span class="muted">(modified time Dropbox has; often the copy date)</span>' : "")) +
+      row("Came from", esc(r.op)) +
+      row("Folder chosen by", esc(r.osrc)) + "</dl>" +
+      (fixes.length ? '<div class="fixes">' + fixes.map(([k, v]) =>
+        '<button type="button" data-fix="' + esc(v) + '">Use ' + esc(k) + " " + esc(v) + "</button>").join("") + "</div>" +
+        '<p class="muted small">Sets the date label (like Date…). Nothing is moved.</p>' : "") +
+      "<h4>File</h4><dl>" +
+      row("Path", esc(r.p)) + row("Size", esc(kb)) + row("Kind", esc(r.k)) +
+      row("Named by", esc(r.dev)) + row("Name pattern", esc(r.pat)) + row("Album", esc(r.al)) +
+      row("Content hash", '<span class="small">' + esc(r.h.slice(0, 16)) + "…</span>") + "</dl>" +
+      "<h4>Labels</h4><dl>" +
+      row("Favourite", s.fav ? "★ yes" : "") + row("To delete", s.del ? "🗑 yes (a request)" : "") +
+      row("Tags", esc(Array.from(s.tags).sort().join(", "))) +
+      row("Place", s.place ? esc(s.place.place) + (s.place.lat != null ? " (" + s.place.lat + ", " + s.place.lon + ")" : "") : "") +
+      row("Move to", esc(s.move)) + row("Date", esc(s.date)) +
+      row("Last change", s.last ? esc(s.last.by + ", " + new Date(s.last.t).toLocaleString()) : "none") + "</dl>" +
+      '<div class="row"><button type="button" data-dl>⬇ Download</button><button type="submit" class="primary">Close</button></div></form>';
+    sheet.hidden = false;
+    const f = $("form", sheet);
+    f.onsubmit = (ev) => { ev.preventDefault(); sheet.hidden = true; };
+    $("[data-dl]", f).onclick = () => this.download();
+    $$("[data-fix]", f).forEach((b) => (b.onclick = () => {
+      this.label("date", { d: b.dataset.fix });
+      sheet.hidden = true;
+      UI.toast("Date set to " + b.dataset.fix);
+    }));
+  },
+
+  // The original file, saved by the browser under its own name.
+  async download() {
+    const r = this.list[this.at];
+    UI.toast("Downloading " + r.name + "…");
+    try {
+      const blob = await Backend.download(r.p);
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = r.name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    } catch (e) {
+      UI.toast("Download failed: " + e.message);
+    }
+  },
+
   // A small form sheet for date / place / move / tag.
   ask(kind) {
     const r = this.list[this.at];
@@ -998,6 +1115,8 @@ function wire() {
     const s = Labels.get(UI.list[UI.at].h);
     UI.label("fav", { on: !(s && s.fav) });
   };
+  $("#v-infobtn").onclick = () => UI.info();
+  $("#v-download").onclick = () => UI.download();
   $("#v-del").onclick = () => {
     const s = Labels.get(UI.list[UI.at].h);
     UI.label("del", { on: !(s && s.del) });
