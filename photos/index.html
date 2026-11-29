@@ -66,7 +66,8 @@
   #filters label.check input { width: auto; }
   #filters label.date { display: flex; align-items: center; gap: 6px; }
   #filters label.date input { flex: 1; min-width: 0; }
-  #date-hint { margin-top: -4px; }
+  .frow.dates label.date { flex: 1; min-width: 0; gap: 4px; }
+  .frow.dates input[type=date] { padding-left: 6px; padding-right: 4px; font-size: 15px; }
   #filters .row { grid-column: 1 / -1; display: flex; gap: 8px; }
   /* Added filters: one row each (field, value, ✕); "+ Add filter" below them. */
   #chips:empty { display: none; }
@@ -78,7 +79,6 @@
   #addf-value { display: flex; }
   .frow .x { flex: none; min-width: 36px; padding-left: 0; padding-right: 0; }
   #addf-field { flex: 1; }
-  #addf-value:not(:empty) ~ #clear-all { display: none; }
   .resultbar label.check { display: flex; align-items: center; gap: 4px; }
   .resultbar label.check input { width: auto; }
   .resultbar #sort { width: auto; }
@@ -199,13 +199,13 @@
 
     <section id="view-search" class="view" hidden>
       <form id="filters" autocomplete="off">
-        <label class="date">From <input type="date" name="from"></label>
-        <label class="date">To <input type="date" name="to"></label>
-        <div class="wide muted small" id="date-hint"></div>
+        <div class="wide frow dates"><label class="date">From <input type="date" name="from"></label>
+          <label class="date">To <input type="date" name="to"></label>
+          <button type="button" class="x" id="clear-dates" aria-label="Any date" hidden>✕</button></div>
         <input name="place" class="wide" placeholder="Place contains" enterkeyhint="search">
         <div id="chips" class="wide"></div>
         <div id="addf" class="wide frow"><select id="addf-field" aria-label="Add a filter"></select><span id="addf-value"></span>
-          <button type="reset" id="clear-all" hidden>Clear all</button></div>
+          <button type="reset" id="clear-all" hidden>Clear search</button></div>
       </form>
       <div class="resultbar"><span id="result-count" class="muted"></span><button id="resample" hidden>New sample</button>
         <span class="spacer"></span>

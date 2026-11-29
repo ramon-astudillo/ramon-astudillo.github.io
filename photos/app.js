@@ -462,7 +462,15 @@ const Search = {
       FIELDS.filter((fd) => fd.multi || !used.has(fd.key)).map((fd) => '<option value="' + fd.key + '">' + esc(fd.name) + "</option>").join("");
     sel.value = "";
     $("#addf-value").innerHTML = "";
-    $("#clear-all").hidden = !this.extra.length;
+    this.drawClear();
+  },
+
+  // ✕ beside the dates when one is set; "Clear search" when anything is.
+  drawClear() {
+    const form = $("#filters");
+    const dated = !!(form.from.value || form.to.value);
+    $("#clear-dates").hidden = !dated;
+    $("#clear-all").hidden = !(dated || form.place.value.trim() || this.extra.length);
   },
 
   // "+ Add filter": pick a field, then its value; it becomes a row above.
@@ -1482,7 +1490,6 @@ const UI = {
         el.min = first;
         el.max = last;
       });
-      $("#date-hint").textContent = "Empty: from the first photo (" + first + ") to the last (" + last + "), and photos with no date.";
     }
     Search.opts = { pat: count("pat"), dev: count("dev"), al: count("al") };
     this.tagOptions();
@@ -1753,10 +1760,20 @@ function wire() {
   $("#filters").onreset = () => setTimeout(() => {
     Search.extra = [];
     Search.drawChips();
+    Search.drawClear();
     Search.run();
   }, 0);
   // Any change searches again (the place box on Enter or leaving it).
-  ["from", "to", "place"].forEach((n) => ($("#filters")[n].onchange = () => Search.run()));
+  ["from", "to", "place"].forEach((n) => ($("#filters")[n].onchange = () => {
+    Search.drawClear();
+    Search.run();
+  }));
+  $("#clear-dates").onclick = () => {
+    $("#filters").from.value = "";
+    $("#filters").to.value = "";
+    Search.drawClear();
+    Search.run();
+  };
   $("#sort").onchange = () => Search.run();
   $("#random").onchange = () => Search.run();
   $("#addf-field").onchange = (ev) => Search.addField(ev.target.value);
