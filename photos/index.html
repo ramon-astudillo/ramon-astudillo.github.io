@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="25">
+<html lang="en" data-v="26">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -81,7 +81,8 @@
   #addf-field { flex: 1; }
   .resultbar label.check { display: flex; align-items: center; gap: 4px; }
   .resultbar label.check input { width: auto; }
-  .resultbar #sort { width: auto; }
+  .resultbar #sort, .resultbar #pagesize { width: auto; padding-left: 8px; padding-right: 4px; }
+  #view-search .resultbar { gap: 6px; }
   @media (min-width: 700px) { #filters { grid-template-columns: repeat(4, 1fr); } }
   .resultbar { display: flex; align-items: center; gap: 10px; margin: 6px 0 10px; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 4px; }
@@ -207,11 +208,11 @@
         <div id="addf" class="wide frow"><select id="addf-field" aria-label="Add a filter"></select><span id="addf-value"></span>
           <button type="reset" id="clear-all" hidden>Clear search</button></div>
       </form>
-      <div class="resultbar"><span id="result-count" class="muted"></span><button id="resample" hidden>New sample</button>
-        <span class="spacer"></span>
-        <select id="sort" aria-label="Order"><option value="old">Oldest first</option><option value="new">Newest first</option></select>
+      <div class="resultbar"><span id="result-count" class="muted" style="flex-basis:100%"></span>
+        <select id="sort" aria-label="Order"><option value="old">Oldest</option><option value="new">Newest</option></select>
         <label class="check"><input type="checkbox" id="random"> Random</label>
-        <button data-select="grid">Select</button></div>
+        <select id="pagesize" aria-label="Photos at a time"><option>30</option><option>60</option><option>120</option><option>240</option><option>480</option></select>
+        <span class="spacer"></span><button id="resample" hidden>New sample</button></div>
       <div class="selbar" id="sel-grid" hidden></div>
       <div id="grid" class="grid"></div>
       <div class="bottombar"><span class="batchnav" hidden><span id="batch-left"></span><button type="button" id="batch-prev" aria-label="Earlier batch">‹</button><select id="batch"></select><button type="button" id="batch-next" aria-label="Later batch">›</button></span><span class="colpick"></span></div>
@@ -230,8 +231,7 @@
         <button id="bag-undo" hidden>↶ Undo last change</button>
         <button id="bag-empty">Empty bag</button>
       </div>
-      <div class="resultbar"><span id="bag-count" class="muted"></span><span class="spacer"></span>
-        <button data-select="bag-grid">Select</button></div>
+      <div class="resultbar"><span id="bag-count" class="muted"></span></div>
       <div class="selbar" id="sel-bag-grid" hidden></div>
       <div id="bag-grid" class="grid"></div>
       <div class="bottombar"><span class="colpick"></span></div>

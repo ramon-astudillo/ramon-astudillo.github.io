@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "25";
+const APP_JS_VERSION = "26";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -595,6 +595,12 @@ const Search = {
   // only photos this search has not shown yet, until all have been seen.
   seen: { key: "", hashes: new Set() },
 
+  // Photos shown at a time (a sample, or a batch), chosen beside the order.
+  size() {
+    const n = parseInt(lsGet("photos_pagesize") || "120", 10);
+    return [30, 60, 120, 240, 480].includes(n) ? n : 120;
+  },
+
   run(resample) {
     const f = this.filters();
     let found;
@@ -615,7 +621,7 @@ const Search = {
       $("#resample").hidden = true;
       return this.batches(found, f.sort);
     }
-    if (found.length > CONFIG.EXHAUSTIVE_LIMIT) {
+    if (found.length > this.size()) {
       const key = JSON.stringify(f);
       if (!resample || this.seen.key !== key) this.seen = { key, hashes: new Set() };
       let left = found.filter((r) => !this.seen.hashes.has(r.h));
@@ -623,11 +629,12 @@ const Search = {
         this.seen.hashes.clear();
         left = found;
       }
-      shown = sample(left, CONFIG.SAMPLE_SIZE);
+      shown = sample(left, this.size());
       shown.forEach((r) => this.seen.hashes.add(r.h));
       note = found.length.toLocaleString() + " photos: showing a random " + shown.length +
         " (" + this.seen.hashes.size.toLocaleString() + " seen)";
       $("#resample").hidden = false;
+      $("#resample").textContent = "New sample";
     } else {
       note = found.length + (found.length === 1 ? " photo" : " photos");
       $("#resample").hidden = true;
@@ -647,7 +654,7 @@ const Search = {
     const rows = found.filter((r) => dateOf(r));
     sortRows(rows, how);
     found.forEach((r) => dateOf(r) || rows.push(r));
-    const n = CONFIG.SAMPLE_SIZE;
+    const n = this.size();
     this.pages = [];
     for (let i = 0; i < rows.length; i += n) this.pages.push(rows.slice(i, i + n));
     const day = (r) => dateOf(r).slice(0, 10) || "no date";
@@ -679,7 +686,10 @@ const Search = {
     const left = pages.length - 1 - i;
     $("#batch-left").textContent = (i + 1) + " of " + pages.length + " · " + (left ? left + " left" : "last");
     const total = pages.reduce((s, pg) => s + pg.length, 0);
-    const first = i * CONFIG.SAMPLE_SIZE + 1;
+    const first = i * this.size() + 1;
+    // Not random: the same button moves to the next batch.
+    $("#resample").hidden = left === 0;
+    $("#resample").textContent = "Next";
     $("#result-count").textContent = total.toLocaleString() + (total === 1 ? " photo" : " photos") +
       (pages.length > 1 ? ": " + first.toLocaleString() + "–" + (first + pages[i].length - 1).toLocaleString() +
         " (batch " + (i + 1) + " of " + pages.length + ")" : "");
@@ -1803,7 +1813,12 @@ function wire() {
   $("#sort").onchange = () => Search.run();
   $("#random").onchange = () => Search.run();
   $("#addf-field").onchange = (ev) => Search.addField(ev.target.value);
-  $("#resample").onclick = () => Search.run(true);
+  $("#resample").onclick = () => ($("#random").checked ? Search.run(true) : Search.showBatch(Search.page + 1, true));
+  $("#pagesize").value = String(Search.size());
+  $("#pagesize").onchange = (ev) => {
+    lsSet("photos_pagesize", ev.target.value);
+    Search.run();
+  };
   $("#batch").onchange = (ev) => Search.showBatch(parseInt(ev.target.value, 10), true);
   $("#batch-prev").onclick = () => Search.showBatch(Search.page - 1, true);
   $("#batch-next").onclick = () => Search.showBatch(Search.page + 1, true);
@@ -1817,8 +1832,6 @@ function wire() {
     }
   }, true);
   $("#v-bag").onclick = () => UI.toggleBag();
-  $$("[data-select]").forEach((b) => (b.onclick = () =>
-    (UI.selMode === b.dataset.select ? UI.endSelect() : UI.startSelect(b.dataset.select))));
   $$("[data-batch]").forEach((b) => (b.onclick = () => UI.batch(b.dataset.batch, b.dataset.on === "1")));
   $("#bag-undo").onclick = () => UI.undoLast();
   $("#bag-del").onclick = () => UI.batchDel();
