@@ -486,7 +486,7 @@ const Search = {
     };
     $("#batch").innerHTML = this.pages.map((pg, i) => {
       const a = day(pg[0]), b = day(pg[pg.length - 1]);
-      return '<option value="' + i + '">' + esc((i + 1) + " · " + span(a, b)) + "</option>";
+      return '<option value="' + i + '">' + esc(span(a, b)) + "</option>";
     }).join("");
     $(".batchnav").hidden = this.pages.length < 2;
     this.showBatch(0);
@@ -503,6 +503,8 @@ const Search = {
     $("#batch").value = String(i);
     $("#batch-prev").disabled = i === 0;
     $("#batch-next").disabled = i === pages.length - 1;
+    const left = pages.length - 1 - i;
+    $("#batch-left").textContent = (i + 1) + " of " + pages.length + " · " + (left ? left + " left" : "last");
     const total = pages.reduce((s, pg) => s + pg.length, 0);
     const first = i * CONFIG.SAMPLE_SIZE + 1;
     $("#result-count").textContent = total.toLocaleString() + (total === 1 ? " photo" : " photos") +
