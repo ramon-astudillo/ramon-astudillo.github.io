@@ -364,13 +364,141 @@ function dateOf(row) {
 
 // -- search --------------------------------------------------------------------
 
+// The search fields beyond dates and place, added one at a time ("+ Add
+// filter"). key = the filter's name in the search; multi: can be added more
+// than once (all must hold); text: typed; flag: no value.
+const FIELDS = [
+  { key: "lab", name: "Album" },
+  { key: "tags", name: "Tag", multi: true },
+  { key: "label", name: "Label" },
+  { key: "album", name: "Folder" },
+  { key: "kind", name: "Type" },
+  { key: "ev", name: "Date evidence" },
+  { key: "undated", name: "Date unknown", flag: true },
+  { key: "pat", name: "Name pattern" },
+  { key: "dev", name: "Device" },
+  { key: "regex", name: "File name", text: "Regex, e.g. ^/Pictures/2014/0[78]" },
+];
+const FIELD = new Map(FIELDS.map((x) => [x.key, x]));
+
 const Search = {
+  extra: [], // the added filters: {key, value}
+  opts: {}, // counts from the index, filled once it loads
+
+  // [value, text] choices for a field.
+  choices(key) {
+    const counted = (pairs, pre) => (pairs || []).map(([v, n]) => [v, (pre || "") + v + " (" + n.toLocaleString() + ")"]);
+    if (key === "lab") return [[NO_ALBUM, "No album"]].concat(Labels.allAlbums().filter((t) => t !== NO_ALBUM).map((t) => [t, t]));
+    if (key === "tags") return Labels.allTags().map((t) => [t, t]);
+    if (key === "label") return [["fav", "♥ Favourites"], ["del", "🗑 Marked to delete"], ["move", "Move requested"],
+      ["date", "Date set by hand"], ["place", "With a place"], ["tagged", "Tagged"], ["albumed", "In an album"], ["none", "No labels"]];
+    if (key === "album") return [["dated", "Dated folders only"]].concat(counted(this.opts.al, "Undated folder: "));
+    if (key === "kind") return [["photo", "Photos"], ["video", "Videos"]];
+    if (key === "ev") return [["conflict", "Camera or name date disagrees with folder"], ["distrusted", "Camera date not trusted"],
+      ["folderonly", "Date from the folder only"]];
+    if (key === "pat") return counted(this.opts.pat);
+    if (key === "dev") return counted(this.opts.dev);
+    return [];
+  },
+
   filters() {
-    const f = {};
-    $$("#filters [name]").forEach((el) => {
-      f[el.name] = el.type === "checkbox" ? el.checked : el.value.trim();
+    const form = $("#filters");
+    const f = { from: form.from.value, to: form.to.value, place: form.place.value.trim(),
+      sort: $("#sort").value, random: $("#random").checked };
+    this.extra.forEach((x) => {
+      const fd = FIELD.get(x.key);
+      if (fd.multi) (f[x.key] = f[x.key] || []).push(x.value);
+      else f[x.key] = fd.flag ? true : x.value;
     });
+    // 🗑 photos only show when asked for with Label: 🗑.
+    f.showdel = f.label === "del";
     return f;
+  },
+
+  // Value control for a field: a list or a text box. onPick(value).
+  valueControl(fd, value, onPick) {
+    let el;
+    if (fd.text) {
+      el = document.createElement("input");
+      el.placeholder = fd.text;
+      el.enterKeyHint = "search";
+      el.value = value || "";
+      el.onchange = () => el.value.trim() && onPick(el.value.trim());
+    } else {
+      el = document.createElement("select");
+      const list = this.choices(fd.key);
+      if (value && !list.some(([v]) => v === value)) list.unshift([value, value]);
+      el.innerHTML = (value ? "" : '<option value="">Choose…</option>') +
+        list.map(([v, t]) => '<option value="' + esc(v) + '">' + esc(t) + "</option>").join("");
+      if (value) el.value = value;
+      el.onchange = () => el.value && onPick(el.value);
+    }
+    return el;
+  },
+
+  // The added filters, one row each, then "+ Add filter".
+  drawChips() {
+    const box = $("#chips");
+    box.innerHTML = "";
+    this.extra.forEach((x, i) => {
+      const fd = FIELD.get(x.key);
+      const row = document.createElement("div");
+      row.className = "frow";
+      row.innerHTML = '<span class="fname">' + esc(fd.name) + "</span>";
+      if (fd.flag) row.insertAdjacentHTML("beforeend", '<span style="flex:1">Yes</span>');
+      else row.appendChild(this.valueControl(fd, x.value, (v) => { x.value = v; this.run(); }));
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "x";
+      del.textContent = "✕";
+      del.setAttribute("aria-label", "Remove " + fd.name);
+      del.onclick = () => { this.extra.splice(i, 1); this.drawChips(); this.run(); };
+      row.appendChild(del);
+      box.appendChild(row);
+    });
+    const used = new Set(this.extra.map((x) => x.key));
+    const sel = $("#addf-field");
+    sel.innerHTML = '<option value="">+ Add filter…</option>' +
+      FIELDS.filter((fd) => fd.multi || !used.has(fd.key)).map((fd) => '<option value="' + fd.key + '">' + esc(fd.name) + "</option>").join("");
+    sel.value = "";
+    $("#addf-value").innerHTML = "";
+    $("#clear-all").hidden = !this.extra.length;
+  },
+
+  // "+ Add filter": pick a field, then its value; it becomes a row above.
+  addField(key) {
+    const fd = FIELD.get(key);
+    const slot = $("#addf-value");
+    slot.innerHTML = "";
+    if (!fd) return;
+    const add = (value) => { this.extra.push({ key, value }); this.drawChips(); this.run(); };
+    if (fd.flag) return add(true);
+    const el = this.valueControl(fd, "", add);
+    slot.appendChild(el);
+    el.focus();
+    if (!fd.text && el.showPicker) {
+      try { el.showPicker(); } catch (e) { /* not allowed here: the list is focused */ }
+    }
+  },
+
+  // A saved search back as rows (also reads the form of v21 and before).
+  restore(f) {
+    const form = $("#filters");
+    ["from", "to", "place"].forEach((n) => (form[n].value = f[n] || ""));
+    if (f.sort === "random") {
+      f.sort = "old";
+      f.random = true;
+    }
+    $("#sort").value = f.sort === "new" ? "new" : "old";
+    $("#random").checked = !!f.random;
+    if (f.tag && !f.tags) f.tags = [f.tag];
+    this.extra = [];
+    FIELDS.forEach((fd) => {
+      const v = f[fd.key];
+      if (fd.multi) (Array.isArray(v) ? v : []).forEach((t) => this.extra.push({ key: fd.key, value: t }));
+      else if (fd.flag ? v === true : v) this.extra.push({ key: fd.key, value: v });
+    });
+    this.drawChips();
   },
 
   match(f) {
@@ -398,7 +526,7 @@ const Search = {
       if (f.pat && r.pat !== f.pat) return false;
       if (f.dev && r.dev !== f.dev) return false;
       if (f.kind && r.k !== f.kind) return false;
-      if (f.tag && !(s && s.tags.has(f.tag))) return false;
+      if (f.tags && !f.tags.every((t) => s && s.tags.has(t))) return false;
       // The "No album" option: photos in no album.
       if (f.lab === NO_ALBUM ? s && s.albums.size : f.lab && !(s && s.albums.has(f.lab))) return false;
       if (f.ev) {
@@ -1342,10 +1470,6 @@ const UI = {
       Index.rows.forEach((r) => r[key] && n.set(r[key], (n.get(r[key]) || 0) + 1));
       return Array.from(n.entries()).sort((a, b) => b[1] - a[1]);
     };
-    const fill = (name, pairs, first) => {
-      $('#filters [name="' + name + '"]').innerHTML = '<option value="">' + first + "</option>" +
-        pairs.map(([v, n]) => '<option value="' + esc(v) + '">' + esc(v) + " (" + n.toLocaleString() + ")</option>").join("");
-    };
     // The date pickers run from the first photo to the last.
     // A date known only to the year or month counts from its first day to its last.
     const days = Index.rows.map((r) => r.d).filter(Boolean).map((d) => d.slice(0, 10)).sort();
@@ -1360,39 +1484,21 @@ const UI = {
       });
       $("#date-hint").textContent = "Empty: from the first photo (" + first + ") to the last (" + last + "), and photos with no date.";
     }
-    fill("pat", count("pat"), "Any name pattern");
-    fill("dev", count("dev"), "Any device");
-    $('#filters [name="album"]').innerHTML = '<option value="">All folders</option><option value="dated">Dated folders only</option>' +
-      count("al").map(([v, n]) => '<option value="' + esc(v) + '">Undated folder: ' + esc(v) + " (" + n + ")</option>").join("");
+    Search.opts = { pat: count("pat"), dev: count("dev"), al: count("al") };
     this.tagOptions();
   },
 
+  // Tags and albums change with labels: re-draw the rows' lists (unless one
+  // is being chosen right now).
   tagOptions() {
-    const sel = $('#filters [name="tag"]');
-    const cur = sel.value;
-    sel.innerHTML = '<option value="">Any tag</option>' + Labels.allTags().map((t) => '<option>' + esc(t) + "</option>").join("");
-    sel.value = cur;
-    const alb = $('#filters [name="lab"]');
-    const curA = alb.value;
-    alb.innerHTML = '<option value="">Any album</option><option value="' + NO_ALBUM + '">No album</option>' + Labels.allAlbums().filter((t) => t !== NO_ALBUM).map((t) => '<option>' + esc(t) + "</option>").join("");
-    alb.value = curA;
+    if (!$("#addf-value").childElementCount) Search.drawChips();
   },
 
   restoreFilters() {
     let f = null;
     try { f = JSON.parse(lsGet("photos_filters") || "null"); } catch (e) { f = null; }
     if (!f) return;
-    f.showdel = false;
-    if (f.sort === "random") {
-      // Before v19, Random was an order; now it is the sample box.
-      f.sort = "old";
-      f.random = true;
-    }
-    $$("#filters [name]").forEach((el) => {
-      if (!(el.name in f)) return;
-      if (el.type === "checkbox") el.checked = f[el.name];
-      else el.value = f[el.name];
-    });
+    Search.restore(f);
   },
 
   // Today: one photo from one earlier year on this day, and below it one
@@ -1643,10 +1749,17 @@ function wire() {
     ev.preventDefault();
     Search.run();
   };
-  $("#filters").onreset = () => setTimeout(() => Search.run(), 0);
-  $('#filters [name="label"]').addEventListener("change", (ev) => {
-    if (ev.target.value === "del") $('#filters [name="showdel"]').checked = true;
-  });
+  // Clear all: dates, place and the added filters (order and Random stay).
+  $("#filters").onreset = () => setTimeout(() => {
+    Search.extra = [];
+    Search.drawChips();
+    Search.run();
+  }, 0);
+  // Any change searches again (the place box on Enter or leaving it).
+  ["from", "to", "place"].forEach((n) => ($("#filters")[n].onchange = () => Search.run()));
+  $("#sort").onchange = () => Search.run();
+  $("#random").onchange = () => Search.run();
+  $("#addf-field").onchange = (ev) => Search.addField(ev.target.value);
   $("#resample").onclick = () => Search.run(true);
   $("#batch").onchange = (ev) => Search.showBatch(parseInt(ev.target.value, 10), true);
   $("#batch-prev").onclick = () => Search.showBatch(Search.page - 1, true);

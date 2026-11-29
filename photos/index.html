@@ -68,6 +68,20 @@
   #filters label.date input { flex: 1; min-width: 0; }
   #date-hint { margin-top: -4px; }
   #filters .row { grid-column: 1 / -1; display: flex; gap: 8px; }
+  /* Added filters: one row each (field, value, ✕); "+ Add filter" below them. */
+  #chips:empty { display: none; }
+  #chips { display: flex; flex-direction: column; gap: 6px; }
+  .frow { display: flex; align-items: center; gap: 6px; }
+  .frow .fname { flex: none; width: 96px; font-size: 14px; color: var(--muted, #777); }
+  .frow select, .frow input, #addf-value { flex: 1; min-width: 0; }
+  #addf-value:empty { display: none; }
+  #addf-value { display: flex; }
+  .frow .x { flex: none; min-width: 36px; padding-left: 0; padding-right: 0; }
+  #addf-field { flex: 1; }
+  #addf-value:not(:empty) ~ #clear-all { display: none; }
+  .resultbar label.check { display: flex; align-items: center; gap: 4px; }
+  .resultbar label.check input { width: auto; }
+  .resultbar #sort { width: auto; }
   @media (min-width: 700px) { #filters { grid-template-columns: repeat(4, 1fr); } }
   .resultbar { display: flex; align-items: center; gap: 10px; margin: 6px 0 10px; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 4px; }
@@ -188,43 +202,16 @@
         <label class="date">From <input type="date" name="from"></label>
         <label class="date">To <input type="date" name="to"></label>
         <div class="wide muted small" id="date-hint"></div>
-        <select name="album"></select>
-        <select name="kind">
-          <option value="">Photos and videos</option><option value="photo">Photos</option><option value="video">Videos</option>
-        </select>
-        <select name="label">
-          <option value="">Any label</option>
-          <option value="fav">♥ Favourites</option>
-          <option value="del">🗑 Marked to delete</option>
-          <option value="move">Move requested</option>
-          <option value="date">Date set by hand</option>
-          <option value="place">With a place</option>
-          <option value="tagged">Tagged</option>
-          <option value="albumed">In an album</option>
-          <option value="none">No labels</option>
-        </select>
-        <select name="ev">
-          <option value="">Any date evidence</option>
-          <option value="conflict">Camera or name date disagrees with folder</option>
-          <option value="distrusted">Camera date not trusted</option>
-          <option value="folderonly">Date from the folder only</option>
-        </select>
-        <select name="tag"></select>
-        <select name="lab"></select>
-        <input name="place" placeholder="Place contains">
-        <select name="pat"></select>
-        <select name="dev"></select>
-        <select name="sort">
-          <option value="old">Oldest first</option><option value="new">Newest first</option>
-        </select>
-        <input name="regex" class="wide" placeholder="File name or path pattern (regex), e.g. ^/Pictures/YYYY/0[78]">
-        <label class="check"><input type="checkbox" name="random"> Random sample</label>
-        <label class="check"><input type="checkbox" name="undated"> Date unknown only</label>
-        <label class="check"><input type="checkbox" name="showdel"> Show 🗑 marked to delete</label>
-        <div class="row"><button type="submit" class="primary">Search</button><button type="reset">Clear</button></div>
+        <input name="place" class="wide" placeholder="Place contains" enterkeyhint="search">
+        <div id="chips" class="wide"></div>
+        <div id="addf" class="wide frow"><select id="addf-field" aria-label="Add a filter"></select><span id="addf-value"></span>
+          <button type="reset" id="clear-all" hidden>Clear all</button></div>
       </form>
       <div class="resultbar"><span id="result-count" class="muted"></span><button id="resample" hidden>New sample</button>
-        <span class="spacer"></span><button data-select="grid">Select</button></div>
+        <span class="spacer"></span>
+        <select id="sort" aria-label="Order"><option value="old">Oldest first</option><option value="new">Newest first</option></select>
+        <label class="check"><input type="checkbox" id="random"> Random</label>
+        <button data-select="grid">Select</button></div>
       <div class="selbar" id="sel-grid" hidden></div>
       <div id="grid" class="grid"></div>
       <div class="bottombar"><span class="batchnav" hidden><span id="batch-left"></span><button type="button" id="batch-prev" aria-label="Earlier batch">‹</button><select id="batch"></select><button type="button" id="batch-next" aria-label="Later batch">›</button></span><span class="colpick"></span></div>
