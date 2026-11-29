@@ -4,6 +4,36 @@
 
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
+// The same number in index.html, config.js and here: a mix (files of two
+// versions from the caches) breaks the page, so it is replaced, once.
+const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
+const APP_JS_VERSION = "25";
+
+// Only this app's service worker and caches (Shared TODO lives on the same site).
+const OWN_SCOPE = new URL("./", location.href).href;
+async function dropOwnCaches() {
+  if ("serviceWorker" in navigator) {
+    for (const reg of await navigator.serviceWorker.getRegistrations()) {
+      if (reg.scope === OWN_SCOPE) await reg.unregister();
+    }
+  }
+  if ("caches" in window) {
+    for (const k of await caches.keys()) if (k.startsWith("photos-")) await caches.delete(k);
+  }
+}
+// Fresh copies past the browser's and GitHub's caches, then a reload by a new
+// address (so the page itself is not the cached one either).
+async function reloadFresh() {
+  const bust = "_=" + Date.now();
+  await Promise.all(SHELL_URLS.map((u) => fetch(u, { cache: "reload" }).catch(() => {})));
+  const mock = new URLSearchParams(location.search).has("mock");
+  location.replace("./?" + (mock ? "mock&" : "") + bust);
+}
+const MIXED = document.documentElement.dataset.v !== CONFIG.APP_VERSION || APP_JS_VERSION !== CONFIG.APP_VERSION;
+if (new URLSearchParams(location.search).has("_")) {
+  history.replaceState(null, "", location.pathname + (new URLSearchParams(location.search).has("mock") ? "?mock" : ""));
+}
+
 const $ = (sel, root) => (root || document).querySelector(sel);
 const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g,
@@ -687,7 +717,6 @@ function sortRows(rows, how) {
 // drops the service worker and its cache and reloads. Labels, the photo list,
 // thumbnails and the Dropbox login stay (IndexedDB/localStorage).
 
-const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
 
 const Update = {
   version: null, // the deployed version, when it differs from this one
@@ -715,15 +744,12 @@ const Update = {
     const btn = $("#s-update");
     btn.disabled = true;
     btn.textContent = "Updating…";
-    await Labels.push();
+    // Unsaved labels stay on the phone either way; do not wait long for Dropbox.
+    await Promise.race([Labels.push(), new Promise((ok) => setTimeout(ok, 4000))]);
     try {
-      if ("serviceWorker" in navigator) {
-        for (const reg of await navigator.serviceWorker.getRegistrations()) await reg.unregister();
-      }
-      if ("caches" in window) for (const k of await caches.keys()) await caches.delete(k);
-      await Promise.all(SHELL_URLS.map((u) => fetch(u, { cache: "reload" }).catch(() => {})));
+      await dropOwnCaches();
     } finally {
-      location.reload();
+      await reloadFresh();
     }
   },
 };
@@ -1852,5 +1878,14 @@ function wire() {
 if ("serviceWorker" in navigator && !new URLSearchParams(location.search).has("mock")) {
   navigator.serviceWorker.register("sw.js").catch(() => {});
 }
-wire();
-start();
+if (MIXED && !sessionStorage.getItem("photos_heal")) {
+  // Files of different versions: start over from the server, once per session.
+  sessionStorage.setItem("photos_heal", "1");
+  document.body.insertAdjacentHTML("afterbegin", '<p style="padding:16px">Updating the app…</p>');
+  dropOwnCaches().finally(reloadFresh);
+} else {
+  if (!MIXED) sessionStorage.removeItem("photos_heal");
+  wire();
+  start();
+  if (MIXED) UI.toast("App files are of different versions: Settings → Update, or reopen the app.");
+}

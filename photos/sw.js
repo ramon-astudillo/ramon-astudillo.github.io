@@ -1,19 +1,24 @@
 // App-shell cache so the page opens offline. Dropbox calls pass straight
 // through (other origin); the photo list and thumbnails live in IndexedDB.
-const CACHE_NAME = "photos-shell-v24";
+const CACHE_NAME = "photos-shell-v25";
 const SHELL_FILES = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js",
   "./manifest.json", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", (event) => {
-  // From the network, not the browser's HTTP cache: a new worker must get the new files.
-  event.waitUntil(caches.open(CACHE_NAME).then((cache) =>
-    cache.addAll(SHELL_FILES.map((f) => new Request(f, { cache: "reload" })))));
+  // Past the browser's and GitHub's caches (the query), so all files are of
+  // this version; stored under their plain names.
+  event.waitUntil(caches.open(CACHE_NAME).then((cache) => Promise.all(SHELL_FILES.map((f) =>
+    fetch(new Request(f + "?sw=" + CACHE_NAME, { cache: "reload" })).then((resp) => {
+      if (!resp.ok) throw new Error(f + ": " + resp.status);
+      return cache.put(f, resp);
+    })))));
   self.skipWaiting();
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(caches.keys().then((keys) =>
-    Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))));
+    // Only this app's old caches: Shared TODO keeps its own on the same site.
+    Promise.all(keys.filter((k) => k.startsWith("photos-") && k !== CACHE_NAME).map((k) => caches.delete(k)))));
   self.clients.claim();
 });
 
