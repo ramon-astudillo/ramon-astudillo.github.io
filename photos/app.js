@@ -144,6 +144,13 @@ const Bag = {
     sortRows(rows, "old");
     return rows;
   },
+  // What the bag shows (photos marked to delete are kept but not counted).
+  count() {
+    return this.rows().length;
+  },
+  hidden() {
+    return this.set.size - this.count();
+  },
 };
 
 const Labels = {
@@ -891,7 +898,7 @@ const UI = {
     $('[data-s="done"]', bar).onclick = () => this.endSelect();
     const add = (rows) => {
       const k = Bag.add(rows);
-      this.toast(k + " added to the bag (" + Bag.set.size + " in it)");
+      this.toast(k + " added to the bag (" + Bag.count() + " in it)");
       this.endSelect();
       $$("#grid .tile").forEach((t) => this.tileBadges(t, $("#grid")._rows[t.dataset.i]));
     };
@@ -910,12 +917,12 @@ const UI = {
 
   // -- the bag ----------------------------------------------------------------
   bagBadge() {
-    $("#bagcount").textContent = Bag.set.size;
+    $("#bagcount").textContent = Bag.count();
     if (!$("#viewer").hidden && this.list) this.drawBagButton();
   },
   drawBagButton() {
     const r = this.list[this.at];
-    $("#v-bagcount").textContent = Bag.set.size;
+    $("#v-bagcount").textContent = Bag.count();
     $("#v-bag").classList.toggle("on", Bag.has(r.h));
     $("#v-bag").title = Bag.has(r.h) ? "In the bag: tap to take it out" : "Put this photo in the bag";
   },
@@ -928,8 +935,14 @@ const UI = {
   renderBag() {
     const rows = Bag.rows();
     $("#bag-title").textContent = "Bag (" + rows.length + ")";
-    $("#bag-count").textContent = rows.length ? rows.length + (rows.length === 1 ? " photo" : " photos") : "The bag is empty.";
-    $$(".bag-actions [data-batch], #bag-empty, #bag-del").forEach((b) => (b.disabled = !rows.length));
+    const hid = Bag.hidden();
+    const marked = hid + (hid === 1 ? " photo" : " photos") + " marked to delete";
+    $("#bag-count").textContent = rows.length
+      ? rows.length + (rows.length === 1 ? " photo" : " photos") + (hid ? " (and " + marked + ", hidden; Empty bag drops them)" : "")
+      : hid ? "Nothing to show: the " + marked + " are hidden. Empty bag drops them." : "The bag is empty.";
+    $$(".bag-actions [data-batch], #bag-del").forEach((b) => (b.disabled = !rows.length));
+    $("#bag-empty").disabled = !Bag.set.size;
+    this.bagBadge();
     $("#bag-undo").hidden = !this.undoBatch;
     if (this.undoBatch) $("#bag-undo").textContent = "↶ Undo: " + this.undoBatch.what;
     this.renderGrid($("#bag-grid"), rows);
@@ -1025,6 +1038,7 @@ const UI = {
   // After the viewer closes: photos marked to delete disappear from Today and
   // from the search results (unless the search shows them).
   hideDeleted() {
+    this.bagBadge();
     const showdel = Search.filters().showdel;
     $$("#grid .tile").forEach((tile) => {
       const s = this.gridRows && Labels.get(this.gridRows[tile.dataset.i].h);
@@ -1157,7 +1171,10 @@ const UI = {
     Labels.add(r, op, fields);
     this.drawInfo();
     this.refreshTile(r);
-    if (op === "del") this.delChanged = true;
+    if (op === "del") {
+      this.delChanged = true;
+      this.bagBadge();
+    }
   },
 
   // Everything known about the photo, why it has its date, and one-tap date
