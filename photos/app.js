@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "27";
+const APP_JS_VERSION = "28";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -598,7 +598,7 @@ const Search = {
   // Photos shown at a time (a sample, or a batch), chosen beside the order.
   size() {
     const n = parseInt(lsGet("photos_pagesize") || "120", 10);
-    return [1, 2, 3, 10, 20, 30, 60, 120, 240, 480].includes(n) ? n : 120;
+    return [1, 2, 3, 6, 10, 12, 20, 30, 60, 120, 240, 480].includes(n) ? n : 120;
   },
 
   run(resample) {
