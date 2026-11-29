@@ -435,6 +435,13 @@ const Search = {
     this.found = found;
     let shown = found;
     let note;
+    $(".batchnav").hidden = true;
+    if (!f.random) {
+      // Not random: every result, in time order, cut into batches picked at the bottom.
+      lsSet("photos_filters", JSON.stringify(f));
+      $("#resample").hidden = true;
+      return this.batches(found, f.sort);
+    }
     if (found.length > CONFIG.EXHAUSTIVE_LIMIT) {
       const key = JSON.stringify(f);
       if (!resample || this.seen.key !== key) this.seen = { key, hashes: new Set() };
@@ -452,11 +459,60 @@ const Search = {
       note = found.length + (found.length === 1 ? " photo" : " photos");
       $("#resample").hidden = true;
     }
-    // A sample is always shown in time order ("Random" would be random twice).
-    sortRows(shown, shown !== found && f.sort === "random" ? "old" : f.sort);
+    // A sample is shown in time order; a small result is all shown, shuffled.
+    if (shown !== found) sortRows(shown, f.sort);
+    else shown = sample(found, found.length);
     $("#result-count").textContent = note;
     UI.grid(shown);
     lsSet("photos_filters", JSON.stringify(f));
+  },
+
+  // All results sorted by date and cut into batches of SAMPLE_SIZE; the list at
+  // the bottom names each batch by its dates.
+  batches(found, how) {
+    // Photos with no date go last, after the dated ones.
+    const rows = found.filter((r) => dateOf(r));
+    sortRows(rows, how);
+    found.forEach((r) => dateOf(r) || rows.push(r));
+    const n = CONFIG.SAMPLE_SIZE;
+    this.pages = [];
+    for (let i = 0; i < rows.length; i += n) this.pages.push(rows.slice(i, i + n));
+    const day = (r) => dateOf(r).slice(0, 10) || "no date";
+    // Short: 2014-12-30–31, 2014-01-06–05-11, 2003-11-02–2004-01-23.
+    const span = (a, b) => {
+      if (a === b) return a;
+      if (a.length !== 10 || b.length !== 10 || a.slice(0, 4) !== b.slice(0, 4)) return a + "–" + b;
+      return a + "–" + (a.slice(0, 7) === b.slice(0, 7) ? b.slice(8) : b.slice(5));
+    };
+    $("#batch").innerHTML = this.pages.map((pg, i) => {
+      const a = day(pg[0]), b = day(pg[pg.length - 1]);
+      return '<option value="' + i + '">' + esc((i + 1) + " · " + span(a, b)) + "</option>";
+    }).join("");
+    $(".batchnav").hidden = this.pages.length < 2;
+    this.showBatch(0);
+  },
+
+  showBatch(i, scroll) {
+    const pages = this.pages || [];
+    if (!pages.length) {
+      $("#result-count").textContent = "0 photos";
+      return UI.grid([]);
+    }
+    i = Math.max(0, Math.min(pages.length - 1, i));
+    this.page = i;
+    $("#batch").value = String(i);
+    $("#batch-prev").disabled = i === 0;
+    $("#batch-next").disabled = i === pages.length - 1;
+    const total = pages.reduce((s, pg) => s + pg.length, 0);
+    const first = i * CONFIG.SAMPLE_SIZE + 1;
+    $("#result-count").textContent = total.toLocaleString() + (total === 1 ? " photo" : " photos") +
+      (pages.length > 1 ? ": " + first.toLocaleString() + "–" + (first + pages[i].length - 1).toLocaleString() +
+        " (batch " + (i + 1) + " of " + pages.length + ")" : "");
+    UI.grid(pages[i]);
+    if (scroll) {
+      const m = $("main");
+      m.scrollTop += $("#view-search .resultbar").getBoundingClientRect().top - m.getBoundingClientRect().top - 8;
+    }
   },
 };
 
@@ -871,7 +927,7 @@ const UI = {
     const rows = Bag.rows();
     $("#bag-title").textContent = "Bag (" + rows.length + ")";
     $("#bag-count").textContent = rows.length ? rows.length + (rows.length === 1 ? " photo" : " photos") : "The bag is empty.";
-    $$(".bag-actions [data-batch], #bag-empty").forEach((b) => (b.disabled = !rows.length));
+    $$(".bag-actions [data-batch], #bag-empty, #bag-del").forEach((b) => (b.disabled = !rows.length));
     $("#bag-undo").hidden = !this.undoBatch;
     if (this.undoBatch) $("#bag-undo").textContent = "↶ Undo: " + this.undoBatch.what;
     this.renderGrid($("#bag-grid"), rows);
@@ -914,11 +970,39 @@ const UI = {
       this.renderBag();
     };
   },
+  // 🗑 on every photo in the bag: a label only, nothing is deleted. They leave
+  // the bag view (and everything but Search with the box ticked); Undo brings them back.
+  batchDel() {
+    const rows = Bag.rows();
+    const sheet = $("#sheet");
+    sheet.innerHTML = "<form><h3>" + esc("Mark all " + rows.length + " photos to delete?") + "</h3>" +
+      '<p class="muted small">Only a 🗑 label: no file is deleted. They are hidden everywhere except Search with “Show 🗑” ticked. “Undo” in the bag reverses it.</p>' +
+      '<div class="row"><button type="submit" class="primary">🗑 Mark ' + rows.length + "</button>" +
+      '<button type="button" data-cancel>Cancel</button></div></form>';
+    sheet.hidden = false;
+    const f = $("form", sheet);
+    $("[data-cancel]", f).onclick = () => (sheet.hidden = true);
+    f.onsubmit = (ev) => {
+      ev.preventDefault();
+      Labels.addMany(rows, "del", { on: true });
+      sheet.hidden = true;
+      const what = "marked to delete " + rows.length;
+      this.undoBatch = { op: "del", fields: { on: false }, rows, what };
+      this.toast(what + " photos");
+      this.delChanged = true;
+      this.hideDeleted();
+      this.renderBag();
+    };
+  },
   undoLast() {
     const u = this.undoBatch;
     if (!u) return;
     Labels.addMany(u.rows, u.op, u.fields);
     this.undoBatch = null;
+    if (u.op === "del") {
+      this.delChanged = true;
+      this.hideDeleted();
+    }
     this.toast("Undone: " + u.what + " photos");
     this.tagOptions();
     this.renderBag();
@@ -1280,6 +1364,11 @@ const UI = {
     try { f = JSON.parse(lsGet("photos_filters") || "null"); } catch (e) { f = null; }
     if (!f) return;
     f.showdel = false;
+    if (f.sort === "random") {
+      // Before v19, Random was an order; now it is the sample box.
+      f.sort = "old";
+      f.random = true;
+    }
     $$("#filters [name]").forEach((el) => {
       if (!(el.name in f)) return;
       if (el.type === "checkbox") el.checked = f[el.name];
@@ -1540,6 +1629,9 @@ function wire() {
     if (ev.target.value === "del") $('#filters [name="showdel"]').checked = true;
   });
   $("#resample").onclick = () => Search.run(true);
+  $("#batch").onchange = (ev) => Search.showBatch(parseInt(ev.target.value, 10), true);
+  $("#batch-prev").onclick = () => Search.showBatch(Search.page - 1, true);
+  $("#batch-next").onclick = () => Search.showBatch(Search.page + 1, true);
   $("#bagbtn").onclick = () => UI.show("bag");
   window.addEventListener("popstate", (ev) => UI.onBack(ev));
   document.addEventListener("click", (ev) => {
@@ -1554,6 +1646,7 @@ function wire() {
     (UI.selMode === b.dataset.select ? UI.endSelect() : UI.startSelect(b.dataset.select))));
   $$("[data-batch]").forEach((b) => (b.onclick = () => UI.batch(b.dataset.batch, b.dataset.on === "1")));
   $("#bag-undo").onclick = () => UI.undoLast();
+  $("#bag-del").onclick = () => UI.batchDel();
   $("#bag-empty").onclick = () => {
     const b = $("#bag-empty");
     if (!b.classList.contains("on")) {
