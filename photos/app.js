@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "32";
+const APP_JS_VERSION = "33";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -1757,7 +1757,7 @@ const Claims = {
   },
 };
 
-const VERDICTS = { same: "Same picture", different: "Different", burst: "Burst or similar, not a copy", trash: "All trash" };
+const VERDICTS = { same: "Same picture", different: "Different", burst: "Burst or similar, not a copy", keep: "Keep both", trash: "All trash" };
 
 const Review = {
   tab: "open",   // "open": needs review, "done": answered
@@ -1848,7 +1848,7 @@ const Review = {
     } else {
       foot = '<p class="muted small">Suggested by ' + esc(c.by) + ": " + esc(c.why) + ". The other photos get the labels copy and 🗑 (nothing is moved or deleted).</p>" +
         '<div class="rv-actions"><button id="rv-same" class="primary">✓ Same picture</button>' +
-        '<button id="rv-different">✗ Different</button><button id="rv-burst">≈ Burst, not a copy</button></div>' +
+        '<button id="rv-different">✗ Different</button><button id="rv-keep">≈ Keep both</button></div>' +
         '<div class="rv-actions"><button id="rv-prev"' + (this.at ? "" : " disabled") + '>‹ Back</button>' +
         '<button id="rv-trash">🗑 All trash</button>' +
         '<button id="rv-skip"' + (this.at < this.queue.length - 1 ? "" : " disabled") + ">Skip ›</button></div>";
@@ -1877,7 +1877,8 @@ const Review = {
     }
     $("#rv-same").onclick = () => this.decide("same");
     $("#rv-different").onclick = () => this.decide("different");
-    $("#rv-burst").onclick = () => this.decide("burst");
+    // Bursts and edits (sepia, crops...): both stay, only the answer is recorded.
+    $("#rv-keep").onclick = () => this.decide("keep");
     $("#rv-trash").onclick = () => this.decide("trash");
     $("#rv-prev").onclick = () => { this.at--; this.keep = null; this.diff.clear(); this.render(); };
     $("#rv-skip").onclick = () => { this.at++; this.keep = null; this.diff.clear(); this.render(); };
