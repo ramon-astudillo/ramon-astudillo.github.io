@@ -1905,8 +1905,7 @@ const Review = {
     this.last = c.id;
     this.keep = null;
     this.diff.clear();
-    UI.toast(verdict === "same" ? "Labelled " + same.length + " cop" + (same.length === 1 ? "y" : "ies") + " (copy + 🗑)"
-      : verdict === "trash" ? "Marked " + rows.length + " photos 🗑" : "Recorded: " + VERDICTS[verdict]);
+    // No toast here: it covered the buttons for 3.5 s; the count and "Undo last" show the answer.
     this.render();
   },
 
