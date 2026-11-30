@@ -161,6 +161,20 @@ const DropboxBackend = {
     return resp.arrayBuffer();
   },
 
+  // Machine claims file (imgrepo/dups.py): revision (null: no file) and bytes.
+  async mlRev() {
+    if (LOCAL_INDEX) return (await (await fetch("mock/ml-rev")).text()) || null;
+    const r = await rpc(Auth.labels, "files/get_metadata", { path: CONFIG.ML_PATH });
+    return r.error ? null : r.rev;
+  },
+
+  async mlBytes() {
+    if (LOCAL_INDEX) return (await fetch("mock/ml")).arrayBuffer();
+    const resp = await contentCall(Auth.labels, "files/download", { path: CONFIG.ML_PATH });
+    if (!resp) throw new Error("No claims file");
+    return resp.arrayBuffer();
+  },
+
   // paths -> { path: dataURL or null }, up to 25 per call.
   async thumbs(paths, size) {
     const out = {};
@@ -225,6 +239,12 @@ const MockBackend = {
   },
   async indexBytes() {
     return (await fetch("mock/index")).arrayBuffer();
+  },
+  async mlRev() {
+    return (await (await fetch("mock/ml-rev")).text()) || null;
+  },
+  async mlBytes() {
+    return (await fetch("mock/ml")).arrayBuffer();
   },
   async thumbs(paths) {
     const out = {};

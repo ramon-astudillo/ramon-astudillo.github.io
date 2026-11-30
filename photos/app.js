@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "28";
+const APP_JS_VERSION = "29";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -132,7 +132,7 @@ const Index = {
 const NO_ALBUM = "(no album)";
 
 // The labels of a photo nobody has labelled.
-const EMPTY_LABELS = Object.freeze({ fav: false, del: false, tags: new Set(), albums: new Set(), date: "", place: null, move: "" });
+const EMPTY_LABELS = Object.freeze({ fav: false, del: false, tags: new Set(), albums: new Set(), date: "", place: null, move: "", dup: "" });
 
 // The bag: photos picked for one batch change, kept on this phone only.
 const Bag = {
@@ -188,6 +188,7 @@ const Labels = {
   user: null,
   own: [],          // this phone's events (also in localStorage)
   others: {},       // file name -> events
+  reviews: new Map(), // claim id -> its latest review event (the Copies screen)
   state: new Map(), // content hash -> { fav, del, tags:Set, date, place, move, last }
   dirty: false,
   saving: null,
@@ -292,6 +293,7 @@ const Labels = {
 
   replay() {
     this.state = new Map();
+    this.reviews = new Map();
     let all = this.own;
     for (const k in this.others) all = all.concat(this.others[k]);
     all.sort(byTime).forEach((e) => this.applyOne(e));
@@ -303,9 +305,14 @@ const Labels = {
 
   // Last write wins, per photo and per kind of label (per tag for tags).
   applyOne(e) {
+    // A review answers a machine claim; it belongs to the claim, not to a photo.
+    if (e.op === "review") {
+      this.reviews.set(e.ref, e);
+      return;
+    }
     let s = this.state.get(e.h);
     if (!s) {
-      s = { fav: false, del: false, tags: new Set(), albums: new Set(), date: "", place: null, move: "", last: null };
+      s = { fav: false, del: false, tags: new Set(), albums: new Set(), date: "", place: null, move: "", dup: "", last: null };
       this.state.set(e.h, s);
     }
     if (e.op === "fav") s.fav = !!e.on;
@@ -316,6 +323,8 @@ const Labels = {
     else if (e.op === "date") s.date = e.d || "";
     else if (e.op === "place") s.place = e.place ? { place: e.place, lat: e.lat, lon: e.lon } : null;
     else if (e.op === "move") s.move = e.to || "";
+    // "This is a copy of the photo `of`" (set when a duplicate group is approved).
+    else if (e.op === "dup") s.dup = e.on ? e.of : "";
     s.last = e;
   },
 
@@ -918,6 +927,7 @@ const UI = {
     if (this.selMode) this.endSelect();
     if (view === "settings") this.settings();
     if (view === "bag") this.renderBag();
+    if (view === "review") Review.render();
   },
 
   syncBadge() {
@@ -1386,6 +1396,12 @@ const UI = {
       row("Albums", esc(Array.from(s.albums).sort().join(", "))) +
       row("Tags", esc(Array.from(s.tags).sort().join(", "))) +
       row("Place", s.place ? esc(s.place.place) + (s.place.lat != null ? " (" + s.place.lat + ", " + s.place.lon + ")" : "") : "") +
+      row("Copy of", s.dup ? esc((Index.byHash.get(s.dup) || { name: s.dup.slice(0, 12) + "…" }).name) : "") +
+      row("Machine claims", esc((Claims.byHash.get(r.h) || []).map((c) => {
+        const rv = Labels.reviews.get(c.id);
+        return c.by + ": same picture as " + (c.members.length - 1) + " other" + (c.members.length > 2 ? "s" : "") +
+          (rv && rv.verdict !== "open" ? " (" + rv.verdict + ", " + rv.by + ")" : " (not reviewed)");
+      }).join("; "))) +
       row("Move to", esc(s.move)) + row("Date", esc(s.date)) +
       row("Last change", s.last ? esc(s.last.by + ", " + new Date(s.last.t).toLocaleString()) : "none") + "</dl>" +
       '<div class="row"><button type="button" data-dl>⬇ Download</button><button type="submit" class="primary">Close</button></div></form>';
@@ -1699,12 +1715,218 @@ function askName(force) {
   };
 }
 
+// -- machine claims and the Copies screen --------------------------------------
+//
+// A claim is made by a machine (imgrepo/dups.py): "these photos are the same
+// picture". It is never a fact until a person answers it. The answer is a
+// "review" event (who, when, verdict, keeper, which copies); approving also
+// labels each extra photo "copy of the keeper" (dup) and "to delete" (del).
+// Labels only: nothing is moved, hidden or deleted. A wrong claim is kept with
+// its answer, for diagnosis and training.
+
+const Claims = {
+  list: [],
+  byHash: new Map(), // photo hash -> claims that mention it
+  by: "",
+
+  async load() {
+    let rev = null;
+    try {
+      rev = await Backend.mlRev();
+    } catch (e) { /* offline: the saved copy */ }
+    const cached = await Store.get("kv", "ml");
+    let bytes;
+    if (cached && (rev === null || cached.rev === rev)) {
+      bytes = cached.bytes;
+    } else if (rev === null) {
+      return;
+    } else {
+      bytes = await Backend.mlBytes();
+      await Store.put("kv", "ml", { rev, bytes });
+    }
+    const text = await new Response(new Blob([bytes]).stream()
+      .pipeThrough(new DecompressionStream("gzip"))).text();
+    const data = JSON.parse(text);
+    this.list = (data.claims || []).filter((c) => c.cat === "dup");
+    this.by = data.by || "";
+    this.byHash = new Map();
+    for (const c of this.list) for (const h of c.members) {
+      if (!this.byHash.has(h)) this.byHash.set(h, []);
+      this.byHash.get(h).push(c);
+    }
+  },
+};
+
+const VERDICTS = { same: "Same picture", different: "Different", burst: "Burst or similar, not a copy" };
+
+const Review = {
+  tab: "open",   // "open": needs review, "done": answered
+  order: "close", // close: most alike first
+  at: 0,
+  queue: [],
+  keep: null,
+  diff: new Set(),
+  last: null,
+
+  rows(c) {
+    return c.members.map((h) => Index.byHash.get(h)).filter(Boolean);
+  },
+  isOpen(c) {
+    const r = Labels.reviews.get(c.id);
+    return !r || r.verdict === "open";
+  },
+  build() {
+    const far = (c) => Math.max.apply(null, Object.values(c.bits));
+    const q = Claims.list.filter((c) => this.rows(c).length >= 2 && (this.tab === "open") === this.isOpen(c));
+    if (this.tab === "open") q.sort((a, b) => (this.order === "close" ? far(a) - far(b) : far(b) - far(a)));
+    else q.sort((a, b) => Labels.reviews.get(b.id).t.localeCompare(Labels.reviews.get(a.id).t));
+    this.queue = q;
+    this.at = Math.max(0, Math.min(this.at, q.length - 1));
+  },
+  badge() {
+    const n = Claims.list.filter((c) => this.rows(c).length >= 2 && this.isOpen(c)).length;
+    $("#rvcount").textContent = n ? String(n) : "";
+  },
+
+  kb(r) {
+    return r.s >= 1048576 ? (r.s / 1048576).toFixed(1) + " MB" : Math.round(r.s / 1024) + " KB";
+  },
+  src(r) {
+    return { exif: "camera", video: "video", name: "file name", folder: "folder", none: "unknown" }[r.ds] || r.ds;
+  },
+
+  render() {
+    this.build();
+    this.badge();
+    const body = $("#review-body");
+    const n = this.queue.length;
+    let html = '<div class="resultbar"><select id="rv-tab" aria-label="Show">' +
+      '<option value="open"' + (this.tab === "open" ? " selected" : "") + ">Needs review</option>" +
+      '<option value="done"' + (this.tab === "done" ? " selected" : "") + ">Answered</option></select>" +
+      (this.tab === "open" ? '<select id="rv-order" aria-label="Order"><option value="close"' + (this.order === "close" ? " selected" : "") +
+        ">Most alike first</option><option value=\"far\"" + (this.order === "far" ? " selected" : "") + ">Least alike first</option></select>" : "") +
+      '<span class="muted">' + (n ? (this.at + 1) + " of " + n : "none") + "</span>" +
+      (this.last && Labels.reviews.get(this.last) && !this.isOpen(Claims.list.find((c) => c.id === this.last) || { id: this.last })
+        ? '<button id="rv-undo" class="spacer-left">↶ Undo last</button>' : "") + "</div>";
+    if (!Claims.list.length) {
+      body.innerHTML = html + '<p class="muted">No machine claims yet. They appear here once the nightly job has made them.</p>';
+    } else if (!n) {
+      body.innerHTML = html + '<p class="muted">' + (this.tab === "open" ? "Nothing left to review." : "Nothing answered yet.") + "</p>";
+    } else {
+      body.innerHTML = html + this.card(this.queue[this.at]);
+    }
+    this.wire();
+  },
+
+  card(c) {
+    const rv = Labels.reviews.get(c.id);
+    const answered = rv && rv.verdict !== "open";
+    const rows = this.rows(c);
+    const keepH = answered ? rv.keep : (this.keep && rows.some((r) => r.h === this.keep) ? this.keep : rows[0].h);
+    rows.sort((a, b) => (a.h === keepH ? -1 : b.h === keepH ? 1 : 0));
+    const diff = answered ? new Set(rv.diff || []) : this.diff;
+    const cells = rows.map((r, i) => {
+      const isKeep = r.h === keepH;
+      const s = Labels.get(r.h) || EMPTY_LABELS;
+      const bits = c.bits[r.h];
+      return '<div class="rv-cell' + (isKeep ? " keep" : "") + (diff.has(r.h) ? " diffcell" : "") + '">' +
+        '<button class="rv-img" data-open="' + i + '" aria-label="Open"><img alt=""></button>' +
+        '<div class="rv-meta"><b>' + esc(this.kb(r)) + "</b> · " + esc((dateOf(r) || "no date")) + ' <span class="muted">(' + esc(this.src(r)) + ")</span>" +
+        '<div class="muted small rv-path">' + esc(r.folder) + "/<b>" + esc(r.name) + "</b></div>" +
+        (s.del ? '<div class="small">🗑 already marked to delete</div>' : "") + "</div>" +
+        (isKeep ? '<div class="rv-tag">★ Keeper</div>'
+          : "<div class=\"rv-sub\"><span class=\"muted small\">" + (bits != null ? bits + " bit" + (bits === 1 ? "" : "s") + " apart" : "") + "</span>" +
+            (answered ? (diff.has(r.h) ? '<span class="small">not the same</span>' : (rv.same || []).includes(r.h) ? '<span class="small">copy</span>' : "")
+              : '<button type="button" data-keep="' + esc(r.h) + '">Make keeper</button>' +
+                '<label class="check small"><input type="checkbox" data-diff="' + esc(r.h) + '"' + (diff.has(r.h) ? " checked" : "") + "> Not the same</label>") + "</div>") +
+        "</div>";
+    }).join("");
+    let foot;
+    if (answered) {
+      foot = '<p>' + esc(VERDICTS[rv.verdict] || rv.verdict) + ' <span class="muted">· ' + esc(rv.by) + ", " + esc(new Date(rv.t).toLocaleString()) + "</span></p>" +
+        '<div class="rv-actions"><button id="rv-reopen">↶ Undo this answer</button></div>';
+    } else {
+      foot = '<p class="muted small">Suggested by ' + esc(c.by) + ": " + esc(c.why) + ". The other photos get the labels copy and 🗑 (nothing is moved or deleted).</p>" +
+        '<div class="rv-actions"><button id="rv-same" class="primary">✓ Same picture</button>' +
+        '<button id="rv-different">✗ Different</button><button id="rv-burst">≈ Burst, not a copy</button></div>' +
+        '<div class="rv-actions"><button id="rv-prev"' + (this.at ? "" : " disabled") + '>‹ Back</button>' +
+        '<button id="rv-skip"' + (this.at < this.queue.length - 1 ? "" : " disabled") + ">Skip ›</button></div>";
+    }
+    return '<div class="rv-card"><div class="rv-row">' + cells + "</div>" + foot + "</div>";
+  },
+
+  wire() {
+    $("#rv-tab").onchange = (ev) => { this.tab = ev.target.value; this.at = 0; this.keep = null; this.diff.clear(); this.render(); };
+    if ($("#rv-order")) $("#rv-order").onchange = (ev) => { this.order = ev.target.value; lsSet("photos_rv_order", this.order); this.at = 0; this.render(); };
+    if ($("#rv-undo")) $("#rv-undo").onclick = () => this.reopen(this.last);
+    if (!this.queue.length) return;
+    const c = this.queue[this.at];
+    const shown = this.rows(c);
+    const rv = Labels.reviews.get(c.id);
+    const answered = rv && rv.verdict !== "open";
+    const keepH = answered ? rv.keep : (this.keep && shown.some((r) => r.h === this.keep) ? this.keep : shown[0].h);
+    shown.sort((a, b) => (a.h === keepH ? -1 : b.h === keepH ? 1 : 0));
+    $$(".rv-cell").forEach((cell, i) => Thumbs.want($("img", cell), shown[i], "w480h320"));
+    $$("[data-open]").forEach((b) => (b.onclick = () => UI.open(parseInt(b.dataset.open, 10), shown)));
+    $$("[data-keep]").forEach((b) => (b.onclick = () => { this.keep = b.dataset.keep; this.render(); }));
+    $$("[data-diff]").forEach((b) => (b.onchange = () => (b.checked ? this.diff.add(b.dataset.diff) : this.diff.delete(b.dataset.diff))));
+    if (answered) {
+      $("#rv-reopen").onclick = () => this.reopen(c.id);
+      return;
+    }
+    $("#rv-same").onclick = () => this.decide("same");
+    $("#rv-different").onclick = () => this.decide("different");
+    $("#rv-burst").onclick = () => this.decide("burst");
+    $("#rv-prev").onclick = () => { this.at--; this.keep = null; this.diff.clear(); this.render(); };
+    $("#rv-skip").onclick = () => { this.at++; this.keep = null; this.diff.clear(); this.render(); };
+  },
+
+  decide(verdict) {
+    const c = this.queue[this.at];
+    const rows = this.rows(c);
+    const keepH = this.keep && rows.some((r) => r.h === this.keep) ? this.keep : rows[0].h;
+    const copies = rows.filter((r) => r.h !== keepH);
+    const diff = copies.filter((r) => this.diff.has(r.h)).map((r) => r.h);
+    const same = verdict === "same" ? copies.filter((r) => !this.diff.has(r.h)) : [];
+    if (verdict === "same" && !same.length) {
+      UI.toast("Every copy is marked 'not the same': use Different");
+      return;
+    }
+    const trashed = same.filter((r) => !(Labels.get(r.h) || EMPTY_LABELS).del);
+    if (same.length) Labels.addMany(same, "dup", { of: keepH, ref: c.id, on: true });
+    if (trashed.length) Labels.addMany(trashed, "del", { on: true, ref: c.id });
+    Labels.add(Index.byHash.get(keepH), "review", {
+      ref: c.id, verdict, keep: keepH, same: same.map((r) => r.h), diff, trashed: trashed.map((r) => r.h),
+    });
+    this.last = c.id;
+    this.keep = null;
+    this.diff.clear();
+    UI.toast(verdict === "same" ? "Labelled " + same.length + " cop" + (same.length === 1 ? "y" : "ies") + " (copy + 🗑)" : "Recorded: " + VERDICTS[verdict]);
+    this.render();
+  },
+
+  // Takes back an answer: the labels it added go, and the claim is open again.
+  reopen(id) {
+    const rv = Labels.reviews.get(id);
+    const c = Claims.list.find((x) => x.id === id);
+    if (!rv || !c) return;
+    const rowsOf = (hs) => (hs || []).map((h) => Index.byHash.get(h)).filter(Boolean);
+    Labels.addMany(rowsOf(rv.same), "dup", { of: rv.keep, ref: id, on: false });
+    Labels.addMany(rowsOf(rv.trashed), "del", { on: false, ref: id });
+    Labels.add(Index.byHash.get(rv.keep) || this.rows(c)[0], "review", { ref: id, verdict: "open", keep: rv.keep, same: [], diff: [], trashed: [] });
+    UI.toast("Answer taken back");
+    this.render();
+  },
+};
+
 async function syncNow(loud) {
   try {
     await Labels.push();
     await Labels.pull();
     UI.tagOptions();
     UI.syncBadge();
+    Review.badge();
+    if ($("#viewer").hidden && !$("#view-review").hidden) Review.render();
     if ($("#viewer").hidden) UI.hideDeleted();
     if (loud) UI.toast("Labels up to date");
   } catch (e) {
@@ -1776,6 +1998,13 @@ async function start() {
   UI.bagBadge();
   UI.colPickers();
   await syncNow(false);
+  Review.order = lsGet("photos_rv_order") || "close";
+  try {
+    await Claims.load();
+  } catch (e) {
+    UI.toast("Machine claims: " + e.message);
+  }
+  Review.badge();
   UI.tagOptions();
   UI.restoreFilters();
   UI.today();

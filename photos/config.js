@@ -16,6 +16,11 @@ const CONFIG = {
   // The photo list, rebuilt nightly by the indexing job.
   INDEX_PATH: "/Pictures/_app_index.json.gz",
 
+  // Machine claims (imgrepo/dups.py --upload), in the labels app folder (so
+  // writing them never touches /Pictures). Read with the labels token; without
+  // the file the Copies screen is simply empty.
+  ML_PATH: "/ml/app_ml.json.gz",
+
   // In the labels app folder: one append-only log per phone.
   EVENTS_DIR: "/events",
 
@@ -24,5 +29,5 @@ const CONFIG = {
   SAMPLE_SIZE: 120,
 
   // Bump with sw.js CACHE_NAME on every deploy that changes these files.
-  APP_VERSION: "28",
+  APP_VERSION: "29",
 };
