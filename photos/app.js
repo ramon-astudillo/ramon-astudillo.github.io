@@ -1757,7 +1757,7 @@ const Claims = {
   },
 };
 
-const VERDICTS = { same: "Same picture", different: "Different", burst: "Burst or similar, not a copy" };
+const VERDICTS = { same: "Same picture", different: "Different", burst: "Burst or similar, not a copy", trash: "All trash" };
 
 const Review = {
   tab: "open",   // "open": needs review, "done": answered
@@ -1850,6 +1850,7 @@ const Review = {
         '<div class="rv-actions"><button id="rv-same" class="primary">✓ Same picture</button>' +
         '<button id="rv-different">✗ Different</button><button id="rv-burst">≈ Burst, not a copy</button></div>' +
         '<div class="rv-actions"><button id="rv-prev"' + (this.at ? "" : " disabled") + '>‹ Back</button>' +
+        '<button id="rv-trash">🗑 All trash</button>' +
         '<button id="rv-skip"' + (this.at < this.queue.length - 1 ? "" : " disabled") + ">Skip ›</button></div>";
     }
     return '<div class="rv-card"><div class="rv-row">' + cells + "</div>" + foot + "</div>";
@@ -1877,6 +1878,7 @@ const Review = {
     $("#rv-same").onclick = () => this.decide("same");
     $("#rv-different").onclick = () => this.decide("different");
     $("#rv-burst").onclick = () => this.decide("burst");
+    $("#rv-trash").onclick = () => this.decide("trash");
     $("#rv-prev").onclick = () => { this.at--; this.keep = null; this.diff.clear(); this.render(); };
     $("#rv-skip").onclick = () => { this.at++; this.keep = null; this.diff.clear(); this.render(); };
   },
@@ -1892,7 +1894,9 @@ const Review = {
       UI.toast("Every copy is marked 'not the same': use Different");
       return;
     }
-    const trashed = same.filter((r) => !(Labels.get(r.h) || EMPTY_LABELS).del);
+    // "trash": the whole group is junk (screenshots of documents...): every photo, keeper
+    // included, gets 🗑 and no copy label.
+    const trashed = (verdict === "trash" ? rows : same).filter((r) => !(Labels.get(r.h) || EMPTY_LABELS).del);
     if (same.length) Labels.addMany(same, "dup", { of: keepH, ref: c.id, on: true });
     if (trashed.length) Labels.addMany(trashed, "del", { on: true, ref: c.id });
     Labels.add(Index.byHash.get(keepH), "review", {
@@ -1901,7 +1905,8 @@ const Review = {
     this.last = c.id;
     this.keep = null;
     this.diff.clear();
-    UI.toast(verdict === "same" ? "Labelled " + same.length + " cop" + (same.length === 1 ? "y" : "ies") + " (copy + 🗑)" : "Recorded: " + VERDICTS[verdict]);
+    UI.toast(verdict === "same" ? "Labelled " + same.length + " cop" + (same.length === 1 ? "y" : "ies") + " (copy + 🗑)"
+      : verdict === "trash" ? "Marked " + rows.length + " photos 🗑" : "Recorded: " + VERDICTS[verdict]);
     this.render();
   },
 
