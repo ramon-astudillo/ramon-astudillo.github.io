@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "35";
+const APP_JS_VERSION = "36";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -1231,7 +1231,7 @@ const UI = {
     const gone = (r) => (Labels.get(r.h) || {}).del;
     if (this.delChanged || (this.todayRows || []).some(gone)) {
       this.delChanged = false;
-      this.today();
+      this.today(false);
     }
     if (!$("#view-bag").hidden && $("#bag-grid")._rows && $("#bag-grid")._rows.some(gone)) this.bagChanged = true;
     // Photos taken out of the bag while viewing it leave it now.
@@ -1560,76 +1560,68 @@ const UI = {
     Search.restore(f);
   },
 
-  // Today: one photo from one earlier year on this day, and below it one
-  // photo from each other year on this day. Pressing Today again moves to the
-  // next year (a shuffled order per day, every year once before repeating);
-  // advance=false keeps the year (re-drawing after a photo is marked to delete).
+  // Today: every photo of this day from every earlier year, one per draw, none
+  // twice until all were shown, then round again. Random order off: oldest
+  // first; on: a shuffled order fixed for the day (a new shuffle each round).
+  // Each mode keeps its own place. A draw is opening the app or tapping Today
+  // (advance true or undefined); advance=false re-draws the photo shown (after
+  // a photo is marked to delete) if it is still there. Below it, one photo
+  // from each year on this day, the shown one marked.
   async today(advance) {
     const t = todayString();
     const byYear = Daily.years(t);
     if (!byYear.size) return this.todayFallback(t);
     if (this.dayKey !== t) {
       this.dayKey = t;
-      this.dayIdx = 0;
       this.dayPick = new Map();
-      this.dayOrder = Array.from(byYear.keys()).sort((x, z) => hashString(t + x) - hashString(t + z));
-    } else if (advance) {
-      this.dayIdx += 1;
     }
-    // Years whose photos were all marked to delete drop out of the order.
-    const order = this.dayOrder.filter((y) => byYear.has(y));
-    Array.from(byYear.keys()).forEach((y) => order.includes(y) || order.push(y));
-    this.dayOrder = order;
-    // Random order (toggle): every photo of this day, from every year, in a shuffled order that is fixed for
-    // the day; each draw (opening the app, tapping Today) shows the next one, and it starts again when all
-    // were shown (no photo twice before that). Off: the old behaviour (a year at a time, same photos all day).
     const rnd = lsGet("todayRandom") === "1";
-    let rndRow = null, rndPos = "";
-    if (rnd) {
-      const all = [];
-      byYear.forEach((rows) => rows.forEach((x) => all.push(x)));
-      let cur = {};
-      try { cur = JSON.parse(lsGet("todayCursor") || "{}"); } catch (e) { cur = {}; }
-      if (cur.t !== t) cur = { t, e: 0, i: 0, p: null };
-      const listOf = (e) => all.slice().sort((x, z) => hashString(t + "#" + e + x.p) - hashString(t + "#" + e + z.p));
-      let list = listOf(cur.e);
-      // advance === false: redraw what was shown (e.g. after a photo was marked to delete) if it is still there.
-      const keep = advance === false && cur.p && list.find((x) => x.p === cur.p);
-      if (keep) {
-        rndRow = keep;
-      } else {
-        if (cur.i >= list.length) { cur.e += 1; cur.i = 0; list = listOf(cur.e); }
-        rndRow = list[cur.i];
-        cur.i += 1;
-        cur.p = rndRow.p;
-        lsSet("todayCursor", JSON.stringify(cur));
-      }
-      rndPos = "photo " + (list.indexOf(rndRow) + 1) + " of " + list.length + " in random order";
-      this.dayPick.set(dateOf(rndRow).slice(0, 4), rndRow);
-      this.dayIdx = Math.max(0, order.indexOf(dateOf(rndRow).slice(0, 4)));
+    const all = [];
+    byYear.forEach((rows) => rows.forEach((x) => all.push(x)));
+    const key = rnd ? "todayCursor" : "todayCursorSeq";
+    let cur = {};
+    try { cur = JSON.parse(lsGet(key) || "{}"); } catch (e) { cur = {}; }
+    if (cur.t !== t) cur = { t, e: 0, i: 0, p: null };
+    const listOf = (e) => rnd
+      ? all.slice().sort((x, z) => hashString(t + "#" + e + x.p) - hashString(t + "#" + e + z.p))
+      : all.slice().sort((x, z) => (dateOf(x) + x.p < dateOf(z) + z.p ? -1 : 1));
+    let list = listOf(cur.e);
+    // Placed by the photo last shown, so a photo dropping out does not skip one.
+    const at = cur.p ? list.findIndex((x) => x.p === cur.p) : -1;
+    let i;
+    if (advance === false && at >= 0) {
+      i = at;
+    } else {
+      i = cur.p === null ? 0 : at >= 0 ? at + 1 : Math.min(cur.i, list.length);
+      if (i >= list.length) { cur.e += 1; i = 0; list = listOf(cur.e); }
     }
-    this.dayIdx %= order.length;
-    const year = order[this.dayIdx];
-    // Each year keeps the photo it showed today, unless that one is gone.
+    const r = list[i];
+    cur.i = i;
+    cur.p = r.p;
+    lsSet(key, JSON.stringify(cur));
+    const pos = "photo " + (i + 1) + " of " + list.length + (rnd ? " in random order" : " (oldest first)") +
+      (list.length > 1 ? ", tap Today for the next" : "");
+    const year = dateOf(r).slice(0, 4);
+    this.dayPick.set(year, r);
+    // Each other year shows the photo it last showed today, unless that one is gone.
     const pickOf = (y) => {
       const rows = byYear.get(y);
-      let r = this.dayPick.get(y);
-      if (!r || !rows.includes(r)) {
-        r = rows[hashString(t + y + rows.length) % rows.length];
-        this.dayPick.set(y, r);
+      let x = this.dayPick.get(y);
+      if (!x || !rows.includes(x)) {
+        x = rows[hashString(t + y + rows.length) % rows.length];
+        this.dayPick.set(y, x);
       }
-      return r;
+      return x;
     };
-    const r = rndRow || pickOf(year);
     const d = dateOf(r);
     const ago = parseInt(t, 10) - parseInt(year, 10);
     const box = $("#daily");
     box.innerHTML = "<h2>" + esc("On this day, " + year + " (" + ago + (ago === 1 ? " year" : " years") + " ago)") + "</h2>" +
       '<button class="daily-photo"><img alt=""></button>' +
       '<div class="muted">' + esc(d) + " · " + esc(byYear.get(year).length + " from this year") +
-      (rnd ? " · " + esc(rndPos) : order.length > 1 ? " · " + esc("year " + (this.dayIdx + 1) + " of " + order.length + ", tap Today for another") : "") +
+      " · " + esc(pos) +
       '</div><button class="daily-rnd' + (rnd ? " on" : "") + '" id="daily-random" aria-pressed="' + rnd + '">🔀 Random order: ' + (rnd ? "on" : "off") + "</button>";
-    $("#daily-random", box).onclick = () => { lsSet("todayRandom", rnd ? "0" : "1"); this.today(rnd ? undefined : true); };
+    $("#daily-random", box).onclick = () => { lsSet("todayRandom", rnd ? "0" : "1"); this.today(false); };
     const img = $("img", box);
     try {
       const url = (await Backend.thumbs([r.p], "w1024h768"))[r.p];
@@ -1641,17 +1633,17 @@ const UI = {
     // One photo from every year on this day, oldest first; the one above is marked.
     const strip = $("#daily-more");
     strip.innerHTML = "";
-    const all = order.slice().sort().map(pickOf);
-    this.todayRows = all;
-    if (all.length < 2) return;
-    strip.innerHTML = "<h3>" + esc("Every year on this day (" + all.length + ")") + "</h3>";
+    const strip_ = Array.from(byYear.keys()).sort().map(pickOf);
+    this.todayRows = strip_;
+    if (strip_.length < 2) return;
+    strip.innerHTML = "<h3>" + esc("Every year on this day (" + strip_.length + ")") + "</h3>";
     const g = document.createElement("div");
     g.className = "strip";
-    all.forEach((x, i) => {
+    strip_.forEach((x, i) => {
       const tile = document.createElement("button");
       tile.className = "tile" + (x === r ? " current" : "");
       tile.innerHTML = '<img alt=""><span class="badge yr">' + esc(dateOf(x).slice(0, 4)) + "</span>";
-      tile.onclick = () => this.open(i, all);
+      tile.onclick = () => this.open(i, strip_);
       g.appendChild(tile);
       Thumbs.want($("img", tile), x);
     });
