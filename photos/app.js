@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "38";
+const APP_JS_VERSION = "39";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -922,7 +922,7 @@ const UI = {
     this.current = view;
     $$(".view").forEach((v) => (v.hidden = v.id !== "view-" + view));
     // A task (Duplicates) is part of Label.
-    const tab = view === "review" ? "label" : view;
+    const tab = view === "review" || view === "faces" ? "label" : view;
     $$("nav button").forEach((b) => b.classList.toggle("on", b.dataset.view === tab));
     lsSet("photos_view", view);
     // The bag is for Search: its button shows there and on the bag itself.
@@ -933,6 +933,7 @@ const UI = {
     if (view === "label") this.labelTasks();
     if (view === "bag") this.renderBag();
     if (view === "review") Review.render();
+    if (view === "faces") People.render();
   },
 
   // Nothing in the header while labels save normally; ⚠ only when saving
@@ -947,10 +948,14 @@ const UI = {
   // Label: the annotation tasks, one row each with what is left to do.
   labelTasks() {
     const open = Review.openCount();
+    const peopleOpen = People.openCount();
     $("#label-body").innerHTML = '<div class="sgroup"><h3>Annotation tasks</h3><div class="scard">' +
       '<button class="srow" data-task="review"><span class="k">Duplicates<small>Photos the machine thinks are copies of each other: ' +
       "keep one, mark the rest.</small></span><span class=\"v\">" +
-      (open ? '<span class="count">' + open + "</span>" : "done") + "</span></button>" +
+      (open ? '<span class="count">' + open.toLocaleString() + "</span>" : "done") + "</span></button>" +
+      '<button class="srow" data-task="faces"><span class="k">People<small>Groups of faces the machine thinks are one person: ' +
+      "name them, or pick out the faces that do not belong.</small></span><span class=\"v\">" +
+      (People.list.length ? (peopleOpen ? '<span class="count">' + peopleOpen.toLocaleString() + "</span>" : "done") : "no data yet") + "</span></button>" +
       "</div></div>";
     $$("[data-task]", $("#label-body")).forEach((b) => (b.onclick = () => this.show(b.dataset.task)));
   },
@@ -1855,6 +1860,216 @@ function askName(force) {
   };
 }
 
+// -- face clusters and the People task -------------------------------------------
+//
+// A cluster is a machine claim (imgrepo/faces_cluster.py, by auto_face_v1):
+// "these faces are one person". A person answers it with a "review" event,
+// ref "face:<cluster id>": verdict person (with a name and the faces that are
+// not that person), mixed (several people) or not_face. The cluster id is a
+// hash of its members, so it changes when clusters are rebuilt; the answer
+// also keeps the cluster's best face (anchor), and a rebuilt cluster with the
+// same best face counts as answered. Labels only: no photo is tagged, moved
+// or hidden by an answer.
+
+const FACE_VERDICTS = { person: "Named", mixed: "Several people", not_face: "Not faces" };
+const FACE_PAGE = 30;
+
+const People = {
+  list: [],
+  by: "",
+  tab: "open",
+  at: 0,
+  queue: [],
+  shown: FACE_PAGE,
+  wrong: new Set(),
+  last: null,
+
+  async load() {
+    let rev = null;
+    try {
+      rev = await Backend.facesRev();
+    } catch (e) { /* offline: the saved copy */ }
+    const cached = await Store.get("kv", "faces");
+    let bytes;
+    if (cached && (rev === null || cached.rev === rev)) {
+      bytes = cached.bytes;
+    } else if (rev === null) {
+      return;
+    } else {
+      bytes = await Backend.facesBytes();
+      await Store.put("kv", "faces", { rev, bytes });
+    }
+    const text = await new Response(new Blob([bytes]).stream()
+      .pipeThrough(new DecompressionStream("gzip"))).text();
+    const data = JSON.parse(text);
+    this.by = data.by || "";
+    this.list = data.clusters || [];
+  },
+
+  key(f) { return f[0] + ":" + f[1]; },
+  // The faces still worth showing: photo in the list and not marked to delete.
+  faces(c) {
+    return c.faces.filter((f) => {
+      const r = Index.byHash.get(f[0]);
+      return r && !(Labels.get(f[0]) || {}).del;
+    });
+  },
+  answer(c) {
+    const r = Labels.reviews.get("face:" + c.id);
+    if (r) return r;
+    if (!this.anchors) {
+      this.anchors = new Map();
+      for (const [ref, e] of Labels.reviews) if (ref.startsWith("face:") && e.anchor) this.anchors.set(e.anchor, e);
+    }
+    return this.anchors.get(this.key(c.faces[0])) || null;
+  },
+  isOpen(c) {
+    const r = this.answer(c);
+    return !r || r.verdict === "open";
+  },
+  openCount() {
+    this.anchors = null;
+    return this.list.filter((c) => this.isOpen(c) && this.faces(c).length >= 3).length;
+  },
+  names() {
+    const n = new Set();
+    for (const [ref, e] of Labels.reviews) if (ref.startsWith("face:") && e.verdict === "person" && e.name) n.add(e.name);
+    return Array.from(n).sort();
+  },
+  build() {
+    this.anchors = null;
+    const q = this.list.filter((c) => this.faces(c).length >= 3 && (this.tab === "open") === this.isOpen(c));
+    if (this.tab === "done") q.sort((a, b) => this.answer(b).t.localeCompare(this.answer(a).t));
+    this.queue = q; // open: largest first, as in the file
+    this.at = Math.max(0, Math.min(this.at, q.length - 1));
+  },
+  years(fs) {
+    const ys = fs.map((f) => parseInt(dateOf(Index.byHash.get(f[0])), 10)).filter((y) => y > 1900).sort((a, b) => a - b);
+    if (!ys.length) return "no dates";
+    return ys[0] === ys[ys.length - 1] ? String(ys[0]) : ys[0] + "–" + ys[ys.length - 1];
+  },
+
+  render() {
+    this.build();
+    Review.badge();
+    const body = $("#faces-body");
+    const n = this.queue.length;
+    let html = '<button class="rv-back" id="pp-back">‹ Tasks</button><h2 style="margin:0 0 8px">People</h2>' +
+      '<div class="resultbar"><select id="pp-tab" aria-label="Show">' +
+      '<option value="open"' + (this.tab === "open" ? " selected" : "") + ">Needs review</option>" +
+      '<option value="done"' + (this.tab === "done" ? " selected" : "") + ">Answered</option></select>" +
+      '<span class="muted">' + (n ? (this.at + 1) + " of " + n : "none") + "</span>" +
+      (this.last && this.tab === "open" ? '<button id="pp-undo" class="spacer-left">↶ Undo last</button>' : "") + "</div>";
+    if (!this.list.length) {
+      body.innerHTML = html + '<p class="muted">No face groups yet. They appear here once the face job has uploaded them.</p>';
+    } else if (!n) {
+      body.innerHTML = html + '<p class="muted">' + (this.tab === "open" ? "Nothing left to review." : "Nothing answered yet.") + "</p>";
+    } else {
+      body.innerHTML = html + this.card(this.queue[this.at]);
+      this.drawFaces();
+    }
+    this.wire();
+  },
+
+  card(c) {
+    const rv = this.answer(c);
+    const answered = rv && rv.verdict !== "open";
+    const fs = this.faces(c);
+    const wrong = answered ? new Set(rv.wrong || []) : this.wrong;
+    const shown = fs.slice(0, this.shown);
+    const photos = new Set(fs.map((f) => f[0])).size;
+    const tiles = shown.map((f, i) => '<button class="face' + (wrong.has(this.key(f)) ? " wrong" : "") + '" data-face="' + i + '"' +
+      (answered ? " disabled" : "") + ' aria-label="Face"><canvas width="112" height="112"></canvas></button>').join("");
+    let html = '<div class="pp-card"><p class="muted small">' + fs.length.toLocaleString() + " faces in " + photos.toLocaleString() +
+      " photos · " + esc(this.years(fs)) + "</p>" +
+      '<div class="faces">' + tiles + "</div>" +
+      (shown.length < fs.length ? '<p><button id="pp-more">Show ' + Math.min(FACE_PAGE, fs.length - shown.length) + " more (" +
+        (fs.length - shown.length).toLocaleString() + " left)</button></p>" : "");
+    if (answered) {
+      html += "<p>" + esc(FACE_VERDICTS[rv.verdict] || rv.verdict) + (rv.name ? ": <b>" + esc(rv.name) + "</b>" : "") +
+        (rv.wrong && rv.wrong.length ? " · " + rv.wrong.length + " faces not this person" : "") +
+        ' <span class="muted">· ' + esc(rv.by) + ", " + esc(new Date(rv.t).toLocaleString()) + "</span></p>" +
+        '<div class="rv-actions"><button id="pp-reopen">↶ Undo this answer</button></div>';
+    } else {
+      html += '<p class="muted small">Tap a face that is not this person. Suggested by ' + esc(this.by || "the face job") + ".</p>" +
+        '<form id="pp-form" class="pp-name"><input id="pp-name" list="dl-people" placeholder="Who is this?" autocomplete="off" enterkeyhint="done">' +
+        '<button type="submit" class="primary">Name it</button></form>' +
+        '<div class="rv-actions"><button id="pp-mixed">Several people</button><button id="pp-notface">Not faces</button></div>' +
+        '<div class="rv-actions"><button id="pp-prev"' + (this.at ? "" : " disabled") + ">‹ Back</button>" +
+        '<button id="pp-skip"' + (this.at < this.queue.length - 1 ? "" : " disabled") + ">Skip ›</button></div>";
+    }
+    return html + "</div>";
+  },
+
+  // Each face cut from its photo's thumbnail, a square around the box.
+  drawFaces() {
+    const c = this.queue[this.at];
+    const fs = this.faces(c).slice(0, this.shown);
+    $$("#faces-body .face").forEach((b) => {
+      const f = fs[parseInt(b.dataset.face, 10)];
+      const cv = $("canvas", b);
+      const img = new Image();
+      img.onload = () => {
+        const W = img.naturalWidth, H = img.naturalHeight;
+        const side = Math.max(f[4] * W, f[5] * H) * 1.5;
+        const cx = (f[2] + f[4] / 2) * W, cy = (f[3] + f[5] / 2) * H;
+        cv.getContext("2d").drawImage(img, cx - side / 2, cy - side / 2, side, side, 0, 0, cv.width, cv.height);
+      };
+      Thumbs.want(img, Index.byHash.get(f[0]), "w640h480");
+    });
+  },
+
+  answerIt(verdict, name) {
+    const c = this.queue[this.at];
+    const fs = this.faces(c);
+    const anchor = this.key(c.faces[0]);
+    Labels.add(Index.byHash.get(c.faces[0][0]) || Index.byHash.get(fs[0][0]), "review", {
+      ref: "face:" + c.id, verdict, name: name || "", anchor, by_machine: this.by,
+      wrong: Array.from(this.wrong), seen: Math.min(this.shown, fs.length), n: c.n,
+    });
+    this.last = c.id;
+    this.wrong = new Set();
+    this.shown = FACE_PAGE;
+    this.render();
+  },
+  reopen(id) {
+    const c = this.list.find((x) => x.id === id);
+    if (!c) return;
+    const rv = this.answer(c);
+    // The open answer goes on the ref the answer was given on, so it replaces it.
+    Labels.add(Index.byHash.get(c.faces[0][0]), "review", { ref: rv ? rv.ref : "face:" + c.id, verdict: "open", anchor: this.key(c.faces[0]) });
+    this.last = null;
+    this.render();
+  },
+
+  wire() {
+    $("#pp-back").onclick = () => UI.show("label");
+    $("#pp-tab").onchange = (ev) => { this.tab = ev.target.value; this.at = 0; this.wrong = new Set(); this.shown = FACE_PAGE; this.render(); };
+    if ($("#pp-undo")) $("#pp-undo").onclick = () => this.reopen(this.last);
+    if ($("#pp-reopen")) $("#pp-reopen").onclick = () => this.reopen(this.queue[this.at].id);
+    if ($("#pp-more")) $("#pp-more").onclick = () => { this.shown += FACE_PAGE; this.render(); };
+    $$("#faces-body .face").forEach((b) => (b.onclick = () => {
+      const f = this.faces(this.queue[this.at])[parseInt(b.dataset.face, 10)];
+      const k = this.key(f);
+      this.wrong.has(k) ? this.wrong.delete(k) : this.wrong.add(k);
+      b.classList.toggle("wrong", this.wrong.has(k));
+    }));
+    const dl = $("#dl-people");
+    if (dl) dl.innerHTML = this.names().map((n) => '<option value="' + esc(n) + '">').join("");
+    if ($("#pp-form")) $("#pp-form").onsubmit = (ev) => {
+      ev.preventDefault();
+      const name = $("#pp-name").value.trim();
+      if (!name) { $("#pp-name").focus(); return; }
+      this.answerIt("person", name);
+    };
+    if ($("#pp-mixed")) $("#pp-mixed").onclick = () => this.answerIt("mixed");
+    if ($("#pp-notface")) $("#pp-notface").onclick = () => this.answerIt("not_face");
+    const move = (d) => { this.at += d; this.wrong = new Set(); this.shown = FACE_PAGE; this.render(); $("main").scrollTop = 0; };
+    if ($("#pp-prev")) $("#pp-prev").onclick = () => move(-1);
+    if ($("#pp-skip")) $("#pp-skip").onclick = () => move(1);
+  },
+};
+
 // -- machine claims and the Copies screen --------------------------------------
 //
 // A claim is made by a machine (imgrepo/dups.py): "these photos are the same
@@ -1927,8 +2142,8 @@ const Review = {
     return Claims.list.filter((c) => this.rows(c).length >= 2 && this.isOpen(c)).length;
   },
   badge() {
-    const n = this.openCount();
-    $("#rvcount").textContent = n ? String(n) : "";
+    const n = this.openCount() + People.openCount();
+    $("#rvcount").textContent = n ? n.toLocaleString() : "";
     if (UI.current === "label") UI.labelTasks();
   },
 
@@ -2154,6 +2369,11 @@ async function start() {
     await Claims.load();
   } catch (e) {
     UI.toast("Machine claims: " + e.message);
+  }
+  try {
+    await People.load();
+  } catch (e) {
+    UI.toast("Face groups: " + e.message);
   }
   Review.badge();
   UI.tagOptions();

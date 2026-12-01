@@ -175,6 +175,20 @@ const DropboxBackend = {
     return resp.arrayBuffer();
   },
 
+  // Face clusters file (imgrepo/faces_cluster.py): revision (null: no file) and bytes.
+  async facesRev() {
+    if (LOCAL_INDEX) return (await (await fetch("mock/faces-rev")).text()) || null;
+    const r = await rpc(Auth.labels, "files/get_metadata", { path: CONFIG.FACES_PATH });
+    return r.error ? null : r.rev;
+  },
+
+  async facesBytes() {
+    if (LOCAL_INDEX) return (await fetch("mock/faces")).arrayBuffer();
+    const resp = await contentCall(Auth.labels, "files/download", { path: CONFIG.FACES_PATH });
+    if (!resp) throw new Error("No face clusters file");
+    return resp.arrayBuffer();
+  },
+
   // paths -> { path: dataURL or null }, up to 25 per call.
   async thumbs(paths, size) {
     const out = {};
@@ -245,6 +259,12 @@ const MockBackend = {
   },
   async mlBytes() {
     return (await fetch("mock/ml")).arrayBuffer();
+  },
+  async facesRev() {
+    return (await (await fetch("mock/faces-rev")).text()) || null;
+  },
+  async facesBytes() {
+    return (await fetch("mock/faces")).arrayBuffer();
   },
   async thumbs(paths) {
     const out = {};

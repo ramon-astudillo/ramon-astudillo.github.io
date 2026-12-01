@@ -21,6 +21,10 @@ const CONFIG = {
   // the file the Copies screen is simply empty.
   ML_PATH: "/ml/app_ml.json.gz",
 
+  // Face clusters (imgrepo/faces_cluster.py --upload), same folder and token:
+  // the People task. Without the file the task is simply empty.
+  FACES_PATH: "/ml/app_faces.json.gz",
+
   // In the labels app folder: one append-only log per phone.
   EVENTS_DIR: "/events",
 
@@ -29,5 +33,5 @@ const CONFIG = {
   SAMPLE_SIZE: 120,
 
   // Bump with sw.js CACHE_NAME on every deploy that changes these files.
-  APP_VERSION: "38",
+  APP_VERSION: "39",
 };

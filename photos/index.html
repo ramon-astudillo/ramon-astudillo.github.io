@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="38">
+<html lang="en" data-v="39">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -198,6 +198,16 @@
   button.srow .v::after { content: " ›"; }
   .count { display: inline-block; min-width: 22px; padding: 1px 7px; border-radius: 11px; background: var(--accent); color: var(--accent-fg); font-size: 13px; text-align: center; }
   .rv-back { margin: 0 0 8px; }
+  /* People: a grid of face crops; a tapped face (not this person) is crossed out in red. */
+  .faces { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 6px; }
+  .face { position: relative; padding: 0; border: 2px solid transparent; border-radius: 10px; overflow: hidden; background: var(--tile); aspect-ratio: 1; }
+  .face canvas { width: 100%; height: 100%; display: block; }
+  .face.wrong { border-color: var(--del); }
+  .face.wrong canvas { opacity: .35; }
+  .face.wrong::after { content: "✕"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--del); font-size: 30px; font-weight: 700; }
+  .face:disabled { cursor: default; opacity: 1; }
+  .pp-name { display: flex; gap: 8px; margin: 10px 0; }
+  .pp-name input { flex: 1; }
   nav button { white-space: nowrap; padding-left: 9px; padding-right: 9px; }
   header { gap: 6px; padding-left: 10px; padding-right: 10px; }
   header h1 { font-size: 16px; }
@@ -286,6 +296,10 @@
       <div id="label-body"></div>
     </section>
 
+    <section id="view-faces" class="view" hidden>
+      <div id="faces-body"></div>
+    </section>
+
     <section id="view-review" class="view" hidden>
       <div id="review-body"></div>
     </section>
@@ -327,6 +341,7 @@
 <datalist id="dl-albums"></datalist>
 <datalist id="dl-places"></datalist>
 <datalist id="dl-folders"></datalist>
+<datalist id="dl-people"></datalist>
 
 <script src="config.js"></script>
 <script src="dropbox.js"></script>
