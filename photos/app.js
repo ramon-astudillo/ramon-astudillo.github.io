@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "39";
+const APP_JS_VERSION = "40";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -409,6 +409,8 @@ function dateOf(row) {
 const FIELDS = [
   { key: "lab", name: "Album" },
   { key: "tags", name: "Tag", multi: true },
+  // Named in the People task (several: all of them in the photo).
+  { key: "people", name: "Person", multi: true },
   { key: "label", name: "Label" },
   { key: "album", name: "Folder" },
   { key: "kind", name: "Type" },
@@ -429,6 +431,7 @@ const Search = {
     const counted = (pairs, pre) => (pairs || []).map(([v, n]) => [v, (pre || "") + v + " (" + n.toLocaleString() + ")"]);
     if (key === "lab") return [[NO_ALBUM, "No album"]].concat(Labels.allAlbums().filter((t) => t !== NO_ALBUM).map((t) => [t, t]));
     if (key === "tags") return Labels.allTags().map((t) => [t, t]);
+    if (key === "people") return People.names().map((n) => [n, n + " (" + People.photosOf(n).size.toLocaleString() + ")"]);
     if (key === "label") return [["fav", "♥ Favourites"], ["del", "🗑 Marked to delete"], ["move", "Move requested"],
       ["date", "Date set by hand"], ["place", "With a place"], ["tagged", "Tagged"], ["albumed", "In an album"], ["none", "No labels"]];
     if (key === "album") return [["dated", "Dated folders only"]].concat(counted(this.opts.al, "Undated folder: "));
@@ -557,6 +560,7 @@ const Search = {
     const from = f.from || "";
     const to = f.to || "";
     const place = f.place.toLowerCase();
+    const people = (f.people || []).map((n) => People.photosOf(n));
     return Index.rows.filter((r) => {
       const s = Labels.get(r.h);
       const d = dateOf(r);
@@ -574,6 +578,7 @@ const Search = {
       if (f.dev && r.dev !== f.dev) return false;
       if (f.kind && r.k !== f.kind) return false;
       if (f.tags && !f.tags.every((t) => s && s.tags.has(t))) return false;
+      if (people.length && !people.every((set) => set.has(r.h))) return false;
       // The "No album" option: photos in no album.
       if (f.lab === NO_ALBUM ? s && s.albums.size : f.lab && !(s && s.albums.has(f.lab))) return false;
       if (f.ev) {
@@ -1930,6 +1935,19 @@ const People = {
   openCount() {
     this.anchors = null;
     return this.list.filter((c) => this.isOpen(c) && this.faces(c).length >= 3).length;
+  },
+  // The photos with a face of this person: every face of each group named
+  // so, except the faces marked as not this person.
+  photosOf(name) {
+    this.anchors = null;
+    const out = new Set();
+    for (const c of this.list) {
+      const rv = this.answer(c);
+      if (!rv || rv.verdict !== "person" || rv.name !== name) continue;
+      const wrong = new Set(rv.wrong || []);
+      for (const f of c.faces) if (!wrong.has(this.key(f))) out.add(f[0]);
+    }
+    return out;
   },
   names() {
     const n = new Set();
