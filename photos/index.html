@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="42">
+<html lang="en" data-v="43">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -199,7 +199,11 @@
   .count { display: inline-block; min-width: 22px; padding: 1px 7px; border-radius: 11px; background: var(--accent); color: var(--accent-fg); font-size: 13px; text-align: center; }
   .rv-back { margin: 0 0 8px; }
   /* People: a grid of face crops; a tapped face (not this person) is crossed out in red. */
-  .faces { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 5px; }
+  .faces { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+  .pp-tools { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; }
+  .pp-tools > span { flex: 1; min-width: 0; }
+  .pp-tools select { width: auto; padding: 5px 6px; font-size: 14px; }
+  .pp-tools .switch { margin: 0; font-size: 14px; }
   .face { position: relative; padding: 0; border: 2px solid transparent; border-radius: 10px; overflow: hidden; background: var(--tile); aspect-ratio: 1; }
   .face canvas { width: 100%; height: 100%; display: block; }
   .face.wrong { border-color: var(--del); }
@@ -211,7 +215,8 @@
   .pp-head select { width: auto; flex: 0 1 auto; padding: 7px 8px; }
   .pp-head button { padding: 7px 10px; }
   .pp-card > p { margin: 0 0 6px; }
-  .pp-bar { position: sticky; bottom: 0; z-index: 2; margin: 8px -16px 0; padding: 8px 16px; padding-bottom: max(8px, env(safe-area-inset-bottom));
+  /* bottom: below main's own bottom padding, so nothing scrolls under the bar. */
+  .pp-bar { position: sticky; bottom: calc(-1 * max(16px, env(safe-area-inset-bottom))); z-index: 2; margin: 8px -16px 0; padding: 8px 16px; padding-bottom: max(8px, env(safe-area-inset-bottom));
     background: var(--bg); border-top: 1px solid var(--line); display: grid; gap: 6px; }
   .pp-bar p { margin: 0; }
   .pp-row { display: flex; gap: 6px; }

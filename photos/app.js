@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "42";
+const APP_JS_VERSION = "43";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -2009,8 +2009,20 @@ const People = {
     this.anchors = null;
     const q = this.list.filter((c) => this.faces(c).length >= 3 && (this.tab === "open") === this.isOpen(c));
     if (this.tab === "done") q.sort((a, b) => this.answer(b).t.localeCompare(this.answer(a).t));
-    this.queue = q; // open: largest first, as in the file
+    // Random (open list only): a shuffle kept until it is turned off and on again,
+    // so ‹ › walk the same order. Off: largest first, as in the file.
+    else if (this.random()) {
+      const seed = lsGet("photos_pp_seed") || "0";
+      q.sort((a, b) => hashString(seed + a.id) - hashString(seed + b.id));
+    }
+    this.queue = q;
     this.at = Math.max(0, Math.min(this.at, q.length - 1));
+  },
+  random() { return lsGet("photos_pp_random") === "1"; },
+  // Faces per row, chosen on the screen and kept on this phone.
+  cols() {
+    const n = parseInt(lsGet("photos_pp_cols") || "4", 10);
+    return n >= 2 && n <= 6 ? n : 4;
   },
   years(fs) {
     const ys = fs.map((f) => parseInt(dateOf(Index.byHash.get(f[0])), 10)).filter((y) => y > 1900).sort((a, b) => a - b);
@@ -2050,10 +2062,15 @@ const People = {
     const shown = fs.slice(0, this.shown);
     const photos = new Set(fs.map((f) => f[0])).size;
     const tiles = shown.map((f, i) => '<button class="face' + (wrong.has(this.key(f)) ? " wrong" : "") + '" data-face="' + i + '"' +
-      (answered ? " disabled" : "") + ' aria-label="Face"><canvas width="112" height="112"></canvas></button>').join("");
-    let html = '<div class="pp-card"><p class="muted small">' + fs.length.toLocaleString() + " faces in " + photos.toLocaleString() +
-      " photos · " + esc(this.years(fs)) + (answered ? "" : " · tap the faces that are not this person") + "</p>" +
-      '<div class="faces">' + tiles + "</div>" +
+      (answered ? " disabled" : "") + ' aria-label="Face"><canvas width="256" height="256"></canvas></button>').join("");
+    const cols = this.cols();
+    let html = '<div class="pp-card"><div class="pp-tools"><span class="muted small">' + fs.length.toLocaleString() + " faces · " +
+      esc(this.years(fs)) + (answered ? "" : " · tap the wrong ones") + "</span>" +
+      (this.tab === "open" ? '<label class="switch small"><input type="checkbox" id="pp-random"' + (this.random() ? " checked" : "") +
+        '><span class="track"></span>Random</label>' : "") +
+      '<select id="pp-cols" aria-label="Face size">' + [2, 3, 4, 5, 6].map((n) => '<option value="' + n + '"' + (n === cols ? " selected" : "") +
+        ">" + ["", "", "Huge", "Large", "Medium", "Small", "Tiny"][n] + "</option>").join("") + "</select></div>" +
+      '<div class="faces" style="grid-template-columns:repeat(' + cols + ',1fr)">' + tiles + "</div>" +
       (shown.length < fs.length ? '<p><button id="pp-more">Show ' + Math.min(FACE_PAGE, fs.length - shown.length) + " more (" +
         (fs.length - shown.length).toLocaleString() + " left)</button></p>" : "");
     if (answered) {
@@ -2161,6 +2178,13 @@ const People = {
   wire() {
     $("#pp-back").onclick = () => UI.show("label");
     $("#pp-names").onclick = () => this.namesSheet();
+    if ($("#pp-cols")) $("#pp-cols").onchange = (ev) => { lsSet("photos_pp_cols", ev.target.value); this.render(); };
+    if ($("#pp-random")) $("#pp-random").onchange = (ev) => {
+      lsSet("photos_pp_random", ev.target.checked ? "1" : "0");
+      if (ev.target.checked) lsSet("photos_pp_seed", Date.now().toString(36));
+      this.at = 0; this.wrong = new Set(); this.shown = FACE_PAGE;
+      this.render();
+    };
     $("#pp-tab").onchange = (ev) => { this.tab = ev.target.value; this.at = 0; this.wrong = new Set(); this.shown = FACE_PAGE; this.render(); };
     if ($("#pp-undo")) $("#pp-undo").onclick = () => this.reopen(this.last);
     if ($("#pp-reopen")) $("#pp-reopen").onclick = () => this.reopen(this.queue[this.at].id);
