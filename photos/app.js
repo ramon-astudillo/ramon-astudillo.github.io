@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "41";
+const APP_JS_VERSION = "42";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -328,10 +328,11 @@ const Labels = {
     s.last = e;
   },
 
+  // Most used first, so the suggestions for a typed start lead with the common ones.
   allTags() {
     const n = new Map();
     for (const s of this.state.values()) for (const t of s.tags) n.set(t, (n.get(t) || 0) + 1);
-    return Array.from(n.keys()).sort();
+    return Array.from(n.keys()).sort((a, b) => n.get(b) - n.get(a) || a.localeCompare(b));
   },
 
   allAlbums() {
@@ -1975,6 +1976,30 @@ const People = {
     }
     return out;
   },
+  // Names by use: how many groups were given each (merged names counted as their target).
+  nameUse() {
+    const n = new Map();
+    for (const [ref, e] of Labels.reviews) {
+      if (!ref.startsWith("face:") || e.verdict !== "person" || !e.name) continue;
+      const k = this.canon(e.name);
+      n.set(k, (n.get(k) || 0) + 1);
+    }
+    return n;
+  },
+  // Up to 8 names for what is typed: names starting with it first, then names
+  // with a word starting with it, then any containing it; most used first in each.
+  suggest(typed) {
+    const use = this.nameUse();
+    const t = typed.trim().toLowerCase();
+    const rank = (n) => {
+      const l = n.toLowerCase();
+      if (!t || l.startsWith(t)) return 0;
+      if (l.split(/[\s_-]+/).some((w) => w.startsWith(t))) return 1;
+      return l.includes(t) ? 2 : 3;
+    };
+    return Array.from(use.keys()).filter((n) => rank(n) < 3)
+      .sort((a, b) => rank(a) - rank(b) || use.get(b) - use.get(a) || a.localeCompare(b)).slice(0, 8);
+  },
   names() {
     const n = new Set();
     for (const [ref, e] of Labels.reviews) if (ref.startsWith("face:") && e.verdict === "person" && e.name) n.add(this.canon(e.name));
@@ -1998,13 +2023,14 @@ const People = {
     Review.badge();
     const body = $("#faces-body");
     const n = this.queue.length;
-    let html = '<button class="rv-back" id="pp-back">‹ Tasks</button><h2 style="margin:0 0 8px">People</h2>' +
-      '<div class="resultbar"><select id="pp-tab" aria-label="Show">' +
+    // One row: back, which list, where in it, names, undo.
+    let html = '<div class="pp-head"><button id="pp-back" aria-label="Back to the tasks">‹ Tasks</button>' +
+      '<select id="pp-tab" aria-label="Show">' +
       '<option value="open"' + (this.tab === "open" ? " selected" : "") + ">Needs review</option>" +
       '<option value="done"' + (this.tab === "done" ? " selected" : "") + ">Answered</option></select>" +
-      '<span class="muted">' + (n ? (this.at + 1) + " of " + n : "none") + "</span>" +
-      '<button id="pp-names" class="spacer-left">Names…</button>' +
-      (this.last && this.tab === "open" ? '<button id="pp-undo">↶ Undo last</button>' : "") + "</div>";
+      '<span class="muted small">' + (n ? (this.at + 1).toLocaleString() + "/" + n.toLocaleString() : "none") + "</span>" +
+      '<button id="pp-names" class="spacer-left" aria-label="Names">Names</button>' +
+      (this.last && this.tab === "open" ? '<button id="pp-undo" aria-label="Undo last">↶</button>' : "") + "</div>";
     if (!this.list.length) {
       body.innerHTML = html + '<p class="muted">No face groups yet. They appear here once the face job has uploaded them.</p>';
     } else if (!n) {
@@ -2026,23 +2052,26 @@ const People = {
     const tiles = shown.map((f, i) => '<button class="face' + (wrong.has(this.key(f)) ? " wrong" : "") + '" data-face="' + i + '"' +
       (answered ? " disabled" : "") + ' aria-label="Face"><canvas width="112" height="112"></canvas></button>').join("");
     let html = '<div class="pp-card"><p class="muted small">' + fs.length.toLocaleString() + " faces in " + photos.toLocaleString() +
-      " photos · " + esc(this.years(fs)) + "</p>" +
+      " photos · " + esc(this.years(fs)) + (answered ? "" : " · tap the faces that are not this person") + "</p>" +
       '<div class="faces">' + tiles + "</div>" +
       (shown.length < fs.length ? '<p><button id="pp-more">Show ' + Math.min(FACE_PAGE, fs.length - shown.length) + " more (" +
         (fs.length - shown.length).toLocaleString() + " left)</button></p>" : "");
     if (answered) {
       const shownName = rv.name ? (this.canon(rv.name) !== rv.name ? rv.name + " → " + this.canon(rv.name) : rv.name) : "";
-      html += "<p>" + esc(FACE_VERDICTS[rv.verdict] || rv.verdict) + (shownName ? ": <b>" + esc(shownName) + "</b>" : "") +
+      html += '<div class="pp-bar"><p>' + esc(FACE_VERDICTS[rv.verdict] || rv.verdict) + (shownName ? ": <b>" + esc(shownName) + "</b>" : "") +
         (rv.wrong && rv.wrong.length ? " · " + rv.wrong.length + " faces not this person" : "") +
-        ' <span class="muted">· ' + esc(rv.by) + ", " + esc(new Date(rv.t).toLocaleString()) + "</span></p>" +
-        '<div class="rv-actions"><button id="pp-reopen">↶ Undo this answer</button></div>';
+        ' <span class="muted small">· ' + esc(rv.by) + ", " + esc(new Date(rv.t).toLocaleString()) + "</span></p>" +
+        '<div class="pp-row"><button id="pp-prev"' + (this.at ? "" : " disabled") + ' aria-label="Previous">‹</button>' +
+        '<button id="pp-reopen">↶ Undo this answer</button>' +
+        '<button id="pp-skip"' + (this.at < this.queue.length - 1 ? "" : " disabled") + ' aria-label="Next">›</button></div></div>';
     } else {
-      html += '<p class="muted small">Tap a face that is not this person. Suggested by ' + esc(this.by || "the face job") + ".</p>" +
-        '<form id="pp-form" class="pp-name"><input id="pp-name" list="dl-people" placeholder="Who is this?" autocomplete="off" enterkeyhint="done">' +
+      // Pinned to the bottom of the screen, so it is there however far the faces scroll.
+      html += '<div class="pp-bar"><div class="pp-sugg" id="pp-sugg"></div>' +
+        '<form id="pp-form" class="pp-row"><input id="pp-name" placeholder="Who is this?" autocomplete="off" enterkeyhint="done">' +
         '<button type="submit" class="primary">Name it</button></form>' +
-        '<div class="rv-actions"><button id="pp-mixed">Several people</button><button id="pp-notface">Not faces</button></div>' +
-        '<div class="rv-actions"><button id="pp-prev"' + (this.at ? "" : " disabled") + ">‹ Back</button>" +
-        '<button id="pp-skip"' + (this.at < this.queue.length - 1 ? "" : " disabled") + ">Skip ›</button></div>";
+        '<div class="pp-row"><button id="pp-prev"' + (this.at ? "" : " disabled") + ' aria-label="Previous">‹</button>' +
+        '<button id="pp-mixed">Several people</button><button id="pp-notface">Not faces</button>' +
+        '<button id="pp-skip"' + (this.at < this.queue.length - 1 ? "" : " disabled") + ' aria-label="Skip">›</button></div></div>';
     }
     return html + "</div>";
   },
@@ -2144,6 +2173,15 @@ const People = {
     }));
     const dl = $("#dl-people");
     if (dl) dl.innerHTML = this.names().map((n) => '<option value="' + esc(n) + '">').join("");
+    const sugg = $("#pp-sugg");
+    if (sugg) {
+      const fill = () => {
+        sugg.innerHTML = this.suggest($("#pp-name").value).map((n) => '<button type="button" data-name="' + esc(n) + '">' + esc(n) + "</button>").join("");
+        $$("[data-name]", sugg).forEach((b) => (b.onclick = () => { $("#pp-name").value = b.dataset.name; fill(); }));
+      };
+      $("#pp-name").oninput = fill;
+      fill();
+    }
     if ($("#pp-form")) $("#pp-form").onsubmit = (ev) => {
       ev.preventDefault();
       const name = $("#pp-name").value.trim();
