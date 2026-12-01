@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "43";
+const APP_JS_VERSION = "44";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -432,7 +432,9 @@ const Search = {
     const counted = (pairs, pre) => (pairs || []).map(([v, n]) => [v, (pre || "") + v + " (" + n.toLocaleString() + ")"]);
     if (key === "lab") return [[NO_ALBUM, "No album"]].concat(Labels.allAlbums().filter((t) => t !== NO_ALBUM).map((t) => [t, t]));
     if (key === "tags") return Labels.allTags().map((t) => [t, t]);
-    if (key === "people") return People.names().map((n) => [n, n + " (" + People.photosOf(n).size.toLocaleString() + ")"]);
+    // Most photos first.
+    if (key === "people") return People.names().map((n) => [n, People.photosOf(n).size])
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([n, c]) => [n, n + " (" + c.toLocaleString() + ")"]);
     if (key === "label") return [["fav", "♥ Favourites"], ["del", "🗑 Marked to delete"], ["move", "Move requested"],
       ["date", "Date set by hand"], ["place", "With a place"], ["tagged", "Tagged"], ["albumed", "In an album"], ["none", "No labels"]];
     if (key === "album") return [["dated", "Dated folders only"]].concat(counted(this.opts.al, "Undated folder: "));
