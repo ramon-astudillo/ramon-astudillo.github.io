@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "47";
+const APP_JS_VERSION = "48";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -851,6 +851,117 @@ function todayString() {
   return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 }
 
+// -- stats ---------------------------------------------------------------------
+
+// Photos per day, a year at a time: a row per week (January at the top),
+// Monday to Sunday, a wider gap before the weekend and between months, the
+// count in each square. Downwards rather than the usual sideways calendar:
+// on a phone the long axis is the vertical one, so the squares stay big
+// enough to read and the year is a scroll away. The shades are set from the
+// whole library (quartiles of the busy days), so one year reads against another.
+// Counted: photos and videos with a full date, not marked to delete.
+const Stats = {
+  year: null,
+  byDay: null, // "YYYY-MM-DD" -> rows
+
+  build() {
+    const by = new Map();
+    for (const r of Index.rows) {
+      if ((Labels.get(r.h) || {}).del) continue;
+      const d = dateOf(r);
+      if (!d || d.length < 10) continue;
+      const k = d.slice(0, 10);
+      if (!by.has(k)) by.set(k, []);
+      by.get(k).push(r);
+    }
+    this.byDay = by;
+    // Shade thresholds: the quartiles of the days that have photos.
+    const ns = Array.from(by.values(), (rs) => rs.length).sort((a, b) => a - b);
+    const q = (f) => ns.length ? ns[Math.min(ns.length - 1, Math.floor(f * ns.length))] : 1;
+    this.cuts = [q(0.25), q(0.5), q(0.75)];
+  },
+  level(n) {
+    if (!n) return 0;
+    return 1 + this.cuts.filter((c) => n > c).length;
+  },
+  years() {
+    return Array.from(new Set(Array.from(this.byDay.keys(), (k) => k.slice(0, 4)))).sort();
+  },
+
+  render() {
+    const box = $("#stats-body");
+    if (!Index.rows.length) { box.innerHTML = '<p class="muted">Loading the library…</p>'; return; }
+    this.build();
+    const ys = this.years();
+    if (!ys.length) { box.innerHTML = '<p class="muted">No dated photos.</p>'; return; }
+    if (!this.year || !ys.includes(this.year)) {
+      const kept = lsGet("photos_stats_year");
+      this.year = ys.includes(kept) ? kept : ys[ys.length - 1];
+    }
+    const y = parseInt(this.year, 10);
+    const at = ys.indexOf(this.year);
+    const today = todayString();
+    const iso = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+    const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+    let total = 0, days = 0, best = null;
+    for (const [k, rs] of this.byDay) {
+      if (!k.startsWith(this.year)) continue;
+      total += rs.length; days++;
+      if (!best || rs.length > best[1]) best = [k, rs.length];
+    }
+    let partial = 0;
+    for (const r of Index.rows) {
+      const d = dateOf(r);
+      if (d && d.length < 10 && d.startsWith(this.year) && !(Labels.get(r.h) || {}).del) partial++;
+    }
+
+    // Weeks from the Monday on or before 1 January to the one holding 31 December.
+    const first = new Date(y, 0, 1);
+    const monday = new Date(y, 0, 1 - ((first.getDay() + 6) % 7));
+    let rows = "", prevMonth = -1;
+    for (const w = new Date(monday); w.getFullYear() <= y; w.setDate(w.getDate() + 7)) {
+      // The month a week belongs to: the one of its Thursday (most of its days).
+      const thu = new Date(w); thu.setDate(thu.getDate() + 3);
+      const m = thu.getFullYear() < y ? 0 : thu.getFullYear() > y ? 11 : thu.getMonth();
+      const newMonth = m !== prevMonth;
+      let cells = "";
+      for (let i = 0; i < 7; i++) {
+        const d = new Date(w); d.setDate(d.getDate() + i);
+        const k = iso(d);
+        if (d.getFullYear() !== y) { cells += '<span class="hd out"></span>'; continue; }
+        const n = (this.byDay.get(k) || []).length;
+        cells += '<button class="hd l' + this.level(n) + (k === today ? " now" : "") + '"' + (n ? ' data-day="' + k + '"' : " disabled") +
+          ' aria-label="' + k + ": " + n + '">' + (n ? '<span>' + (n > 999 ? Math.round(n / 1000) + "k" : n) + "</span>" : "") + "</button>";
+      }
+      rows += '<div class="hw' + (newMonth && prevMonth !== -1 ? " gap" : "") + '"><span class="hm">' +
+        (newMonth ? "<b>" + MON[m] + "</b>" : "") + ' <span class="muted">' + (w.getFullYear() === y && w.getMonth() === m ? w.getDate() : "") + "</span></span>" + cells + "</div>";
+      prevMonth = m;
+    }
+
+    const key = [0, 1, 2, 3, 4].map((l) => '<span class="hd l' + l + '"></span>').join("");
+    const c = this.cuts;
+    box.innerHTML = '<div class="st-head"><button id="st-prev" aria-label="Earlier year"' + (at > 0 ? "" : " disabled") + ">‹</button>" +
+      '<select id="st-year" aria-label="Year">' + ys.slice().reverse().map((v) => '<option' + (v === this.year ? " selected" : "") + ">" + v + "</option>").join("") + "</select>" +
+      '<button id="st-next" aria-label="Later year"' + (at < ys.length - 1 ? "" : " disabled") + ">›</button></div>" +
+      '<p class="muted small">' + total.toLocaleString() + " photos on " + days + " days" +
+      (best ? " · busiest " + esc(best[0].slice(5)) + " (" + best[1].toLocaleString() + ")" : "") +
+      (partial ? " · " + partial.toLocaleString() + " more with only a month or year" : "") + "</p>" +
+      '<div class="heat"><div class="hw hh"><span class="hm"></span>' +
+      ["M", "T", "W", "T", "F", "S", "S"].map((d) => '<span class="hd">' + d + "</span>").join("") + "</div>" + rows + "</div>" +
+      '<p class="hkey muted small">0 ' + key + " " + (c[2] + 1) + "+ · shades: 1–" + c[0] + ", –" + c[1] + ", –" + c[2] + ", more. Tap a day to see it.</p>";
+
+    const go = (v) => { this.year = v; lsSet("photos_stats_year", v); this.render(); $("main").scrollTop = 0; window.scrollTo(0, 0); };
+    $("#st-year").onchange = (ev) => go(ev.target.value);
+    $("#st-prev").onclick = () => at > 0 && go(ys[at - 1]);
+    $("#st-next").onclick = () => at < ys.length - 1 && go(ys[at + 1]);
+    $$("[data-day]", box).forEach((b) => (b.onclick = () => {
+      const rs = (this.byDay.get(b.dataset.day) || []).slice().sort((a, b2) => dateOf(a).localeCompare(dateOf(b2)) || a.p.localeCompare(b2.p));
+      UI.open(0, rs);
+    }));
+  },
+};
+
 // -- thumbnails ----------------------------------------------------------------
 
 const Thumbs = {
@@ -942,6 +1053,7 @@ const UI = {
     if (view === "bag") this.renderBag();
     if (view === "review") Review.render();
     if (view === "faces") People.render();
+    if (view === "stats") Stats.render();
   },
 
   // Nothing in the header while labels save normally; ⚠ only when saving
