@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="37">
+<html lang="en" data-v="38">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -153,8 +153,11 @@
   #viewer .top { display: flex; align-items: center; gap: 8px; padding: 8px 12px; padding-top: max(8px, env(safe-area-inset-top)); }
   #viewer .top button, #viewer .actions button { background: #222; border-color: #333; color: #eee; }
   #v-pos { margin-right: auto; font-size: 14px; color: #aaa; }
-  #v-media { flex: 1; min-height: 0; display: grid; place-items: center; touch-action: pan-y pinch-zoom; }
+  /* Zoom and pan are the app's own (pinch, drag, double tap): the browser's
+     pinch zoom only panned up and down here. */
+  #v-media { flex: 1; min-height: 0; display: grid; place-items: center; touch-action: none; overflow: hidden; }
   #v-media img, #v-media video { max-width: 100%; max-height: 100%; object-fit: contain; }
+  #v-media img { transform-origin: center; will-change: transform; user-select: none; -webkit-user-drag: none; }
   #v-media .loading { color: #aaa; padding: 20px; text-align: center; }
   #viewer .panel { background: #111; padding: 10px 12px; padding-bottom: max(10px, env(safe-area-inset-bottom)); max-height: 42vh; overflow-y: auto; }
   #viewer .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
@@ -181,8 +184,20 @@
   #sheet .row { display: flex; gap: 8px; }
   #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 40; background: #333; color: #fff;
     padding: 10px 16px; border-radius: 10px; max-width: calc(100% - 32px); pointer-events: none; }
-  #settings-body h3 { margin: 18px 0 4px; font-size: 16px; }
-  #settings-body p { margin: 4px 0; }
+  /* Settings and the task list: titled groups of rows, as on a phone's own settings. */
+  .sgroup { margin: 0 0 18px; }
+  .sgroup h3 { margin: 0 0 6px 4px; font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  .scard { background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .srow { display: flex; align-items: center; gap: 10px; padding: 11px 14px; min-height: 48px; }
+  .srow + .srow { border-top: 1px solid var(--line); }
+  .srow .k { flex: 1; min-width: 0; }
+  .srow .k small { display: block; color: var(--muted); font-size: 13px; }
+  .srow .v { color: var(--muted); text-align: right; }
+  .srow.warn .v, .srow.warn .k small { color: var(--del); }
+  button.srow { width: 100%; border: 0; border-radius: 0; background: none; text-align: left; }
+  button.srow .v::after { content: " ›"; }
+  .count { display: inline-block; min-width: 22px; padding: 1px 7px; border-radius: 11px; background: var(--accent); color: var(--accent-fg); font-size: 13px; text-align: center; }
+  .rv-back { margin: 0 0 8px; }
   nav button { white-space: nowrap; padding-left: 9px; padding-right: 9px; }
   header { gap: 6px; padding-left: 10px; padding-right: 10px; }
   header h1 { font-size: 16px; }
@@ -216,11 +231,11 @@
     <nav>
       <button data-view="today">Today</button>
       <button data-view="search">Search</button>
-      <button data-view="review">Copies <span id="rvcount"></span></button>
+      <button data-view="label">Label <span id="rvcount"></span></button>
       <button data-view="settings" id="gear" aria-label="Settings">⚙</button>
     </nav>
-    <button id="bagbtn" title="Bag: photos picked for a batch change">👜 <span id="bagcount">0</span></button>
-    <button id="sync" title="Labels saved">✓</button>
+    <button id="bagbtn" title="Bag: photos picked for a batch change" hidden>👜 <span id="bagcount">0</span></button>
+    <button id="sync" title="Labels not saved: tap to try again" hidden>⚠</button>
   </header>
   <main>
     <section id="view-today" class="view">
@@ -265,6 +280,10 @@
       <div class="selbar" id="sel-bag-grid" hidden></div>
       <div id="bag-grid" class="grid"></div>
       <div class="bottombar"><span class="colpick"></span></div>
+    </section>
+
+    <section id="view-label" class="view" hidden>
+      <div id="label-body"></div>
     </section>
 
     <section id="view-review" class="view" hidden>

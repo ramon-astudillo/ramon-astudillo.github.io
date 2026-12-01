@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "37";
+const APP_JS_VERSION = "38";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -921,27 +921,38 @@ const UI = {
     }
     this.current = view;
     $$(".view").forEach((v) => (v.hidden = v.id !== "view-" + view));
-    $$("nav button").forEach((b) => b.classList.toggle("on", b.dataset.view === view));
+    // A task (Duplicates) is part of Label.
+    const tab = view === "review" ? "label" : view;
+    $$("nav button").forEach((b) => b.classList.toggle("on", b.dataset.view === tab));
     lsSet("photos_view", view);
+    // The bag is for Search: its button shows there and on the bag itself.
+    $("#bagbtn").hidden = view !== "search" && view !== "bag";
     $("#bagbtn").classList.toggle("on", view === "bag");
     if (this.selMode) this.endSelect();
     if (view === "settings") this.settings();
+    if (view === "label") this.labelTasks();
     if (view === "bag") this.renderBag();
     if (view === "review") Review.render();
   },
 
+  // Nothing in the header while labels save normally; ⚠ only when saving
+  // failed (tap: try again). The full state is on the settings page.
   syncBadge() {
     const b = $("#sync");
-    if (Labels.syncError) {
-      b.textContent = "⚠";
-      b.title = Labels.syncError;
-    } else if (Labels.dirty) {
-      b.textContent = "…";
-      b.title = "Labels not saved to Dropbox yet";
-    } else {
-      b.textContent = "✓";
-      b.title = Labels.lastSync ? "Saved " + Labels.lastSync.toLocaleTimeString() : "";
-    }
+    b.hidden = !Labels.syncError;
+    b.title = Labels.syncError ? "Labels not saved (" + Labels.syncError + "): tap to try again" : "";
+    if (this.current === "settings") this.settings();
+  },
+
+  // Label: the annotation tasks, one row each with what is left to do.
+  labelTasks() {
+    const open = Review.openCount();
+    $("#label-body").innerHTML = '<div class="sgroup"><h3>Annotation tasks</h3><div class="scard">' +
+      '<button class="srow" data-task="review"><span class="k">Duplicates<small>Photos the machine thinks are copies of each other: ' +
+      "keep one, mark the rest.</small></span><span class=\"v\">" +
+      (open ? '<span class="count">' + open + "</span>" : "done") + "</span></button>" +
+      "</div></div>";
+    $$("[data-task]", $("#label-body")).forEach((b) => (b.onclick = () => this.show(b.dataset.task)));
   },
 
   grid(rows) {
@@ -1246,6 +1257,7 @@ const UI = {
     this.at = i;
     if ($("#viewer").hidden) this.push({ view: this.current, viewer: true });
     $("#viewer").hidden = false;
+    $("#v-bag").hidden = this.current !== "search" && this.current !== "bag";
     document.body.classList.add("noscroll");
     this.drawViewer();
   },
@@ -1320,8 +1332,9 @@ const UI = {
       $("#v-orig").onclick = async () => window.open(await Backend.link(r.p), "_blank");
       return;
     }
-    media.innerHTML = '<img alt="">';
+    media.innerHTML = '<img alt="" draggable="false">';
     $("img", media).src = url;
+    Zoom.reset();
   },
 
   drawInfo() {
@@ -1685,17 +1698,28 @@ const UI = {
     const linked = (a) => (a.isLinked() ? "connected" : "not connected");
     let n = 0;
     for (const s of Labels.state.values()) if (s.fav || s.del || s.tags.size || s.albums.size || s.date || s.place || s.move) n++;
+    const row = (k, v, extra) => '<div class="srow' + (extra || "") + '"><span class="k">' + k + '</span><span class="v">' + v + "</span></div>";
+    const group = (title, rows) => '<div class="sgroup"><h3>' + esc(title) + '</h3><div class="scard">' + rows + "</div></div>";
+    const saved = Labels.syncError
+      ? row("Saving<small>" + esc(Labels.syncError) + "</small>", "failed", " warn")
+      : row("Saving", Labels.dirty ? "waiting to save" : Labels.lastSync ? "saved " + esc(Labels.lastSync.toLocaleTimeString()) : "saved");
     box.innerHTML =
-      "<h3>You</h3><p>" + esc(Labels.user || "?") + ' <button id="s-name">Change</button></p>' +
-      (Backend.mock ? '<p class="warn">Mock mode: test data from the dev server, not Dropbox.</p>' :
-        "<h3>Dropbox</h3><p>Photos (read only): " + linked(Auth.viewer) + "<br>Labels: " + linked(Auth.labels) +
-        '</p><p><button id="s-disconnect">Disconnect this phone</button></p>') +
-      "<h3>Photos</h3><p>" + Index.rows.length.toLocaleString() + " photos, list built " + esc(Index.built) + "</p>" +
-      "<h3>Labels</h3><p>" + n.toLocaleString() + " labelled photos. This phone: " + Labels.own.length + " changes" +
-      (Labels.dirty ? " (not all saved yet)" : "") + ". Other phones: " + Object.keys(Labels.others).length + "</p>" +
-      (Labels.syncError ? '<p class="warn">Last save failed: ' + esc(Labels.syncError) + "</p>" : "") +
-      '<p><button id="s-sync">Sync now</button> <button id="s-export">Download all labels</button></p>' +
-      '<h3>App</h3><p>Version ' + esc(CONFIG.APP_VERSION) + ' <button id="s-update">Check for update</button></p>';
+      group("You", row("Name<small>Saved with every label you add</small>", '<button id="s-name">' + esc(Labels.user || "Set") + "</button>")) +
+      (Backend.mock
+        ? group("Dropbox", row('<span class="warn">Mock mode</span><small>Test data from the dev server, not Dropbox</small>', ""))
+        : group("Dropbox",
+          row("Photos<small>Read only</small>", linked(Auth.viewer)) +
+          row("Labels", linked(Auth.labels)) +
+          row("This phone", '<button id="s-disconnect">Disconnect</button>'))) +
+      group("Library", row("Photos", Index.rows.length.toLocaleString()) + row("List built", esc(String(Index.built).replace("T", " ").slice(0, 16)))) +
+      group("Labels",
+        row("Labelled photos", n.toLocaleString()) +
+        row("Changes from this phone", Labels.own.length.toLocaleString()) +
+        row("Other phones", String(Object.keys(Labels.others).length)) +
+        saved +
+        row("Sync now", '<button id="s-sync">Sync</button>') +
+        row("All labels as a file", '<button id="s-export">Download</button>')) +
+      group("App", row("Version " + esc(CONFIG.APP_VERSION), '<button id="s-update">Check for update</button>'));
     $("#s-update").onclick = () => (Update.version ? Update.apply() : Update.check(true));
     Update.check(false);
     $("#s-name").onclick = () => askName(true);
@@ -1715,6 +1739,99 @@ const UI = {
       Auth.labels.unlink();
       location.reload();
     };
+  },
+};
+
+// -- zoom in the viewer ---------------------------------------------------------
+//
+// Pinch to zoom (up to 6x), drag to move the zoomed photo any way, double tap
+// to zoom in at that point or back out. Not zoomed, a sideways swipe moves to
+// the next photo as before. The photo never leaves the screen: it is held so
+// an edge stops at the screen's edge.
+
+const Zoom = {
+  s: 1, x: 0, y: 0,
+  img() { return $("#v-media img"); },
+  reset() { this.s = 1; this.x = 0; this.y = 0; this.apply(); },
+  // Keep the photo covering what it can of the screen.
+  clamp() {
+    const img = this.img(), box = $("#v-media");
+    if (!img) return;
+    const ox = Math.max(0, (img.offsetWidth * this.s - box.clientWidth) / 2);
+    const oy = Math.max(0, (img.offsetHeight * this.s - box.clientHeight) / 2);
+    this.x = Math.max(-ox, Math.min(ox, this.x));
+    this.y = Math.max(-oy, Math.min(oy, this.y));
+  },
+  apply() {
+    const img = this.img();
+    if (img) img.style.transform = this.s === 1 ? "" : "translate(" + this.x + "px," + this.y + "px) scale(" + this.s + ")";
+  },
+  // A point on screen, relative to the middle of the viewer (where the photo's middle rests).
+  rel(t) {
+    const r = $("#v-media").getBoundingClientRect();
+    return { x: t.clientX - r.left - r.width / 2, y: t.clientY - r.top - r.height / 2 };
+  },
+  // Zoom to scale s keeping the photo point under screen point m still (from the state at start: s0, x0, y0, m0).
+  zoomAt(s, m, st) {
+    this.s = Math.max(1, Math.min(6, s));
+    this.x = m.x - (st.m.x - st.x) * this.s / st.s;
+    this.y = m.y - (st.m.y - st.y) * this.s / st.s;
+    if (this.s === 1) { this.x = 0; this.y = 0; }
+    this.clamp();
+    this.apply();
+  },
+  wire(media) {
+    let st = null, lastTap = 0;
+    const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+    const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+    const begin = (e) => {
+      const ts = Array.from(e.touches).map((t) => this.rel(t));
+      if (ts.length >= 2) st = { mode: "pinch", d: dist(ts[0], ts[1]), m: mid(ts[0], ts[1]), s: this.s, x: this.x, y: this.y };
+      else if (ts.length === 1) st = { mode: this.s > 1 ? "pan" : "swipe", m: ts[0], p: ts[0], s: this.s, x: this.x, y: this.y, moved: false };
+      else st = null;
+    };
+    media.addEventListener("touchstart", (e) => {
+      if (!this.img()) { st = null; return; }
+      begin(e);
+    }, { passive: true });
+    media.addEventListener("touchmove", (e) => {
+      if (!st || !this.img()) return;
+      e.preventDefault();
+      const ts = Array.from(e.touches).map((t) => this.rel(t));
+      if (st.mode === "pinch" && ts.length >= 2) {
+        this.zoomAt(st.s * dist(ts[0], ts[1]) / st.d, mid(ts[0], ts[1]), st);
+      } else if (ts.length === 1) {
+        st.p = ts[0];
+        if (Math.hypot(ts[0].x - st.m.x, ts[0].y - st.m.y) > 10) st.moved = true;
+        if (st.mode === "pan") {
+          this.x = st.x + ts[0].x - st.m.x;
+          this.y = st.y + ts[0].y - st.m.y;
+          this.clamp();
+          this.apply();
+        }
+      }
+    }, { passive: false });
+    media.addEventListener("touchend", (e) => {
+      if (!st) return;
+      const was = st;
+      if (e.touches.length) { begin(e); return; } // a finger lifted mid pinch: go on with the other
+      st = null;
+      if (was.mode === "swipe" && was.moved) {
+        const dx = was.p.x - was.m.x;
+        if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(was.p.y - was.m.y)) UI.step(dx < 0 ? 1 : -1);
+        return;
+      }
+      if (was.mode === "pinch" || was.moved) return;
+      // A tap: two within 300 ms zoom in at that point, or back out.
+      const now = Date.now();
+      if (now - lastTap < 300) {
+        lastTap = 0;
+        if (this.s > 1) this.reset();
+        else this.zoomAt(2.5, was.m, { s: 1, x: 0, y: 0, m: was.m });
+      } else {
+        lastTap = now;
+      }
+    });
   },
 };
 
@@ -1806,9 +1923,13 @@ const Review = {
     this.queue = q;
     this.at = Math.max(0, Math.min(this.at, q.length - 1));
   },
+  openCount() {
+    return Claims.list.filter((c) => this.rows(c).length >= 2 && this.isOpen(c)).length;
+  },
   badge() {
-    const n = Claims.list.filter((c) => this.rows(c).length >= 2 && this.isOpen(c)).length;
+    const n = this.openCount();
     $("#rvcount").textContent = n ? String(n) : "";
+    if (UI.current === "label") UI.labelTasks();
   },
 
   kb(r) {
@@ -1823,7 +1944,8 @@ const Review = {
     this.badge();
     const body = $("#review-body");
     const n = this.queue.length;
-    let html = '<div class="resultbar"><select id="rv-tab" aria-label="Show">' +
+    let html = '<button class="rv-back" id="rv-back">‹ Tasks</button><h2 style="margin:0 0 8px">Duplicates</h2>' +
+      '<div class="resultbar"><select id="rv-tab" aria-label="Show">' +
       '<option value="open"' + (this.tab === "open" ? " selected" : "") + ">Needs review</option>" +
       '<option value="done"' + (this.tab === "done" ? " selected" : "") + ">Answered</option></select>" +
       (this.tab === "open" ? '<select id="rv-order" aria-label="Order"><option value="close"' + (this.order === "close" ? " selected" : "") +
@@ -1880,6 +2002,7 @@ const Review = {
   },
 
   wire() {
+    $("#rv-back").onclick = () => UI.show("label");
     $("#rv-tab").onchange = (ev) => { this.tab = ev.target.value; this.at = 0; this.keep = null; this.diff.clear(); this.render(); };
     if ($("#rv-order")) $("#rv-order").onchange = (ev) => { this.order = ev.target.value; lsSet("photos_rv_order", this.order); this.at = 0; this.render(); };
     if ($("#rv-undo")) $("#rv-undo").onclick = () => this.reopen(this.last);
@@ -2126,16 +2249,7 @@ function wire() {
     else if (ev.key === "ArrowRight") UI.step(1);
     else if (ev.key === "Escape") UI.close();
   });
-  // Swipe left/right in the viewer.
-  let x0 = null;
-  const media = $("#v-media");
-  media.addEventListener("touchstart", (e) => (x0 = e.touches.length === 1 ? e.touches[0].clientX : null), { passive: true });
-  media.addEventListener("touchend", (e) => {
-    if (x0 === null) return;
-    const dx = e.changedTouches[0].clientX - x0;
-    x0 = null;
-    if (Math.abs(dx) > 60) UI.step(dx < 0 ? 1 : -1);
-  });
+  Zoom.wire($("#v-media"));
   window.addEventListener("online", () => syncNow(false));
   Update.check(false);
   document.addEventListener("visibilitychange", () => {
