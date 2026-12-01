@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="36">
+<html lang="en" data-v="37">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -62,8 +62,15 @@
   .daily-photo img { width: 100%; height: 100%; display: block; object-fit: contain; }
   #filters { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; }
   #filters .wide { grid-column: 1 / -1; }
-  .daily-rnd { margin-top: 6px; font-size: 0.9em; padding: 6px 12px; border-radius: 16px; }
-  .daily-rnd.on { background: #2b6cb0; color: #fff; border-color: #2b6cb0; }
+  /* A switch: the checkbox hidden, a track with a knob that slides right when on. */
+  .switch { display: inline-flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 0.9em; cursor: pointer; user-select: none; }
+  .switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .switch .track { position: relative; flex: none; width: 40px; height: 22px; border-radius: 11px; background: var(--line); transition: background .15s; }
+  .switch .track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%;
+    background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: transform .15s; }
+  .switch input:checked + .track { background: var(--accent); }
+  .switch input:checked + .track::after { transform: translateX(18px); }
+  .switch input:focus-visible + .track { outline: 2px solid var(--accent); outline-offset: 2px; }
   #filters label.check { display: flex; align-items: center; gap: 8px; }
   #filters label.check input { width: auto; }
   #filters label.date { display: flex; align-items: center; gap: 6px; }
