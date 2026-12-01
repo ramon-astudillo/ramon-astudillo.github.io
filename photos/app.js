@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "33";
+const APP_JS_VERSION = "34";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -1580,6 +1580,16 @@ const UI = {
     const order = this.dayOrder.filter((y) => byYear.has(y));
     Array.from(byYear.keys()).forEach((y) => order.includes(y) || order.push(y));
     this.dayOrder = order;
+    // Random: every draw (opening the app, tapping Today) is a new photo of this day, from a random year.
+    const rnd = lsGet("todayRandom") === "1";
+    if (rnd && advance !== false) {
+      const prevYear = order[this.dayIdx % order.length];
+      this.dayAvoid = this.dayPick;
+      this.dayPick = new Map();
+      let n = Math.floor(Math.random() * order.length);
+      if (order.length > 1 && order[n] === prevYear && byYear.get(prevYear).length < 2) n = (n + 1) % order.length;
+      this.dayIdx = n;
+    }
     this.dayIdx %= order.length;
     const year = order[this.dayIdx];
     // Each year keeps the photo it showed today, unless that one is gone.
@@ -1587,7 +1597,12 @@ const UI = {
       const rows = byYear.get(y);
       let r = this.dayPick.get(y);
       if (!r || !rows.includes(r)) {
-        r = rows[hashString(t + y + rows.length) % rows.length];
+        if (rnd) {
+          const old = this.dayAvoid && this.dayAvoid.get(y), pool = rows.length > 1 ? rows.filter((x) => x !== old) : rows;
+          r = pool[Math.floor(Math.random() * pool.length)];
+        } else {
+          r = rows[hashString(t + y + rows.length) % rows.length];
+        }
         this.dayPick.set(y, r);
       }
       return r;
@@ -1599,7 +1614,10 @@ const UI = {
     box.innerHTML = "<h2>" + esc("On this day, " + year + " (" + ago + (ago === 1 ? " year" : " years") + " ago)") + "</h2>" +
       '<button class="daily-photo"><img alt=""></button>' +
       '<div class="muted">' + esc(d) + " · " + esc(byYear.get(year).length + " from this year") +
-      (order.length > 1 ? " · " + esc("year " + (this.dayIdx + 1) + " of " + order.length + ", tap Today for another") : "") + "</div>";
+      (order.length > 1 ? " · " + esc("year " + (this.dayIdx + 1) + " of " + order.length + ", tap Today for another") : "") +
+      '</div><label class="check daily-rnd"><input type="checkbox" id="daily-random"' + (rnd ? " checked" : "") +
+      "> Random: a new photo of this day every time</label>";
+    $("#daily-random", box).onchange = (e) => { lsSet("todayRandom", e.target.checked ? "1" : "0"); this.today(true); };
     const img = $("img", box);
     try {
       const url = (await Backend.thumbs([r.p], "w1024h768"))[r.p];
