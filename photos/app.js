@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "45";
+const APP_JS_VERSION = "46";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -2021,6 +2021,8 @@ const People = {
     this.at = Math.max(0, Math.min(this.at, q.length - 1));
   },
   random() { return lsGet("photos_pp_random") === "1"; },
+  // Photo switch: a tap opens the face's photo (to tell who it is) instead of marking it wrong.
+  tapPhoto() { return lsGet("photos_pp_tap") === "photo"; },
   // Faces per row, chosen on the screen and kept on this phone.
   cols() {
     const n = parseInt(lsGet("photos_pp_cols") || "4", 10);
@@ -2064,10 +2066,12 @@ const People = {
     const shown = fs.slice(0, this.shown);
     const photos = new Set(fs.map((f) => f[0])).size;
     const tiles = shown.map((f, i) => '<button class="face' + (wrong.has(this.key(f)) ? " wrong" : "") + '" data-face="' + i + '"' +
-      (answered ? " disabled" : "") + ' aria-label="Face"><canvas width="256" height="256"></canvas></button>').join("");
+      (answered && !this.tapPhoto() ? " disabled" : "") + ' aria-label="Face"><canvas width="256" height="256"></canvas></button>').join("");
     const cols = this.cols();
     let html = '<div class="pp-card"><div class="pp-tools"><span class="muted small">' + fs.length.toLocaleString() + " faces · " +
-      esc(this.years(fs)) + (answered ? "" : " · tap the wrong ones") + "</span>" +
+      esc(this.years(fs)) + (answered ? "" : this.tapPhoto() ? " · tap to see the photo" : " · tap the wrong ones") + "</span>" +
+      '<label class="switch small"><input type="checkbox" id="pp-photo"' + (this.tapPhoto() ? " checked" : "") +
+        '><span class="track"></span>Photo</label>' +
       (this.tab === "open" ? '<label class="switch small"><input type="checkbox" id="pp-random"' + (this.random() ? " checked" : "") +
         '><span class="track"></span>Random</label>' : "") +
       '<select id="pp-cols" aria-label="Face size">' + [2, 3, 4, 5, 6].map((n) => '<option value="' + n + '"' + (n === cols ? " selected" : "") +
@@ -2191,8 +2195,21 @@ const People = {
     if ($("#pp-undo")) $("#pp-undo").onclick = () => this.reopen(this.last);
     if ($("#pp-reopen")) $("#pp-reopen").onclick = () => this.reopen(this.queue[this.at].id);
     if ($("#pp-more")) $("#pp-more").onclick = () => { this.shown += FACE_PAGE; this.render(); };
+    if ($("#pp-photo")) $("#pp-photo").onchange = (ev) => { lsSet("photos_pp_tap", ev.target.checked ? "photo" : "mark"); this.render(); };
     $$("#faces-body .face").forEach((b) => (b.onclick = () => {
-      const f = this.faces(this.queue[this.at])[parseInt(b.dataset.face, 10)];
+      const fs = this.faces(this.queue[this.at]);
+      const i = parseInt(b.dataset.face, 10);
+      if (this.tapPhoto()) {
+        // The photos of the faces on screen, so swiping walks this group.
+        const rows = [], at = new Map();
+        fs.slice(0, this.shown).forEach((g) => {
+          const r = Index.byHash.get(g[0]);
+          if (r && !at.has(r.h)) { at.set(r.h, rows.length); rows.push(r); }
+        });
+        if (at.has(fs[i][0])) UI.open(at.get(fs[i][0]), rows);
+        return;
+      }
+      const f = fs[i];
       const k = this.key(f);
       this.wrong.has(k) ? this.wrong.delete(k) : this.wrong.add(k);
       b.classList.toggle("wrong", this.wrong.has(k));

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="45">
+<html lang="en" data-v="46">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -201,8 +201,8 @@
   .rv-back { margin: 0 0 8px; }
   /* People: a grid of face crops; a tapped face (not this person) is crossed out in red. */
   .faces { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
-  .pp-tools { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; }
-  .pp-tools > span { flex: 1; min-width: 0; }
+  .pp-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin: 0 0 6px; }
+  .pp-tools > span { flex: 1 1 100%; min-width: 0; }
   .pp-tools select { width: auto; padding: 5px 6px; font-size: 14px; }
   .pp-tools .switch { margin: 0; font-size: 14px; }
   .face { position: relative; padding: 0; border: 2px solid transparent; border-radius: 10px; overflow: hidden; background: var(--tile); aspect-ratio: 1; }
