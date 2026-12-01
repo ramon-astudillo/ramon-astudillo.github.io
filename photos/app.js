@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "46";
+const APP_JS_VERSION = "47";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -2021,8 +2021,9 @@ const People = {
     this.at = Math.max(0, Math.min(this.at, q.length - 1));
   },
   random() { return lsGet("photos_pp_random") === "1"; },
-  // Photo switch: a tap opens the face's photo (to tell who it is) instead of marking it wrong.
-  tapPhoto() { return lsGet("photos_pp_tap") === "photo"; },
+  // Photo switch (on unless turned off): a tap opens the face's photo (to tell who it is);
+  // off, a tap marks the face as not this person.
+  tapPhoto() { return lsGet("photos_pp_tap") !== "mark"; },
   // Faces per row, chosen on the screen and kept on this phone.
   cols() {
     const n = parseInt(lsGet("photos_pp_cols") || "4", 10);
