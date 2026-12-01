@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "48";
+const APP_JS_VERSION = "49";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -1024,9 +1024,10 @@ const UI = {
   toast(msg) {
     const t = $("#toast");
     t.textContent = msg;
+    t.classList.toggle("top", !$("#sheet").hidden); // a sheet keeps its buttons at the bottom
     t.hidden = false;
     clearTimeout(this.toastTimer);
-    this.toastTimer = setTimeout(() => (t.hidden = true), 3500);
+    this.toastTimer = setTimeout(() => (t.hidden = true), msg.length > 90 ? 6000 : 3500);
   },
 
   // how: "start" (first page: replaces the entry), "back" (from the history),
@@ -1844,7 +1845,7 @@ const UI = {
         : group("Dropbox",
           row("Photos<small>Read only</small>", linked(Auth.viewer)) +
           row("Labels", linked(Auth.labels)) +
-          row("This phone", '<button id="s-disconnect" class="danger">Disconnect</button>')));
+          row("Connection", '<button id="s-dropbox">Manage…</button>')));
     $("#s-update").onclick = () => (Update.version ? Update.apply() : Update.check(true));
     Update.check(false);
     $("#s-name").onclick = () => askName(true);
@@ -1858,8 +1859,35 @@ const UI = {
       a.download = "photo-labels-" + todayString() + ".jsonl";
       a.click();
     };
-    const dis = $("#s-disconnect");
-    if (dis) dis.onclick = () => {
+    const man = $("#s-dropbox");
+    if (man) man.onclick = () => this.dropboxSheet();
+  },
+
+  // Disconnect lives here, a screen away from the settings, so it is not hit by
+  // accident: the first tap only explains (toast), a second within a few
+  // seconds disconnects. Labels waiting to be saved are saved first.
+  dropboxSheet() {
+    const sheet = $("#sheet");
+    sheet.innerHTML = '<form class="info"><h3>Dropbox connection</h3>' +
+      '<p class="muted small">This phone reads the photos (read only) and saves its labels in Dropbox. ' +
+      "Disconnecting removes the access from this phone only: nothing in Dropbox is changed or deleted. " +
+      "To use the app again you sign in to Dropbox again (both connections).</p>" +
+      '<div class="row"><button type="button" id="s-disconnect" class="danger">Disconnect this phone</button>' +
+      '<button type="button" data-cancel>Close</button></div></form>';
+    sheet.hidden = false;
+    $("[data-cancel]", sheet).onclick = () => (sheet.hidden = true);
+    let armed = 0;
+    $("#s-disconnect").onclick = async (ev) => {
+      if (Date.now() - armed > 5000) {
+        armed = Date.now();
+        ev.target.textContent = "Tap again to disconnect";
+        UI.toast("Disconnect: this phone stops showing photos and saving labels until you sign in to Dropbox again. Nothing in Dropbox is lost. Tap again to go ahead.");
+        setTimeout(() => { if (Date.now() - armed >= 5000) ev.target.textContent = "Disconnect this phone"; }, 5100);
+        return;
+      }
+      if (Labels.dirty) {
+        try { await Labels.push(); } catch (e) { return UI.toast("Labels not saved yet (" + e.message + "): not disconnecting"); }
+      }
       Auth.viewer.unlink();
       Auth.labels.unlink();
       location.reload();
