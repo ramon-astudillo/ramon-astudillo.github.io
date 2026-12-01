@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "49";
+const APP_JS_VERSION = "50";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -1478,7 +1478,8 @@ const UI = {
       (s.place ? '<div>📍 ' + esc(s.place.place) + (s.place.lat != null ? ' <span class="muted">(' + s.place.lat + ", " + s.place.lon + ")</span>" : "") + "</div>" : "") +
       (s.move ? '<div>➜ move to ' + esc(s.move) + ' <span class="muted">(requested)</span></div>' : "") +
       (s.del ? '<div>🗑 <span class="muted">marked to delete (a request only)</span></div>' : "") +
-      '<div class="chips">' + Array.from(s.albums).sort().map((t) =>
+      '<div class="chips">' + People.namesIn(r.h).map((n) => '<span class="chip person">👤 ' + esc(n) + "</span>").join("") +
+      Array.from(s.albums).sort().map((t) =>
         '<span class="chip album">📒 ' + esc(t) + ' <button data-unalbum="' + esc(t) + '" aria-label="remove">×</button></span>').join("") +
       Array.from(s.tags).sort().map((t) =>
         '<span class="chip">' + esc(t) + ' <button data-untag="' + esc(t) + '" aria-label="remove">×</button></span>').join("") + "</div>" +
@@ -1534,6 +1535,7 @@ const UI = {
       row("Favourite", s.fav ? "♥ yes" : "") + row("To delete", s.del ? "🗑 yes (a request)" : "") +
       row("Albums", esc(Array.from(s.albums).sort().join(", "))) +
       row("Tags", esc(Array.from(s.tags).sort().join(", "))) +
+      row("People", esc(People.namesIn(r.h).join(", "))) +
       row("Place", s.place ? esc(s.place.place) + (s.place.lat != null ? " (" + s.place.lat + ", " + s.place.lon + ")" : "") : "") +
       row("Copy of", s.dup ? esc((Index.byHash.get(s.dup) || { name: s.dup.slice(0, 12) + "…" }).name) : "") +
       row("Machine claims", esc((Claims.byHash.get(r.h) || []).map((c) => {
@@ -2117,6 +2119,18 @@ const People = {
       for (const f of c.faces) if (!wrong.has(this.key(f))) out.add(f[0]);
     }
     return out;
+  },
+  // The people named in one photo (from the answered face groups), sorted.
+  namesIn(h) {
+    const out = new Set();
+    for (const c of this.list || []) {
+      if (!c.faces.some((f) => f[0] === h)) continue;
+      const rv = this.answer(c);
+      if (!rv || rv.verdict !== "person" || !rv.name) continue;
+      const wrong = new Set(rv.wrong || []);
+      if (c.faces.some((f) => f[0] === h && !wrong.has(this.key(f)))) out.add(this.canon(rv.name));
+    }
+    return Array.from(out).sort((a, b) => a.localeCompare(b));
   },
   // Names by use: how many groups were given each (merged names counted as their target).
   nameUse() {
