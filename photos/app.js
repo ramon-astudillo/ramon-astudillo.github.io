@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "44";
+const APP_JS_VERSION = "45";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -1718,12 +1718,6 @@ const UI = {
       : row("Saving", Labels.dirty ? "waiting to save" : Labels.lastSync ? "saved " + esc(Labels.lastSync.toLocaleTimeString()) : "saved");
     box.innerHTML =
       group("You", row("Name<small>Saved with every label you add</small>", '<button id="s-name">' + esc(Labels.user || "Set") + "</button>")) +
-      (Backend.mock
-        ? group("Dropbox", row('<span class="warn">Mock mode</span><small>Test data from the dev server, not Dropbox</small>', ""))
-        : group("Dropbox",
-          row("Photos<small>Read only</small>", linked(Auth.viewer)) +
-          row("Labels", linked(Auth.labels)) +
-          row("This phone", '<button id="s-disconnect">Disconnect</button>'))) +
       group("Library", row("Photos", Index.rows.length.toLocaleString()) + row("List built", esc(String(Index.built).replace("T", " ").slice(0, 16)))) +
       group("Labels",
         row("Labelled photos", n.toLocaleString()) +
@@ -1732,7 +1726,13 @@ const UI = {
         saved +
         row("Sync now", '<button id="s-sync">Sync</button>') +
         row("All labels as a file", '<button id="s-export">Download</button>')) +
-      group("App", row("Version " + esc(CONFIG.APP_VERSION), '<button id="s-update">Check for update</button>'));
+      group("App", row("Version " + esc(CONFIG.APP_VERSION), '<button id="s-update">Check for update</button>')) +
+      (Backend.mock
+        ? group("Dropbox", row('<span class="warn">Mock mode</span><small>Test data from the dev server, not Dropbox</small>', ""))
+        : group("Dropbox",
+          row("Photos<small>Read only</small>", linked(Auth.viewer)) +
+          row("Labels", linked(Auth.labels)) +
+          row("This phone", '<button id="s-disconnect" class="danger">Disconnect</button>')));
     $("#s-update").onclick = () => (Update.version ? Update.apply() : Update.check(true));
     Update.check(false);
     $("#s-name").onclick = () => askName(true);
