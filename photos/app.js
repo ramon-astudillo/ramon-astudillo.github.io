@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "40";
+const APP_JS_VERSION = "41";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -1936,14 +1936,40 @@ const People = {
     this.anchors = null;
     return this.list.filter((c) => this.isOpen(c) && this.faces(c).length >= 3).length;
   },
+  // A name merged into another (event ref "name:<from>", verdict merge, to)
+  // reads as that other name everywhere: People, Search, suggestions. Chains
+  // are followed; a loop stops where it would repeat.
+  canon(name) {
+    const seen = new Set();
+    let n = name;
+    for (;;) {
+      const e = Labels.reviews.get("name:" + n);
+      if (!e || e.verdict !== "merge" || !e.to || seen.has(n)) return n;
+      seen.add(n);
+      n = e.to;
+    }
+  },
+  merges() {
+    const out = [];
+    for (const [ref, e] of Labels.reviews) if (ref.startsWith("name:") && e.verdict === "merge") out.push([ref.slice(5), e.to]);
+    return out.sort((a, b) => a[0].localeCompare(b[0]));
+  },
+  merge(from, to) {
+    Labels.add({ h: "", p: "" }, "review", { ref: "name:" + from, verdict: "merge", to });
+  },
+  unmerge(from) {
+    Labels.add({ h: "", p: "" }, "review", { ref: "name:" + from, verdict: "open" });
+  },
+
   // The photos with a face of this person: every face of each group named
-  // so, except the faces marked as not this person.
+  // so (or by a name merged into it), except the faces marked as not this person.
   photosOf(name) {
     this.anchors = null;
+    name = this.canon(name);
     const out = new Set();
     for (const c of this.list) {
       const rv = this.answer(c);
-      if (!rv || rv.verdict !== "person" || rv.name !== name) continue;
+      if (!rv || rv.verdict !== "person" || this.canon(rv.name) !== name) continue;
       const wrong = new Set(rv.wrong || []);
       for (const f of c.faces) if (!wrong.has(this.key(f))) out.add(f[0]);
     }
@@ -1951,8 +1977,8 @@ const People = {
   },
   names() {
     const n = new Set();
-    for (const [ref, e] of Labels.reviews) if (ref.startsWith("face:") && e.verdict === "person" && e.name) n.add(e.name);
-    return Array.from(n).sort();
+    for (const [ref, e] of Labels.reviews) if (ref.startsWith("face:") && e.verdict === "person" && e.name) n.add(this.canon(e.name));
+    return Array.from(n).sort((a, b) => a.localeCompare(b));
   },
   build() {
     this.anchors = null;
@@ -1977,7 +2003,8 @@ const People = {
       '<option value="open"' + (this.tab === "open" ? " selected" : "") + ">Needs review</option>" +
       '<option value="done"' + (this.tab === "done" ? " selected" : "") + ">Answered</option></select>" +
       '<span class="muted">' + (n ? (this.at + 1) + " of " + n : "none") + "</span>" +
-      (this.last && this.tab === "open" ? '<button id="pp-undo" class="spacer-left">↶ Undo last</button>' : "") + "</div>";
+      '<button id="pp-names" class="spacer-left">Names…</button>' +
+      (this.last && this.tab === "open" ? '<button id="pp-undo">↶ Undo last</button>' : "") + "</div>";
     if (!this.list.length) {
       body.innerHTML = html + '<p class="muted">No face groups yet. They appear here once the face job has uploaded them.</p>';
     } else if (!n) {
@@ -2004,7 +2031,8 @@ const People = {
       (shown.length < fs.length ? '<p><button id="pp-more">Show ' + Math.min(FACE_PAGE, fs.length - shown.length) + " more (" +
         (fs.length - shown.length).toLocaleString() + " left)</button></p>" : "");
     if (answered) {
-      html += "<p>" + esc(FACE_VERDICTS[rv.verdict] || rv.verdict) + (rv.name ? ": <b>" + esc(rv.name) + "</b>" : "") +
+      const shownName = rv.name ? (this.canon(rv.name) !== rv.name ? rv.name + " → " + this.canon(rv.name) : rv.name) : "";
+      html += "<p>" + esc(FACE_VERDICTS[rv.verdict] || rv.verdict) + (shownName ? ": <b>" + esc(shownName) + "</b>" : "") +
         (rv.wrong && rv.wrong.length ? " · " + rv.wrong.length + " faces not this person" : "") +
         ' <span class="muted">· ' + esc(rv.by) + ", " + esc(new Date(rv.t).toLocaleString()) + "</span></p>" +
         '<div class="rv-actions"><button id="pp-reopen">↶ Undo this answer</button></div>';
@@ -2037,6 +2065,47 @@ const People = {
     });
   },
 
+  // Names…: merge one name into another (pedro_baby into Pedro), or rename
+  // by merging into a new name; the merges so far, each with Undo.
+  namesSheet() {
+    const sheet = $("#sheet");
+    const names = this.names();
+    const count = (n) => this.photosOf(n).size.toLocaleString();
+    const ms = this.merges();
+    sheet.innerHTML = '<form class="info"><h3>Names</h3>' +
+      '<p class="muted small">Merge a name into another: its groups then count as that person everywhere (People, Search). ' +
+      "Type a new name to rename. Nothing is lost: Undo takes a merge back.</p>" +
+      '<select name="from" aria-label="Name to merge"><option value="">Merge this name…</option>' +
+      names.map((n) => '<option value="' + esc(n) + '">' + esc(n) + " (" + count(n) + ")</option>").join("") + "</select>" +
+      '<input name="to" list="dl-people" placeholder="…into this one" autocomplete="off">' +
+      '<div class="row"><button type="submit" class="primary">Merge</button><button type="button" data-cancel>Close</button></div>' +
+      (ms.length ? "<h4>Merged</h4>" + ms.map(([from, to]) => '<div class="row" style="align-items:center"><span style="flex:1">' +
+        esc(from) + " → <b>" + esc(to) + '</b></span><button type="button" data-unmerge="' + esc(from) + '">↶ Undo</button></div>').join("") : "") +
+      "</form>";
+    const dl = $("#dl-people");
+    if (dl) dl.innerHTML = names.map((n) => '<option value="' + esc(n) + '">').join("");
+    sheet.hidden = false;
+    const f = $("form", sheet);
+    $("[data-cancel]", f).onclick = () => (sheet.hidden = true);
+    $$("[data-unmerge]", f).forEach((b) => (b.onclick = () => {
+      this.unmerge(b.dataset.unmerge);
+      this.namesSheet();
+      this.render();
+    }));
+    f.onsubmit = (ev) => {
+      ev.preventDefault();
+      const from = f.from.value, to = f.to.value.trim();
+      if (!from || !to) return;
+      if (to === from) return UI.toast("Same name");
+      // Merging into a name that already leads back here would make a loop.
+      if (this.canon(to) === from) return UI.toast(to + " is already merged into " + from);
+      this.merge(from, to);
+      UI.toast(from + " merged into " + this.canon(to));
+      this.namesSheet();
+      this.render();
+    };
+  },
+
   answerIt(verdict, name) {
     const c = this.queue[this.at];
     const fs = this.faces(c);
@@ -2062,6 +2131,7 @@ const People = {
 
   wire() {
     $("#pp-back").onclick = () => UI.show("label");
+    $("#pp-names").onclick = () => this.namesSheet();
     $("#pp-tab").onchange = (ev) => { this.tab = ev.target.value; this.at = 0; this.wrong = new Set(); this.shown = FACE_PAGE; this.render(); };
     if ($("#pp-undo")) $("#pp-undo").onclick = () => this.reopen(this.last);
     if ($("#pp-reopen")) $("#pp-reopen").onclick = () => this.reopen(this.queue[this.at].id);
