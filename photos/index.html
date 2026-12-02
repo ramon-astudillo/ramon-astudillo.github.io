@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="51">
+<html lang="en" data-v="52">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -190,6 +190,10 @@
   .info .chip { background: color-mix(in srgb, var(--accent) 25%, var(--card)); color: var(--fg); }
   .info .chip.album { background: color-mix(in srgb, #b07a3c 30%, var(--card)); color: var(--fg); }
   .info .chip.person { background: color-mix(in srgb, #5c6bc0 25%, var(--card)); color: var(--fg); }
+  /* A person tagged by hand (no face): outlined, dashed. */
+  .chip.person.hand { background: none; border: 1.5px dashed #8c96d8; padding-right: 4px; }
+  .info .chip.person.hand { background: none; }
+  #sheet .pp-sugg { margin-top: 6px; }
   #viewer #v-fav.on { background: #e0304f; color: #fff; border-color: #e0304f; }
   #viewer #v-del.on { background: var(--del); color: #fff; border-color: var(--del); }
   #v-info .when { font-weight: 600; }

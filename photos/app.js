@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "51";
+const APP_JS_VERSION = "52";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -132,7 +132,7 @@ const Index = {
 const NO_ALBUM = "(no album)";
 
 // The labels of a photo nobody has labelled.
-const EMPTY_LABELS = Object.freeze({ fav: false, del: false, tags: new Set(), albums: new Set(), date: "", place: null, move: "", dup: "" });
+const EMPTY_LABELS = Object.freeze({ fav: false, del: false, tags: new Set(), albums: new Set(), people: new Set(), date: "", place: null, move: "", dup: "" });
 
 // The bag: photos picked for one batch change, kept on this phone only.
 const Bag = {
@@ -312,7 +312,7 @@ const Labels = {
     }
     let s = this.state.get(e.h);
     if (!s) {
-      s = { fav: false, del: false, tags: new Set(), albums: new Set(), date: "", place: null, move: "", dup: "", last: null };
+      s = { fav: false, del: false, tags: new Set(), albums: new Set(), people: new Set(), date: "", place: null, move: "", dup: "", last: null };
       this.state.set(e.h, s);
     }
     if (e.op === "fav") s.fav = !!e.on;
@@ -320,6 +320,9 @@ const Labels = {
     else if (e.op === "tag") e.on ? s.tags.add(e.tag) : s.tags.delete(e.tag);
     // An album is a tag of its own kind: same rules, kept apart from tags.
     else if (e.op === "album") e.on ? s.albums.add(e.album) : s.albums.delete(e.album);
+    // A person in the photo, tagged by hand: the whole photo, no face box. Kept
+    // apart from the names given to face groups (People), which say which face.
+    else if (e.op === "person") e.on ? s.people.add(e.name) : s.people.delete(e.name);
     else if (e.op === "date") s.date = e.d || "";
     else if (e.op === "place") s.place = e.place ? { place: e.place, lat: e.lat, lon: e.lon } : null;
     else if (e.op === "move") s.move = e.to || "";
@@ -435,7 +438,7 @@ const Search = {
     // Most photos first.
     if (key === "people") return People.names().map((n) => [n, People.photosOf(n).size])
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([n, c]) => [n, n + " (" + c.toLocaleString() + ")"]);
-    if (key === "label") return [["fav", "♥ Favourites"], ["del", "🗑 Marked to delete"], ["move", "Move requested"],
+    if (key === "label") return [["fav", "♥ Favourites"], ["del", "🗑 Marked to delete"],
       ["date", "Date set by hand"], ["place", "With a place"], ["tagged", "Tagged"], ["albumed", "In an album"], ["none", "No labels"]];
     if (key === "album") return [["dated", "Dated folders only"]].concat(counted(this.opts.al, "Undated folder: "));
     if (key === "kind") return [["photo", "Photos"], ["video", "Videos"]];
@@ -592,11 +595,10 @@ const Search = {
       }
       if (place && !(s && s.place && s.place.place.toLowerCase().includes(place))) return false;
       if (f.label) {
-        if (f.label === "none" && s && (s.fav || s.del || s.tags.size || s.albums.size || s.date || s.place || s.move)) return false;
+        if (f.label === "none" && s && (s.fav || s.del || s.tags.size || s.albums.size || s.people.size || s.date || s.place || s.move)) return false;
         if (f.label === "albumed" && !(s && s.albums.size)) return false;
         if (f.label === "fav" && !(s && s.fav)) return false;
         if (f.label === "del" && !(s && s.del)) return false;
-        if (f.label === "move" && !(s && s.move)) return false;
         if (f.label === "date" && !(s && s.date)) return false;
         if (f.label === "place" && !(s && s.place)) return false;
         if (f.label === "tagged" && !(s && s.tags.size)) return false;
@@ -1476,9 +1478,10 @@ const UI = {
       '<div class="muted path">' + esc(r.p) + "</div>" +
       '<div class="muted">' + esc([r.dev, r.k === "video" ? "video" : "", Math.round(r.s / 1024) + " KB"].filter(Boolean).join(" · ")) + "</div>" +
       (s.place ? '<div>📍 ' + esc(s.place.place) + (s.place.lat != null ? ' <span class="muted">(' + s.place.lat + ", " + s.place.lon + ")</span>" : "") + "</div>" : "") +
-      (s.move ? '<div>➜ move to ' + esc(s.move) + ' <span class="muted">(requested)</span></div>' : "") +
       (s.del ? '<div>🗑 <span class="muted">marked to delete (a request only)</span></div>' : "") +
-      '<div class="chips">' + People.namesIn(r.h).map((n) => '<span class="chip person">👤 ' + esc(n) + "</span>").join("") +
+      '<div class="chips">' + People.namesIn(r.h).map((n) => '<span class="chip person" title="Face found">👤 ' + esc(n) + "</span>").join("") +
+      People.handIn(r.h).map((n) => '<span class="chip person hand" title="Tagged by hand, no face">👤 ' + esc(n) +
+        ' <button data-unperson="' + esc(n) + '" aria-label="remove">×</button></span>').join("") +
       Array.from(s.albums).sort().map((t) =>
         '<span class="chip album">📒 ' + esc(t) + ' <button data-unalbum="' + esc(t) + '" aria-label="remove">×</button></span>').join("") +
       Array.from(s.tags).sort().map((t) =>
@@ -1486,6 +1489,13 @@ const UI = {
       (s.last ? '<div class="muted small">Last change: ' + esc(s.last.by) + ", " + esc(new Date(s.last.t).toLocaleString()) + "</div>" : "");
     $$("[data-untag]").forEach((b) => (b.onclick = () => this.label("tag", { tag: b.dataset.untag, on: false })));
     $$("[data-unalbum]").forEach((b) => (b.onclick = () => this.label("album", { album: b.dataset.unalbum, on: false })));
+    $$("[data-unperson]").forEach((b) => (b.onclick = () => this.unperson(b.dataset.unperson)));
+  },
+  // Remove a hand tag: the name as shown may be a merge target, so every name
+  // on the photo that reads as it goes.
+  unperson(name) {
+    const s = Labels.get(this.list[this.at].h);
+    for (const n of s ? Array.from(s.people) : []) if (People.canon(n) === name) this.label("person", { name: n, on: false });
   },
 
   label(op, fields) {
@@ -1518,16 +1528,20 @@ const UI = {
     const chips = (arr, cls, attr) => '<span class="chips">' + arr.map((t) => '<span class="chip ' + cls + '">' + esc(t) +
       (attr ? ' <button type="button" ' + attr + '="' + esc(t) + '" aria-label="remove">×</button>' : "") + "</span>").join("") + "</span>";
     const none = '<span class="muted">none</span>';
-    const people = People.namesIn(r.h);
+    const faced = People.namesIn(r.h), hand = People.handIn(r.h);
     sheet.innerHTML = '<form class="info"><h3>' + esc(r.name) + "</h3>" +
       "<h4>Labels</h4><div class=\"edit\">" +
       ed("Date", esc(d || "unknown") + (s.date ? ' <span class="muted">(set by hand)</span>' : ""), btn("date", "Edit")) +
       ed("Place", s.place ? esc(s.place.place) : none, btn("place", s.place ? "Edit" : "Add")) +
       ed("Tags", s.tags.size ? chips(Array.from(s.tags).sort(), "", "data-i-untag") : none, btn("tag", "+ Add")) +
       ed("Albums", s.albums.size ? chips(Array.from(s.albums).sort(), "album", "data-i-unalbum") : none, btn("album", "+ Add")) +
-      (people.length ? ed("People", chips(people, "person", "")) : "") +
-      ed("Move to", s.move ? esc(s.move) + ' <span class="muted">(request)</span>' : none, btn("move", s.move ? "Edit" : "Ask")) +
+      ed("People", faced.length || hand.length ? '<span class="chips">' +
+        faced.map((n) => '<span class="chip person" title="Face found">' + esc(n) + "</span>").join("") +
+        hand.map((n) => '<span class="chip person hand" title="Tagged by hand, no face">' + esc(n) +
+          ' <button type="button" data-i-unperson="' + esc(n) + '" aria-label="remove">×</button></span>').join("") + "</span>" : none,
+        btn("person", "+ Add")) +
       "</div>" +
+      (hand.length ? '<p class="muted small">Dashed: tagged by hand, the whole photo (no face picked out). Solid: a face named in Label → People.</p>' : "") +
       "<h4>Date</h4><dl>" + row("Shown", esc(d || "unknown") + (s.date ? " (set by hand)" : "")) + "</dl>" +
       '<div class="why">' + dateWhy(r, s).map((x) => "<p>" + esc(x) + "</p>").join("") + "</div>" +
       "<h4>Evidence</h4><dl>" +
@@ -1555,6 +1569,7 @@ const UI = {
         return c.by + ": same picture as " + (c.members.length - 1) + " other" + (c.members.length > 2 ? "s" : "") +
           (rv && rv.verdict !== "open" ? " (" + rv.verdict + ", " + rv.by + ")" : " (not reviewed)");
       }).join("; "))) +
+      row("Move asked", esc(s.move)) +
       row("Last change", s.last ? esc(s.last.by + ", " + new Date(s.last.t).toLocaleString()) : "none") + "</dl>" +
       '<div class="row"><button type="button" data-dl>⬇ Download</button><button type="submit" class="primary">Close</button></div></form>';
     sheet.hidden = false;
@@ -1565,6 +1580,7 @@ const UI = {
     $$("[data-edit]", f).forEach((b) => (b.onclick = () => this.ask(b.dataset.edit, () => this.info())));
     $$("[data-i-untag]", f).forEach((b) => (b.onclick = () => { this.label("tag", { tag: b.dataset.iUntag, on: false }); this.info(); }));
     $$("[data-i-unalbum]", f).forEach((b) => (b.onclick = () => { this.label("album", { album: b.dataset.iUnalbum, on: false }); this.info(); }));
+    $$("[data-i-unperson]", f).forEach((b) => (b.onclick = () => { this.unperson(b.dataset.iUnperson); this.info(); }));
     $$("[data-fix]", f).forEach((b) => (b.onclick = () => {
       this.label("date", { d: b.dataset.fix });
       sheet.hidden = true;
@@ -1601,6 +1617,13 @@ const UI = {
         title: "Add a tag",
         html: '<input name="v" list="dl-tags" placeholder="e.g. beach, family" autocomplete="off">',
         ok: (f) => f.v && this.label("tag", { tag: f.v.toLowerCase(), on: true }),
+      },
+      person: {
+        title: "Who is in this photo?",
+        html: '<input name="v" placeholder="Name" autocomplete="off" enterkeyhint="done"><div class="pp-sugg" id="ask-sugg"></div>' +
+          '<p class="muted small">For people the face job did not find (turned away, too small, a back). ' +
+          "Tags the whole photo; the same names as in People, so Search → Person finds it.</p>",
+        ok: (f) => f.v && this.label("person", { name: f.v, on: true }),
       },
       album: {
         title: "Add to an album",
@@ -1642,13 +1665,6 @@ const UI = {
         },
         clear: () => this.label("place", { place: "" }),
       },
-      move: {
-        title: "Ask to move to",
-        html: '<input name="v" list="dl-folders" placeholder="/Pictures/YYYY/MM" value="' + esc(s.move || "") + '" autocomplete="off">' +
-          '<p class="muted small">A request only: nothing is moved by this app.</p>',
-        ok: (f) => f.v && this.label("move", { to: f.v }),
-        clear: () => this.label("move", { to: "" }),
-      },
     };
     const form = forms[kind];
     this.datalists();
@@ -1660,6 +1676,15 @@ const UI = {
     const f = $("form", sheet);
     $("input", f).focus();
     const done = () => (then ? then() : (sheet.hidden = true));
+    const sugg = $("#ask-sugg", f);
+    if (sugg) {
+      const fill = () => {
+        sugg.innerHTML = People.suggest($("input", f).value).map((n) => '<button type="button" data-name="' + esc(n) + '">' + esc(n) + "</button>").join("");
+        $$("[data-name]", sugg).forEach((b) => (b.onclick = () => { $("input", f).value = b.dataset.name; f.requestSubmit(); }));
+      };
+      $("input", f).oninput = fill;
+      fill();
+    }
     f.onsubmit = (ev) => {
       ev.preventDefault();
       const vals = {};
@@ -1842,7 +1867,7 @@ const UI = {
     const box = $("#settings-body");
     const linked = (a) => (a.isLinked() ? "connected" : "not connected");
     let n = 0;
-    for (const s of Labels.state.values()) if (s.fav || s.del || s.tags.size || s.albums.size || s.date || s.place || s.move) n++;
+    for (const s of Labels.state.values()) if (s.fav || s.del || s.tags.size || s.albums.size || s.people.size || s.date || s.place || s.move) n++;
     const row = (k, v, extra) => '<div class="srow' + (extra || "") + '"><span class="k">' + k + '</span><span class="v">' + v + "</span></div>";
     const group = (title, rows) => '<div class="sgroup"><h3>' + esc(title) + '</h3><div class="scard">' + rows + "</div></div>";
     const saved = Labels.syncError
@@ -2135,7 +2160,15 @@ const People = {
       const wrong = new Set(rv.wrong || []);
       for (const f of c.faces) if (!wrong.has(this.key(f))) out.add(f[0]);
     }
+    for (const [h, s] of Labels.state) for (const n of s.people) if (this.canon(n) === name) out.add(h);
     return out;
+  },
+  // The people tagged by hand in one photo (canonical names), but those already named by a face.
+  handIn(h) {
+    const s = Labels.get(h);
+    if (!s || !s.people.size) return [];
+    const faced = new Set(this.namesIn(h));
+    return Array.from(new Set(Array.from(s.people, (n) => this.canon(n)))).filter((n) => !faced.has(n)).sort((a, b) => a.localeCompare(b));
   },
   // The people named in one photo (from the answered face groups), sorted.
   namesIn(h) {
@@ -2157,6 +2190,7 @@ const People = {
       const k = this.canon(e.name);
       n.set(k, (n.get(k) || 0) + 1);
     }
+    for (const s of Labels.state.values()) for (const p of s.people) { const k = this.canon(p); n.set(k, (n.get(k) || 0) + 1); }
     return n;
   },
   // Up to 8 names for what is typed: names starting with it first, then names
@@ -2176,6 +2210,7 @@ const People = {
   names() {
     const n = new Set();
     for (const [ref, e] of Labels.reviews) if (ref.startsWith("face:") && e.verdict === "person" && e.name) n.add(this.canon(e.name));
+    for (const s of Labels.state.values()) for (const p of s.people) n.add(this.canon(p));
     return Array.from(n).sort((a, b) => a.localeCompare(b));
   },
   build() {
