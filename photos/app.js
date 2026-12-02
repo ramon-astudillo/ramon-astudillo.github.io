@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "56";
+const APP_JS_VERSION = "57";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -1650,6 +1650,7 @@ const UI = {
   },
 
   open(i, list) {
+    this.photoReturn = null;
     if (list) this.list = list;
     this.at = i;
     if ($("#viewer").hidden) this.push({ view: this.current, viewer: true });
@@ -1676,6 +1677,19 @@ const UI = {
       return;
     }
     this.top = st;
+    // Back from a search started on a photo: the photo again, as it was.
+    if (st.viewer && $("#viewer").hidden && this.photoReturn) {
+      const pr = this.photoReturn;
+      this.photoReturn = null;
+      if (st.view && st.view !== this.current) this.show(st.view, "back");
+      this.list = pr.list;
+      this.at = pr.at;
+      $("#viewer").hidden = false;
+      $("#v-bag").hidden = this.current !== "search" && this.current !== "bag";
+      document.body.classList.add("noscroll");
+      this.drawViewer();
+      return;
+    }
     if (!$("#viewer").hidden && !st.viewer) return this.closeNow();
     if (st.view && st.view !== this.current) this.show(st.view, "back");
   },
@@ -1932,6 +1946,8 @@ const UI = {
       if (sim) Search.extra.unshift({ key: "sim", value: r.h + ":" + sim });
       Search.drawChips();
       sheet.hidden = true;
+      // The viewer's history entry stays below the search: back returns to this photo.
+      this.photoReturn = { list: this.list, at: this.at };
       this.closeNow();
       this.show("search");
       Search.run();
