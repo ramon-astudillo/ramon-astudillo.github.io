@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "50";
+const APP_JS_VERSION = "51";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -1512,7 +1512,22 @@ const UI = {
       .map(([k, v]) => [k, (v || "").slice(0, 10)])
       .filter(([, v]) => v && v !== (d || "").slice(0, 10));
     const sheet = $("#sheet");
+    // What can be changed, each with its button; the evidence and file details below.
+    const ed = (k, v, btn) => "<span>" + esc(k) + "</span><span>" + v + "</span>" + (btn || "<span></span>");
+    const btn = (kind, text) => '<button type="button" data-edit="' + kind + '">' + text + "</button>";
+    const chips = (arr, cls, attr) => '<span class="chips">' + arr.map((t) => '<span class="chip ' + cls + '">' + esc(t) +
+      (attr ? ' <button type="button" ' + attr + '="' + esc(t) + '" aria-label="remove">×</button>' : "") + "</span>").join("") + "</span>";
+    const none = '<span class="muted">none</span>';
+    const people = People.namesIn(r.h);
     sheet.innerHTML = '<form class="info"><h3>' + esc(r.name) + "</h3>" +
+      "<h4>Labels</h4><div class=\"edit\">" +
+      ed("Date", esc(d || "unknown") + (s.date ? ' <span class="muted">(set by hand)</span>' : ""), btn("date", "Edit")) +
+      ed("Place", s.place ? esc(s.place.place) : none, btn("place", s.place ? "Edit" : "Add")) +
+      ed("Tags", s.tags.size ? chips(Array.from(s.tags).sort(), "", "data-i-untag") : none, btn("tag", "+ Add")) +
+      ed("Albums", s.albums.size ? chips(Array.from(s.albums).sort(), "album", "data-i-unalbum") : none, btn("album", "+ Add")) +
+      (people.length ? ed("People", chips(people, "person", "")) : "") +
+      ed("Move to", s.move ? esc(s.move) + ' <span class="muted">(request)</span>' : none, btn("move", s.move ? "Edit" : "Ask")) +
+      "</div>" +
       "<h4>Date</h4><dl>" + row("Shown", esc(d || "unknown") + (s.date ? " (set by hand)" : "")) + "</dl>" +
       '<div class="why">' + dateWhy(r, s).map((x) => "<p>" + esc(x) + "</p>").join("") + "</div>" +
       "<h4>Evidence</h4><dl>" +
@@ -1531,25 +1546,25 @@ const UI = {
       row("Path", esc(r.p)) + row("Size", esc(kb)) + row("Kind", esc(r.k)) +
       row("Named by", esc(r.dev)) + row("Name pattern", esc(r.pat)) + row("Undated folder", esc(r.al)) +
       row("Content hash", '<span class="small">' + esc(r.h.slice(0, 16)) + "…</span>") + "</dl>" +
-      "<h4>Labels</h4><dl>" +
+      "<h4>More</h4><dl>" +
       row("Favourite", s.fav ? "♥ yes" : "") + row("To delete", s.del ? "🗑 yes (a request)" : "") +
-      row("Albums", esc(Array.from(s.albums).sort().join(", "))) +
-      row("Tags", esc(Array.from(s.tags).sort().join(", "))) +
-      row("People", esc(People.namesIn(r.h).join(", "))) +
-      row("Place", s.place ? esc(s.place.place) + (s.place.lat != null ? " (" + s.place.lat + ", " + s.place.lon + ")" : "") : "") +
+      row("Coordinates", s.place && s.place.lat != null ? esc(s.place.lat + ", " + s.place.lon) : "") +
       row("Copy of", s.dup ? esc((Index.byHash.get(s.dup) || { name: s.dup.slice(0, 12) + "…" }).name) : "") +
       row("Machine claims", esc((Claims.byHash.get(r.h) || []).map((c) => {
         const rv = Labels.reviews.get(c.id);
         return c.by + ": same picture as " + (c.members.length - 1) + " other" + (c.members.length > 2 ? "s" : "") +
           (rv && rv.verdict !== "open" ? " (" + rv.verdict + ", " + rv.by + ")" : " (not reviewed)");
       }).join("; "))) +
-      row("Move to", esc(s.move)) + row("Date", esc(s.date)) +
       row("Last change", s.last ? esc(s.last.by + ", " + new Date(s.last.t).toLocaleString()) : "none") + "</dl>" +
       '<div class="row"><button type="button" data-dl>⬇ Download</button><button type="submit" class="primary">Close</button></div></form>';
     sheet.hidden = false;
     const f = $("form", sheet);
     f.onsubmit = (ev) => { ev.preventDefault(); sheet.hidden = true; };
     $("[data-dl]", f).onclick = () => this.download();
+    // Editing from here comes back here.
+    $$("[data-edit]", f).forEach((b) => (b.onclick = () => this.ask(b.dataset.edit, () => this.info())));
+    $$("[data-i-untag]", f).forEach((b) => (b.onclick = () => { this.label("tag", { tag: b.dataset.iUntag, on: false }); this.info(); }));
+    $$("[data-i-unalbum]", f).forEach((b) => (b.onclick = () => { this.label("album", { album: b.dataset.iUnalbum, on: false }); this.info(); }));
     $$("[data-fix]", f).forEach((b) => (b.onclick = () => {
       this.label("date", { d: b.dataset.fix });
       sheet.hidden = true;
@@ -1575,8 +1590,9 @@ const UI = {
     }
   },
 
-  // A small form sheet for date / place / move / tag.
-  ask(kind) {
+  // A small form sheet for date / place / move / tag; then() runs when it closes
+  // (the Info sheet reopens itself that way).
+  ask(kind, then) {
     const r = this.list[this.at];
     const s = Labels.get(r.h) || {};
     const sheet = $("#sheet");
@@ -1643,14 +1659,15 @@ const UI = {
     sheet.hidden = false;
     const f = $("form", sheet);
     $("input", f).focus();
+    const done = () => (then ? then() : (sheet.hidden = true));
     f.onsubmit = (ev) => {
       ev.preventDefault();
       const vals = {};
       $$("input", f).forEach((i) => (vals[i.name] = i.value.trim()));
-      if (form.ok(vals) !== false) sheet.hidden = true;
+      if (form.ok(vals) !== false) done();
     };
-    $("[data-cancel]", f).onclick = () => (sheet.hidden = true);
-    if (form.clear) $("[data-clear]", f).onclick = () => { form.clear(); sheet.hidden = true; };
+    $("[data-cancel]", f).onclick = done;
+    if (form.clear) $("[data-clear]", f).onclick = () => { form.clear(); done(); };
   },
 
   datalists() {

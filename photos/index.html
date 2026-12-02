@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="50">
+<html lang="en" data-v="51">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -180,7 +180,16 @@
   #v-media img { transform-origin: center; will-change: transform; user-select: none; -webkit-user-drag: none; }
   #v-media .loading { color: #aaa; padding: 20px; text-align: center; }
   #viewer .panel { background: #111; padding: 10px 12px; padding-bottom: max(10px, env(safe-area-inset-bottom)); max-height: 42vh; overflow-y: auto; }
-  #viewer .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  #viewer .actions { display: flex; gap: 6px; margin-bottom: 8px; }
+  #viewer .actions button { flex: 1; white-space: nowrap; }
+  #viewer .actions button.icon { flex: 0 0 56px; font-size: 20px; padding: 4px 0; }
+  .info .edit { display: grid; grid-template-columns: max-content 1fr auto; gap: 6px 10px; align-items: center; margin: 4px 0 8px; }
+  .info .edit > span:first-child { color: var(--muted); }
+  .info .edit .chips { margin: 0; }
+  .info .edit button { padding: 5px 10px; }
+  .info .chip { background: color-mix(in srgb, var(--accent) 25%, var(--card)); color: var(--fg); }
+  .info .chip.album { background: color-mix(in srgb, #b07a3c 30%, var(--card)); color: var(--fg); }
+  .info .chip.person { background: color-mix(in srgb, #5c6bc0 25%, var(--card)); color: var(--fg); }
   #viewer #v-fav.on { background: #e0304f; color: #fff; border-color: #e0304f; }
   #viewer #v-del.on { background: var(--del); color: #fff; border-color: var(--del); }
   #v-info .when { font-weight: 600; }
@@ -366,14 +375,9 @@
   <div id="v-media"></div>
   <div class="panel">
     <div class="actions">
-      <button id="v-fav">♥ Favourite</button>
-      <button id="v-del">🗑 To delete</button>
-      <button data-ask="tag">+ Tag</button>
-      <button data-ask="album">+ Album</button>
-      <button data-ask="date">Date</button>
-      <button data-ask="place">Place</button>
-      <button data-ask="move">Move…</button>
-      <button id="v-infobtn">ⓘ Info</button>
+      <button id="v-fav" class="icon" aria-label="Favourite" title="Favourite">♥</button>
+      <button id="v-del" class="icon" aria-label="To delete" title="Mark to delete (a request)">🗑</button>
+      <button id="v-infobtn">ⓘ Info &amp; edit</button>
       <button id="v-download">⬇ Download</button>
     </div>
     <div id="v-info"></div>
