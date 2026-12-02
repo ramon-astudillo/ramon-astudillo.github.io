@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "59";
+const APP_JS_VERSION = "60";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -1058,17 +1058,39 @@ const Gif = {
       Thumbs.want(img, row, "w640h480");
     });
   },
+  // Larger GIFs: the 2048 px previews, 25 per request, not kept in the cache
+  // (they would fill the phone's storage). Dropbox never enlarges, so a small
+  // original comes back at its own size.
+  async loadBig(list, note) {
+    const imgs = [];
+    for (let i = 0; i < list.length; i += 25) {
+      note(Math.min(i + 25, list.length));
+      const chunk = list.slice(i, i + 25);
+      let got = {};
+      try { got = await Backend.thumbs(chunk.map((r) => r.p), "w2048h1536"); } catch (e) { UI.toast("Photos: " + e.message); }
+      for (const r of chunk) {
+        const url = got[r.p];
+        imgs.push(!url ? null : await new Promise((ok) => {
+          const img = new Image();
+          img.onload = () => ok(img);
+          img.onerror = () => ok(null);
+          img.src = url;
+        }));
+      }
+    }
+    return imgs;
+  },
 
   sheet() {
     const rows = Bag.rows();
     const sheet = $("#sheet");
     sheet.innerHTML = '<form class="info"><h3>Make a GIF</h3>' +
       '<p class="muted small">From the ' + rows.length + " photos in the bag" + (rows.length > 60 ? " (the first 60)" : "") +
-      ". Made on this phone from the small previews; nothing is uploaded.</p>" +
+      ". Made on this phone from the previews; nothing is uploaded. Above 640 px it takes longer and the file gets big; never wider than the first photo.</p>" +
       '<div class="sf-opts">' +
       '<label>Each photo <select name="delay"><option value="30">0.3 s</option><option value="50">0.5 s</option>' +
       '<option value="100" selected>1 s</option><option value="200">2 s</option></select></label>' +
-      '<label>Width <select name="w"><option>320</option><option selected>480</option><option>640</option></select></label>' +
+      '<label>Width <select name="w"><option>320</option><option>480</option><option selected>640</option><option>800</option><option>1024</option><option>1280</option></select></label>' +
       '<label>Order <select name="order"><option value="date">By date</option><option value="bag">As picked</option></select></label>' +
       "</div><div id=\"gif-out\"></div>" +
       '<div class="row"><button type="submit" class="primary" id="gif-go">Make it</button><button type="button" data-cancel>Close</button></div></form>';
@@ -1082,15 +1104,23 @@ const Gif = {
       let list = rows.slice();
       if (f.order.value === "date") list.sort((a, b) => (dateOf(a) || "").localeCompare(dateOf(b) || "") || a.p.localeCompare(b.p));
       list = list.slice(0, 60);
-      const imgs = [];
-      for (let i = 0; i < list.length; i++) {
-        out.innerHTML = '<p class="muted small">Getting photo ' + (i + 1) + " of " + list.length + "…</p>";
-        const img = await this.load(list[i]);
-        if (img) imgs.push(img);
+      const want = parseInt(f.w.value, 10);
+      let imgs = [];
+      if (want > 640) {
+        imgs = (await this.loadBig(list, (n) => {
+          out.innerHTML = '<p class="muted small">Getting photos ' + n + " of " + list.length + "…</p>";
+        })).filter(Boolean);
+      } else {
+        for (let i = 0; i < list.length; i++) {
+          out.innerHTML = '<p class="muted small">Getting photo ' + (i + 1) + " of " + list.length + "…</p>";
+          const img = await this.load(list[i]);
+          if (img) imgs.push(img);
+        }
       }
       if (!imgs.length) { go.disabled = false; out.innerHTML = '<p class="warn">No photo could be loaded.</p>'; return; }
       // The shape of the first photo; the others fitted inside it, on black.
-      const w = parseInt(f.w.value, 10);
+      // Not wider than the first photo came (no enlarging).
+      const w = Math.min(want, imgs[0].naturalWidth);
       const h = Math.max(1, Math.round(w * imgs[0].naturalHeight / imgs[0].naturalWidth));
       const cv = document.createElement("canvas");
       cv.width = w; cv.height = h;
@@ -1111,7 +1141,7 @@ const Gif = {
       const file = new File([blob], name, { type: "image/gif" });
       const canShare = navigator.canShare && navigator.canShare({ files: [file] });
       out.innerHTML = '<img src="' + url + '" alt="The GIF" style="width:100%;border-radius:8px">' +
-        '<p class="muted small">' + imgs.length + " frames, " + Math.round(blob.size / 1024).toLocaleString() + " KB</p>" +
+        '<p class="muted small">' + imgs.length + " frames, " + w + "×" + h + " px" + (w < want ? " (the first photo is not larger)" : "") + ", " + Math.round(blob.size / 1024).toLocaleString() + " KB</p>" +
         '<div class="row"><button type="button" id="gif-save">Save</button>' + (canShare ? '<button type="button" id="gif-share">Share…</button>' : "") + "</div>";
       $("#gif-save", out).onclick = () => {
         const a = document.createElement("a");
