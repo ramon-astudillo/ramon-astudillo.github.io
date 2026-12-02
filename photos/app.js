@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "58";
+const APP_JS_VERSION = "59";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -162,11 +162,13 @@ const Sim = {
     if (a.fi < 0 || b.fi < 0) return 99;
     return popcount32(Index.fpHi[a.fi] ^ Index.fpHi[b.fi]) + popcount32(Index.fpLo[a.fi] ^ Index.fpLo[b.fi]);
   },
-  // Photos in a band from this one (itself left out).
+  // Photos in a band from this one, and the photo itself (so the whole set can go in the bag).
   band(row, key) {
     const [lo, hi] = SIM_BANDS[key] || SIM_BANDS.moment; // an old saved search may name a band that is gone
     const out = new Set();
-    if (!row || row.fi < 0) return out;
+    if (!row) return out;
+    out.add(row.h);
+    if (row.fi < 0) return out;
     for (const r of Index.rows) {
       if (r === row || r.fi < 0) continue;
       const d = this.dist(row, r);
