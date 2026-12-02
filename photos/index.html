@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="53">
+<html lang="en" data-v="54">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -278,6 +278,7 @@
   .pp-sugg:empty { display: none; }
   .pp-sugg button { flex: none; padding: 5px 10px; border-radius: 16px; font-size: 14px; }
   nav button { white-space: nowrap; padding-left: 9px; padding-right: 9px; }
+  @media (max-width: 440px) { nav { gap: 4px; } nav button, #bagbtn { padding-left: 7px; padding-right: 7px; } header { gap: 4px; } }
   header { gap: 6px; padding-left: 10px; padding-right: 10px; }
   header h1 { font-size: 16px; }
   @media (max-width: 480px) { header h1 { display: none; } nav { margin-right: auto; } }
@@ -353,6 +354,7 @@
         <button data-batch="album" data-on="1">+ Add all to album</button>
         <button data-batch="album" data-on="0">− Remove from album</button>
         <button id="bag-del">🗑 Mark all to delete</button>
+        <button id="bag-gif">🎞 Make a GIF</button>
         <button id="bag-undo" hidden>↶ Undo last change</button>
         <button id="bag-empty">Empty bag</button>
       </div>

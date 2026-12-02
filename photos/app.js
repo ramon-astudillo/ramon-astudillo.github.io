@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "53";
+const APP_JS_VERSION = "54";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -427,6 +427,8 @@ const FIELDS = [
   { key: "pat", name: "Name pattern" },
   { key: "dev", name: "Device" },
   { key: "regex", name: "File name", text: "Regex, e.g. ^/Pictures/2014/0[78]" },
+  // The same day in any year (from a photo: "this day every year").
+  { key: "md", name: "Day of the year", text: "MM-DD, e.g. 09-13" },
 ];
 const FIELD = new Map(FIELDS.map((x) => [x.key, x]));
 
@@ -574,6 +576,7 @@ const Search = {
     return Index.rows.filter((r) => {
       const s = Labels.get(r.h);
       const d = dateOf(r);
+      if (f.md && (d || "").slice(5, 10) !== f.md) return false;
       if (f.undated) {
         if (d) return false;
       } else if (from || to) {
@@ -856,6 +859,172 @@ function todayString() {
   const d = new Date();
   return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 }
+
+// -- animated GIF --------------------------------------------------------------
+//
+// Written here rather than taken from a library: the app has no build step and
+// loads nothing from outside. A fixed palette (6 x 7 x 6 levels of red, green,
+// blue) with Floyd-Steinberg dithering: plain, but good for photos and fast
+// enough on a phone; then LZW as the GIF format wants it.
+
+const Gif = {
+  palette() {
+    const p = new Uint8Array(256 * 3);
+    let i = 0;
+    for (let r = 0; r < 6; r++) for (let g = 0; g < 7; g++) for (let b = 0; b < 6; b++) {
+      p[i++] = Math.round(r * 255 / 5); p[i++] = Math.round(g * 255 / 6); p[i++] = Math.round(b * 255 / 5);
+    }
+    return p;
+  },
+  // RGBA pixels -> palette indices, error spread to the neighbours.
+  index(rgba, w, h) {
+    const n = w * h, out = new Uint8Array(n);
+    const e = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { e[i * 3] = rgba[i * 4]; e[i * 3 + 1] = rgba[i * 4 + 1]; e[i * 3 + 2] = rgba[i * 4 + 2]; }
+    const L = [5, 6, 5];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      const q = [0, 0, 0], err = [0, 0, 0];
+      for (let c = 0; c < 3; c++) {
+        const v = Math.max(0, Math.min(255, e[i * 3 + c]));
+        q[c] = Math.round(v * L[c] / 255);
+        err[c] = v - q[c] * 255 / L[c];
+      }
+      out[i] = q[0] * 42 + q[1] * 6 + q[2];
+      const spread = (dx, dy, f) => {
+        const xx = x + dx, yy = y + dy;
+        if (xx < 0 || xx >= w || yy >= h) return;
+        const j = (yy * w + xx) * 3;
+        e[j] += err[0] * f; e[j + 1] += err[1] * f; e[j + 2] += err[2] * f;
+      };
+      spread(1, 0, 7 / 16); spread(-1, 1, 3 / 16); spread(0, 1, 5 / 16); spread(1, 1, 1 / 16);
+    }
+    return out;
+  },
+  lzw(ix) {
+    const clear = 256, eoi = 257;
+    let size = 9, next = 258, dict = new Map(), cur = 0, bits = 0;
+    const out = [];
+    const emit = (c) => { cur |= c << bits; bits += size; while (bits >= 8) { out.push(cur & 255); cur >>>= 8; bits -= 8; } };
+    emit(clear);
+    let prefix = ix[0];
+    for (let i = 1; i < ix.length; i++) {
+      const k = ix[i], key = prefix * 256 + k, v = dict.get(key);
+      if (v !== undefined) { prefix = v; continue; }
+      emit(prefix);
+      if (next < 4096) {
+        dict.set(key, next++);
+        if (next > (1 << size) && size < 12) size++;
+      } else {
+        emit(clear);
+        dict = new Map(); next = 258; size = 9;
+      }
+      prefix = k;
+    }
+    emit(prefix);
+    emit(eoi);
+    if (bits > 0) out.push(cur & 255);
+    return out;
+  },
+  // frames: arrays of palette indices, all w x h; delay in hundredths of a second.
+  encode(frames, w, h, delay) {
+    const b = [];
+    const u16 = (v) => b.push(v & 255, (v >> 8) & 255);
+    for (const c of "GIF89a") b.push(c.charCodeAt(0));
+    u16(w); u16(h); b.push(0xf7, 0, 0);
+    for (const v of this.palette()) b.push(v);
+    b.push(0x21, 0xff, 11); for (const c of "NETSCAPE2.0") b.push(c.charCodeAt(0)); b.push(3, 1, 0, 0, 0); // loop for ever
+    for (const ix of frames) {
+      b.push(0x21, 0xf9, 4, 0x04); u16(delay); b.push(0, 0);
+      b.push(0x2c); u16(0); u16(0); u16(w); u16(h); b.push(0);
+      b.push(8);
+      const data = this.lzw(ix);
+      for (let i = 0; i < data.length; i += 255) {
+        const part = data.slice(i, i + 255);
+        b.push(part.length);
+        for (const v of part) b.push(v);
+      }
+      b.push(0);
+    }
+    b.push(0x3b);
+    return new Uint8Array(b);
+  },
+  // A photo's 640 px thumbnail as an image (from the thumbnail cache when there).
+  load(row) {
+    return new Promise((ok) => {
+      const img = new Image();
+      const t = setTimeout(() => ok(null), 30000);
+      img.onload = () => { clearTimeout(t); ok(img); };
+      img.onerror = () => { clearTimeout(t); ok(null); };
+      Thumbs.want(img, row, "w640h480");
+    });
+  },
+
+  sheet() {
+    const rows = Bag.rows();
+    const sheet = $("#sheet");
+    sheet.innerHTML = '<form class="info"><h3>Make a GIF</h3>' +
+      '<p class="muted small">From the ' + rows.length + " photos in the bag" + (rows.length > 60 ? " (the first 60)" : "") +
+      ". Made on this phone from the small previews; nothing is uploaded.</p>" +
+      '<div class="sf-opts">' +
+      '<label>Each photo <select name="delay"><option value="30">0.3 s</option><option value="50">0.5 s</option>' +
+      '<option value="100" selected>1 s</option><option value="200">2 s</option></select></label>' +
+      '<label>Width <select name="w"><option>320</option><option selected>480</option><option>640</option></select></label>' +
+      '<label>Order <select name="order"><option value="date">By date</option><option value="bag">As picked</option></select></label>' +
+      "</div><div id=\"gif-out\"></div>" +
+      '<div class="row"><button type="submit" class="primary" id="gif-go">Make it</button><button type="button" data-cancel>Close</button></div></form>';
+    sheet.hidden = false;
+    const f = $("form", sheet);
+    $("[data-cancel]", f).onclick = () => (sheet.hidden = true);
+    f.onsubmit = async (ev) => {
+      ev.preventDefault();
+      const go = $("#gif-go", f), out = $("#gif-out", f);
+      go.disabled = true;
+      let list = rows.slice();
+      if (f.order.value === "date") list.sort((a, b) => (dateOf(a) || "").localeCompare(dateOf(b) || "") || a.p.localeCompare(b.p));
+      list = list.slice(0, 60);
+      const imgs = [];
+      for (let i = 0; i < list.length; i++) {
+        out.innerHTML = '<p class="muted small">Getting photo ' + (i + 1) + " of " + list.length + "…</p>";
+        const img = await this.load(list[i]);
+        if (img) imgs.push(img);
+      }
+      if (!imgs.length) { go.disabled = false; out.innerHTML = '<p class="warn">No photo could be loaded.</p>'; return; }
+      // The shape of the first photo; the others fitted inside it, on black.
+      const w = parseInt(f.w.value, 10);
+      const h = Math.max(1, Math.round(w * imgs[0].naturalHeight / imgs[0].naturalWidth));
+      const cv = document.createElement("canvas");
+      cv.width = w; cv.height = h;
+      const g = cv.getContext("2d", { willReadFrequently: true });
+      const frames = [];
+      for (let i = 0; i < imgs.length; i++) {
+        out.innerHTML = '<p class="muted small">Frame ' + (i + 1) + " of " + imgs.length + "…</p>";
+        await new Promise((r) => setTimeout(r, 0)); // let the text show
+        const img = imgs[i], k = Math.min(w / img.naturalWidth, h / img.naturalHeight);
+        const dw = img.naturalWidth * k, dh = img.naturalHeight * k;
+        g.fillStyle = "#000"; g.fillRect(0, 0, w, h);
+        g.drawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh);
+        frames.push(this.index(g.getImageData(0, 0, w, h).data, w, h));
+      }
+      const blob = new Blob([this.encode(frames, w, h, parseInt(f.delay.value, 10))], { type: "image/gif" });
+      const url = URL.createObjectURL(blob);
+      const name = "photos-" + todayString() + ".gif";
+      const file = new File([blob], name, { type: "image/gif" });
+      const canShare = navigator.canShare && navigator.canShare({ files: [file] });
+      out.innerHTML = '<img src="' + url + '" alt="The GIF" style="width:100%;border-radius:8px">' +
+        '<p class="muted small">' + imgs.length + " frames, " + Math.round(blob.size / 1024).toLocaleString() + " KB</p>" +
+        '<div class="row"><button type="button" id="gif-save">Save</button>' + (canShare ? '<button type="button" id="gif-share">Share…</button>' : "") + "</div>";
+      $("#gif-save", out).onclick = () => {
+        const a = document.createElement("a");
+        a.href = url; a.download = name;
+        document.body.appendChild(a); a.click(); a.remove();
+      };
+      if (canShare) $("#gif-share", out).onclick = () => navigator.share({ files: [file] }).catch(() => {});
+      go.disabled = false;
+      go.textContent = "Make again";
+    };
+  },
+};
 
 // -- stats ---------------------------------------------------------------------
 
@@ -1265,7 +1434,7 @@ const UI = {
     $("#bag-count").textContent = rows.length
       ? rows.length + (rows.length === 1 ? " photo" : " photos") + (hid ? " (and " + marked + ", hidden; Empty bag drops them)" : "")
       : hid ? "Nothing to show: the " + marked + " are hidden. Empty bag drops them." : "The bag is empty.";
-    $$(".bag-actions [data-batch], #bag-del").forEach((b) => (b.disabled = !rows.length));
+    $$(".bag-actions [data-batch], #bag-del, #bag-gif").forEach((b) => (b.disabled = !rows.length));
     $("#bag-empty").disabled = !Bag.set.size;
     this.bagBadge();
     $("#bag-undo").hidden = !this.undoBatch;
@@ -1628,7 +1797,9 @@ const UI = {
     } else if (d.length === 4) { from = d + "-01-01"; to = d + "-12-31"; what = "This year, " + d; }
     const sheet = $("#sheet");
     sheet.innerHTML = '<form class="info"><h3>Search from this photo</h3><div class="sf-opts">' +
-      (what ? '<label><input type="checkbox" name="day" checked> ' + esc(what) + "</label>" : '<p class="muted small">No date known.</p>') +
+      (what ? '<label><input type="radio" name="day" value="day" checked> ' + esc(what) + "</label>" +
+        (d.length === 10 ? '<label><input type="radio" name="day" value="every"> This day every year, ' + esc(d.slice(5)) + "</label>" : "") +
+        '<label><input type="radio" name="day" value=""> Any date</label>' : '<p class="muted small">No date known.</p>') +
       people.map((n) => '<label><input type="checkbox" data-person="' + esc(n) + '"> With ' + esc(n) + "</label>").join("") +
       (people.length ? "" : '<p class="muted small">No people named in this photo.</p>') + "</div>" +
       '<p class="muted small">Replaces the current search.</p>' +
@@ -1638,14 +1809,16 @@ const UI = {
     $("[data-cancel]", f).onclick = () => (sheet.hidden = true);
     f.onsubmit = (ev) => {
       ev.preventDefault();
-      const day = f.day && f.day.checked;
+      const pick = f.day ? f.day.value : "";
+      const day = pick === "day", every = pick === "every";
       const who = $$("[data-person]", f).filter((b) => b.checked).map((b) => b.dataset.person);
-      if (!day && !who.length) return UI.toast("Pick the day or a person");
+      if (!day && !every && !who.length) return UI.toast("Pick a date or a person");
       const form = $("#filters");
       form.from.value = day ? from : "";
       form.to.value = day ? to : "";
       form.place.value = "";
       Search.extra = who.map((n) => ({ key: "people", value: n }));
+      if (every) Search.extra.unshift({ key: "md", value: d.slice(5) });
       Search.drawChips();
       sheet.hidden = true;
       this.closeNow();
@@ -2610,7 +2783,8 @@ const Review = {
   },
   badge() {
     const n = this.openCount() + People.openCount();
-    $("#rvcount").textContent = n ? n.toLocaleString() : "";
+    // Short (3.6k), so the menu fits a phone with the bag button showing.
+    $("#rvcount").textContent = n ? (n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1) + "k" : String(n)) : "";
     if (UI.current === "label") UI.labelTasks();
   },
 
@@ -2902,6 +3076,7 @@ function wire() {
   $$("[data-batch]").forEach((b) => (b.onclick = () => UI.batch(b.dataset.batch, b.dataset.on === "1")));
   $("#bag-undo").onclick = () => UI.undoLast();
   $("#bag-del").onclick = () => UI.batchDel();
+  $("#bag-gif").onclick = () => Gif.sheet();
   $("#bag-empty").onclick = () => {
     const b = $("#bag-empty");
     if (!b.classList.contains("on")) {
