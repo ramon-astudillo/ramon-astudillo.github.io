@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="52">
+<html lang="en" data-v="53">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -182,7 +182,7 @@
   #viewer .panel { background: #111; padding: 10px 12px; padding-bottom: max(10px, env(safe-area-inset-bottom)); max-height: 42vh; overflow-y: auto; }
   #viewer .actions { display: flex; gap: 6px; margin-bottom: 8px; }
   #viewer .actions button { flex: 1; white-space: nowrap; }
-  #viewer .actions button.icon { flex: 0 0 56px; font-size: 20px; padding: 4px 0; }
+  #viewer .actions button.icon { flex: 0 0 48px; padding: 6px 0; }
   .info .edit { display: grid; grid-template-columns: max-content 1fr auto; gap: 6px 10px; align-items: center; margin: 4px 0 8px; }
   .info .edit > span:first-child { color: var(--muted); }
   .info .edit .chips { margin: 0; }
@@ -194,7 +194,23 @@
   .chip.person.hand { background: none; border: 1.5px dashed #8c96d8; padding-right: 4px; }
   .info .chip.person.hand { background: none; }
   #sheet .pp-sugg { margin-top: 6px; }
-  #viewer #v-fav.on { background: #e0304f; color: #fff; border-color: #e0304f; }
+  /* Details: the photo with its faces (boxes) and the people placed by hand (dashed rings). */
+  .ph-fig { position: relative; margin: 4px 0 6px; line-height: 0; background: var(--tile); border-radius: 8px; overflow: hidden; }
+  .ph-fig img { width: 100%; height: auto; display: block; min-height: 120px; }
+  .ph-fig.picking { outline: 3px solid var(--accent); cursor: crosshair; }
+  .fbox, .spot { position: absolute; pointer-events: none; }
+  .fbox { border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.6); border-radius: 4px; }
+  .fbox.open, .fbox.wrong { border-color: #ffd54a; }
+  .fbox.mixed, .fbox.not_face { border-color: #bbb; border-style: dotted; }
+  .spot { width: 34px; height: 34px; margin: -17px 0 0 -17px; border: 2px dashed #fff; border-radius: 50%; box-shadow: 0 0 0 1px rgba(0,0,0,.6); }
+  .fbox span, .spot span { position: absolute; left: -2px; top: 100%; margin-top: 2px; line-height: 1.2; white-space: nowrap; font-size: 12px;
+    background: rgba(0,0,0,.7); color: #fff; padding: 1px 5px; border-radius: 4px; }
+  .ph-tools { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
+  .ph-tools .muted { flex: 1; }
+  .sf-opts { display: grid; gap: 8px; margin: 8px 0; }
+  .sf-opts label { display: flex; gap: 10px; align-items: center; }
+  #viewer .actions svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; display: block; margin: auto; }
+  #viewer #v-fav.on svg { fill: #e0304f; stroke: #e0304f; }
   #viewer #v-del.on { background: var(--del); color: #fff; border-color: var(--del); }
   #v-info .when { font-weight: 600; }
   #v-info .muted { color: #999; }
@@ -379,10 +395,11 @@
   <div id="v-media"></div>
   <div class="panel">
     <div class="actions">
-      <button id="v-fav" class="icon" aria-label="Favourite" title="Favourite">♥</button>
-      <button id="v-del" class="icon" aria-label="To delete" title="Mark to delete (a request)">🗑</button>
-      <button id="v-infobtn">ⓘ Info &amp; edit</button>
-      <button id="v-download">⬇ Download</button>
+      <button id="v-fav" class="icon" aria-label="Favourite" title="Favourite"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.6l-1.3-1.2C5.6 14.8 2.5 12 2.5 8.4 2.5 5.6 4.7 3.5 7.4 3.5c1.8 0 3.5.9 4.6 2.2 1.1-1.3 2.8-2.2 4.6-2.2 2.7 0 4.9 2.1 4.9 4.9 0 3.6-3.1 6.4-8.2 11l-1.3 1.2z"/></svg></button>
+      <button id="v-del" class="icon" aria-label="To delete" title="Mark to delete (a request)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
+      <button id="v-infobtn">Details</button>
+      <button id="v-search">Search</button>
+      <button id="v-download" class="icon" aria-label="Download" title="Download the original"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></button>
     </div>
     <div id="v-info"></div>
   </div>

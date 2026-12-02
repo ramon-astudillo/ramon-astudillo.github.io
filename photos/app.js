@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "52";
+const APP_JS_VERSION = "53";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -132,7 +132,7 @@ const Index = {
 const NO_ALBUM = "(no album)";
 
 // The labels of a photo nobody has labelled.
-const EMPTY_LABELS = Object.freeze({ fav: false, del: false, tags: new Set(), albums: new Set(), people: new Set(), date: "", place: null, move: "", dup: "" });
+const EMPTY_LABELS = Object.freeze({ fav: false, del: false, tags: new Set(), albums: new Set(), people: new Set(), spots: new Map(), date: "", place: null, move: "", dup: "" });
 
 // The bag: photos picked for one batch change, kept on this phone only.
 const Bag = {
@@ -312,7 +312,7 @@ const Labels = {
     }
     let s = this.state.get(e.h);
     if (!s) {
-      s = { fav: false, del: false, tags: new Set(), albums: new Set(), people: new Set(), date: "", place: null, move: "", dup: "", last: null };
+      s = { fav: false, del: false, tags: new Set(), albums: new Set(), people: new Set(), spots: new Map(), date: "", place: null, move: "", dup: "", last: null };
       this.state.set(e.h, s);
     }
     if (e.op === "fav") s.fav = !!e.on;
@@ -322,7 +322,11 @@ const Labels = {
     else if (e.op === "album") e.on ? s.albums.add(e.album) : s.albums.delete(e.album);
     // A person in the photo, tagged by hand: the whole photo, no face box. Kept
     // apart from the names given to face groups (People), which say which face.
-    else if (e.op === "person") e.on ? s.people.add(e.name) : s.people.delete(e.name);
+    // x, y (0-1, from the top left): where the person is, when tapped on the photo.
+    else if (e.op === "person") {
+      if (e.on) s.people.add(e.name); else s.people.delete(e.name);
+      if (e.on && e.x != null) s.spots.set(e.name, { x: e.x, y: e.y }); else s.spots.delete(e.name);
+    }
     else if (e.op === "date") s.date = e.d || "";
     else if (e.op === "place") s.place = e.place ? { place: e.place, lat: e.lat, lon: e.lon } : null;
     else if (e.op === "move") s.move = e.to || "";
@@ -1529,7 +1533,14 @@ const UI = {
       (attr ? ' <button type="button" ' + attr + '="' + esc(t) + '" aria-label="remove">×</button>' : "") + "</span>").join("") + "</span>";
     const none = '<span class="muted">none</span>';
     const faced = People.namesIn(r.h), hand = People.handIn(r.h);
+    const boxes = People.facesIn(r.h).map((x) => '<div class="fbox ' + x.state + '" style="left:' + (x.f[2] * 100) + "%;top:" + (x.f[3] * 100) +
+      "%;width:" + (x.f[4] * 100) + "%;height:" + (x.f[5] * 100) + '%"><span>' + esc(x.label) + "</span></div>").join("");
+    const spots = Array.from(s.spots, ([n, p]) => '<div class="spot" style="left:' + (p.x * 100) + "%;top:" + (p.y * 100) + '%"><span>' +
+      esc(People.canon(n)) + "</span></div>").join("");
     sheet.innerHTML = '<form class="info"><h3>' + esc(r.name) + "</h3>" +
+      '<div class="ph-fig" id="ph-fig"><img alt="">' + boxes + spots + "</div>" +
+      '<div class="ph-tools"><span class="muted small" id="ph-hint">Boxes: faces found (yellow: not named yet). Dashed rings: people placed by hand.</span>' +
+      '<button type="button" id="ph-add">+ Person here</button></div>' +
       "<h4>Labels</h4><div class=\"edit\">" +
       ed("Date", esc(d || "unknown") + (s.date ? ' <span class="muted">(set by hand)</span>' : ""), btn("date", "Edit")) +
       ed("Place", s.place ? esc(s.place.place) : none, btn("place", s.place ? "Edit" : "Add")) +
@@ -1576,6 +1587,22 @@ const UI = {
     const f = $("form", sheet);
     f.onsubmit = (ev) => { ev.preventDefault(); sheet.hidden = true; };
     $("[data-dl]", f).onclick = () => this.download();
+    Thumbs.want($("#ph-fig img", f), r, "w640h480");
+    // + Person here: the next tap on the photo places the person (a dashed ring), then the name.
+    $("#ph-add", f).onclick = () => {
+      const fig = $("#ph-fig", f), on = !fig.classList.contains("picking");
+      fig.classList.toggle("picking", on);
+      $("#ph-hint", f).textContent = on ? "Tap where the person is (their face, or where it would be)." : "";
+      $("#ph-add", f).textContent = on ? "Cancel" : "+ Person here";
+    };
+    $("#ph-fig", f).onclick = (ev) => {
+      const fig = $("#ph-fig", f);
+      if (!fig.classList.contains("picking")) return;
+      const b = $("img", fig).getBoundingClientRect();
+      const x = Math.round(Math.min(1, Math.max(0, (ev.clientX - b.left) / b.width)) * 1000) / 1000;
+      const y = Math.round(Math.min(1, Math.max(0, (ev.clientY - b.top) / b.height)) * 1000) / 1000;
+      this.ask("person", () => this.info(), { x, y });
+    };
     // Editing from here comes back here.
     $$("[data-edit]", f).forEach((b) => (b.onclick = () => this.ask(b.dataset.edit, () => this.info())));
     $$("[data-i-untag]", f).forEach((b) => (b.onclick = () => { this.label("tag", { tag: b.dataset.iUntag, on: false }); this.info(); }));
@@ -1586,6 +1613,45 @@ const UI = {
       sheet.hidden = true;
       UI.toast("Date set to " + b.dataset.fix);
     }));
+  },
+
+  // Search from this photo: its day (or month/year when that is all that is
+  // known) and any of the people in it, filled into Search and run.
+  searchFrom() {
+    const r = this.list[this.at];
+    const d = (dateOf(r) || "").slice(0, 10);
+    const people = Array.from(new Set(People.namesIn(r.h).concat(People.handIn(r.h)))).sort((a, b) => a.localeCompare(b));
+    let from = "", to = "", what = "";
+    if (d.length === 10) { from = to = d; what = "This day, " + d; }
+    else if (d.length === 7) {
+      from = d + "-01"; to = d + "-" + String(new Date(+d.slice(0, 4), +d.slice(5, 7), 0).getDate()).padStart(2, "0"); what = "This month, " + d;
+    } else if (d.length === 4) { from = d + "-01-01"; to = d + "-12-31"; what = "This year, " + d; }
+    const sheet = $("#sheet");
+    sheet.innerHTML = '<form class="info"><h3>Search from this photo</h3><div class="sf-opts">' +
+      (what ? '<label><input type="checkbox" name="day" checked> ' + esc(what) + "</label>" : '<p class="muted small">No date known.</p>') +
+      people.map((n) => '<label><input type="checkbox" data-person="' + esc(n) + '"> With ' + esc(n) + "</label>").join("") +
+      (people.length ? "" : '<p class="muted small">No people named in this photo.</p>') + "</div>" +
+      '<p class="muted small">Replaces the current search.</p>' +
+      '<div class="row"><button type="submit" class="primary">Search</button><button type="button" data-cancel>Cancel</button></div></form>';
+    sheet.hidden = false;
+    const f = $("form", sheet);
+    $("[data-cancel]", f).onclick = () => (sheet.hidden = true);
+    f.onsubmit = (ev) => {
+      ev.preventDefault();
+      const day = f.day && f.day.checked;
+      const who = $$("[data-person]", f).filter((b) => b.checked).map((b) => b.dataset.person);
+      if (!day && !who.length) return UI.toast("Pick the day or a person");
+      const form = $("#filters");
+      form.from.value = day ? from : "";
+      form.to.value = day ? to : "";
+      form.place.value = "";
+      Search.extra = who.map((n) => ({ key: "people", value: n }));
+      Search.drawChips();
+      sheet.hidden = true;
+      this.closeNow();
+      this.show("search");
+      Search.run();
+    };
   },
 
   // The original file, saved by the browser under its own name.
@@ -1608,7 +1674,7 @@ const UI = {
 
   // A small form sheet for date / place / move / tag; then() runs when it closes
   // (the Info sheet reopens itself that way).
-  ask(kind, then) {
+  ask(kind, then, extra) {
     const r = this.list[this.at];
     const s = Labels.get(r.h) || {};
     const sheet = $("#sheet");
@@ -1619,11 +1685,11 @@ const UI = {
         ok: (f) => f.v && this.label("tag", { tag: f.v.toLowerCase(), on: true }),
       },
       person: {
-        title: "Who is in this photo?",
+        title: extra ? "Who is here?" : "Who is in this photo?",
         html: '<input name="v" placeholder="Name" autocomplete="off" enterkeyhint="done"><div class="pp-sugg" id="ask-sugg"></div>' +
           '<p class="muted small">For people the face job did not find (turned away, too small, a back). ' +
           "Tags the whole photo; the same names as in People, so Search → Person finds it.</p>",
-        ok: (f) => f.v && this.label("person", { name: f.v, on: true }),
+        ok: (f) => f.v && this.label("person", Object.assign({ name: f.v, on: true }, extra || {})),
       },
       album: {
         title: "Add to an album",
@@ -2170,11 +2236,36 @@ const People = {
     const faced = new Set(this.namesIn(h));
     return Array.from(new Set(Array.from(s.people, (n) => this.canon(n)))).filter((n) => !faced.has(n)).sort((a, b) => a.localeCompare(b));
   },
+  // hash -> [[cluster, face]], built once per face file.
+  byPhoto() {
+    if (this._bp && this._bpList === this.list) return this._bp;
+    const m = new Map();
+    for (const c of this.list || []) for (const f of c.faces) {
+      if (!m.has(f[0])) m.set(f[0], []);
+      m.get(f[0]).push([c, f]);
+    }
+    this._bp = m;
+    this._bpList = this.list;
+    return m;
+  },
+  // The faces found in one photo, each with what its group was answered:
+  // named (label = the name), open (not answered yet), wrong (marked not that
+  // person), mixed, not_face.
+  facesIn(h) {
+    return (this.byPhoto().get(h) || []).map(([c, f]) => {
+      const rv = this.answer(c);
+      if (!rv || rv.verdict === "open") return { f, state: "open", label: "?" };
+      if (rv.verdict === "person") {
+        if ((rv.wrong || []).includes(this.key(f))) return { f, state: "wrong", label: "? (not " + this.canon(rv.name) + ")" };
+        return { f, state: "named", label: this.canon(rv.name) };
+      }
+      return { f, state: rv.verdict, label: rv.verdict === "mixed" ? "several" : "not a face" };
+    });
+  },
   // The people named in one photo (from the answered face groups), sorted.
   namesIn(h) {
     const out = new Set();
-    for (const c of this.list || []) {
-      if (!c.faces.some((f) => f[0] === h)) continue;
+    for (const [c] of this.byPhoto().get(h) || []) {
       const rv = this.answer(c);
       if (!rv || rv.verdict !== "person" || !rv.name) continue;
       const wrong = new Set(rv.wrong || []);
@@ -2833,6 +2924,7 @@ function wire() {
     UI.label("fav", { on: !(s && s.fav) });
   };
   $("#v-infobtn").onclick = () => UI.info();
+  $("#v-search").onclick = () => UI.searchFrom();
   $("#v-download").onclick = () => UI.download();
   $("#v-del").onclick = () => {
     const s = Labels.get(UI.list[UI.at].h);
