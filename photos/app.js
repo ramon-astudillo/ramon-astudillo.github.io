@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "57";
+const APP_JS_VERSION = "58";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -144,11 +144,12 @@ const Index = {
 //
 // Bits that differ between two hashes. Measured on the library (2026-12-02):
 // up to 4 is the same picture (copies, edits); 5-14 the same moment (bursts,
-// retakes); 15-20 the same kind of scene, often the same place; past 20
-// unrelated photos start to match, so the bands stop there.
-const SIM_BANDS = { copy: [0, 4, "copies"], moment: [5, 14, "same moment"], scene: [15, 20, "same kind of scene"] };
+// retakes). A wider band (15-20, "same kind of scene") was tried and dropped:
+// a search returns every photo in it, and at 50k photos ~1% of all photos
+// fall there by chance (~500 per search). D18.
+const SIM_BANDS = { copy: [0, 4, "copies"], moment: [5, 14, "same moment"] };
 // Variety: random results where no two shown photos are this close (or closer).
-const VARIETY = { copy: 4, moment: 14, scene: 20 };
+const VARIETY = { copy: 4, moment: 14 };
 
 function popcount32(x) {
   x -= (x >>> 1) & 0x55555555;
@@ -163,7 +164,7 @@ const Sim = {
   },
   // Photos in a band from this one (itself left out).
   band(row, key) {
-    const [lo, hi] = SIM_BANDS[key];
+    const [lo, hi] = SIM_BANDS[key] || SIM_BANDS.moment; // an old saved search may name a band that is gone
     const out = new Set();
     if (!row || row.fi < 0) return out;
     for (const r of Index.rows) {
@@ -174,7 +175,7 @@ const Sim = {
     return out;
   },
   counts(row) {
-    const n = { copy: 0, moment: 0, scene: 0 };
+    const n = { copy: 0, moment: 0 };
     if (!row || row.fi < 0) return n;
     for (const r of Index.rows) {
       if (r === row || r.fi < 0) continue;
@@ -3189,7 +3190,7 @@ function wire() {
   $("#sort").onchange = () => Search.run();
   $("#random").onchange = () => { $("#variety").hidden = !$("#random").checked; Search.run(); };
   $("#variety").onchange = () => { lsSet("photos_variety", $("#variety").value); Search.run(); };
-  $("#variety").value = lsGet("photos_variety") || "";
+  $("#variety").value = VARIETY[lsGet("photos_variety")] ? lsGet("photos_variety") : "";
   $("#variety").hidden = !$("#random").checked;
   $("#addf-field").onchange = (ev) => Search.addField(ev.target.value);
   $("#resample").onclick = () => ($("#random").checked ? Search.run(true) : Search.showBatch(Search.page + 1, true));
