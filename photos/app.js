@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "54";
+const APP_JS_VERSION = "55";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -236,6 +236,11 @@ const Labels = {
     this.replay();
   },
 
+  // Saving has failed for over a minute (a passing drop does not count).
+  stuck() {
+    return !!(this.syncError && this.failSince && Date.now() - this.failSince > 60000);
+  },
+
   async push() {
     if (!this.dirty) return;
     if (this.saving) return this.saving;
@@ -246,8 +251,19 @@ const Labels = {
         lsSet("photos_dirty", "0");
         this.syncError = null;
         this.lastSync = new Date();
+        this.failures = 0;
+        this.failSince = 0;
       } catch (e) {
-        this.syncError = e.message;
+        // Usually the phone between networks: kept here, tried again soon
+        // (15 s, 30 s, 1 min… up to 5 min); the ⚠ only once it has failed for a minute.
+        this.failures = (this.failures || 0) + 1;
+        if (!this.failSince) {
+          this.failSince = Date.now();
+          setTimeout(() => UI.syncBadge(), 61000);
+        }
+        this.syncError = friendlyError(e);
+        clearTimeout(this.retry);
+        this.retry = setTimeout(() => syncNow(false), Math.min(300000, 15000 * 2 ** (this.failures - 1)));
       } finally {
         this.saving = null;
         UI.syncBadge();
@@ -1236,7 +1252,7 @@ const UI = {
   // failed (tap: try again). The full state is on the settings page.
   syncBadge() {
     const b = $("#sync");
-    b.hidden = !Labels.syncError;
+    b.hidden = !Labels.stuck();
     b.title = Labels.syncError ? "Labels not saved (" + Labels.syncError + "): tap to try again" : "";
     if (this.current === "settings") this.settings();
   },
@@ -2109,8 +2125,10 @@ const UI = {
     for (const s of Labels.state.values()) if (s.fav || s.del || s.tags.size || s.albums.size || s.people.size || s.date || s.place || s.move) n++;
     const row = (k, v, extra) => '<div class="srow' + (extra || "") + '"><span class="k">' + k + '</span><span class="v">' + v + "</span></div>";
     const group = (title, rows) => '<div class="sgroup"><h3>' + esc(title) + '</h3><div class="scard">' + rows + "</div></div>";
-    const saved = Labels.syncError
-      ? row("Saving<small>" + esc(Labels.syncError) + "</small>", "failed", " warn")
+    const saved = Labels.syncError && !Labels.stuck()
+      ? row("Saving<small>" + esc(Labels.syncError) + ": trying again soon; kept on this phone meanwhile</small>", "waiting")
+      : Labels.syncError
+      ? row("Saving<small>" + esc(Labels.syncError) + ": trying again; kept on this phone meanwhile</small>", "not saved yet", " warn")
       : row("Saving", Labels.dirty ? "waiting to save" : Labels.lastSync ? "saved " + esc(Labels.lastSync.toLocaleTimeString()) : "saved");
     box.innerHTML =
       group("You", row("Name<small>Saved with every label you add</small>", '<button id="s-name">' + esc(Labels.user || "Set") + "</button>")) +
@@ -2926,6 +2944,11 @@ const Review = {
   },
 };
 
+// "Failed to fetch" is the browser's word for no connection.
+function friendlyError(e) {
+  return /failed to fetch|networkerror|load failed/i.test(e.message || "") ? "no connection to Dropbox" : e.message;
+}
+
 async function syncNow(loud) {
   try {
     await Labels.push();
@@ -2935,9 +2958,10 @@ async function syncNow(loud) {
     Review.badge();
     if ($("#viewer").hidden && !$("#view-review").hidden) Review.render();
     if ($("#viewer").hidden) UI.hideDeleted();
+    if (!Labels.dirty) { Labels.syncError = null; Labels.failures = 0; Labels.failSince = 0; UI.syncBadge(); }
     if (loud) UI.toast("Labels up to date");
   } catch (e) {
-    Labels.syncError = e.message;
+    Labels.syncError = friendlyError(e);
     UI.syncBadge();
     if (loud) UI.toast("Sync failed: " + e.message);
   }
