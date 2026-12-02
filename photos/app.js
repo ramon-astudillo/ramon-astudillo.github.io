@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "60";
+const APP_JS_VERSION = "61";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -551,7 +551,13 @@ const Search = {
 
   filters() {
     const form = $("#filters");
-    const f = { from: form.from.value, to: form.to.value, place: form.place.value.trim(),
+    // Typed dates: shown back in full (2024 -> 2024-01-01); one that cannot be read is marked and left out.
+    const from = isoBound(form.from.value, false), to = isoBound(form.to.value, true);
+    form.from.classList.toggle("bad", from === null);
+    form.to.classList.toggle("bad", to === null);
+    if (from) form.from.value = from;
+    if (to) form.to.value = to;
+    const f = { from: from || "", to: to || "", place: form.place.value.trim(),
       sort: $("#sort").value, random: $("#random").checked, variety: $("#variety").value };
     this.extra.forEach((x) => {
       const fd = FIELD.get(x.key);
@@ -783,12 +789,8 @@ const Search = {
     this.pages = [];
     for (let i = 0; i < rows.length; i += n) this.pages.push(rows.slice(i, i + n));
     const day = (r) => dateOf(r).slice(0, 10) || "no date";
-    // Short: 2014-12-30–31, 2014-01-06–05-11, 2003-11-02–2004-01-23.
-    const span = (a, b) => {
-      if (a === b) return a;
-      if (a.length !== 10 || b.length !== 10 || a.slice(0, 4) !== b.slice(0, 4)) return a + "–" + b;
-      return a + "–" + (a.slice(0, 7) === b.slice(0, 7) ? b.slice(8) : b.slice(5));
-    };
+    // Both ends in full (ISO): 2014-12-30–2014-12-31.
+    const span = (a, b) => (a === b ? a : a + "–" + b);
     $("#batch").innerHTML = this.pages.map((pg, i) => {
       const a = day(pg[0]), b = day(pg[pg.length - 1]);
       return '<option value="' + i + '">' + esc(span(a, b)) + "</option>";
@@ -953,6 +955,20 @@ const Daily = {
     return { cat, row: rows[hashString(today + cat.key) % rows.length], all: cats };
   },
 };
+
+// A typed From/To date as YYYY-MM-DD: "2024", "2024-5", "2024/05/03" are
+// accepted; a year or month alone means its first day (from) or last (to).
+// null when it cannot be read.
+function isoBound(text, end) {
+  const m = (text || "").trim().match(/^(\d{4})(?:[-/.](\d{1,2})(?:[-/.](\d{1,2}))?)?$/);
+  if (!m) return (text || "").trim() ? null : "";
+  const y = +m[1], mo = m[2] ? +m[2] : end ? 12 : 1;
+  if (mo < 1 || mo > 12) return null;
+  const last = new Date(y, mo, 0).getDate();
+  const d = m[3] ? +m[3] : end ? last : 1;
+  if (d < 1 || d > last) return null;
+  return m[1] + "-" + String(mo).padStart(2, "0") + "-" + String(d).padStart(2, "0");
+}
 
 function todayString() {
   const d = new Date();

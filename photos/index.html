@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="60">
+<html lang="en" data-v="61">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -96,7 +96,8 @@
   #filters label.date { display: flex; align-items: center; gap: 6px; }
   #filters label.date input { flex: 1; min-width: 0; }
   .frow.dates label.date { flex: 1; min-width: 0; gap: 4px; }
-  .frow.dates input[type=date] { padding-left: 6px; padding-right: 4px; font-size: 15px; }
+  .frow.dates input { padding-left: 6px; padding-right: 4px; font-size: 15px; font-variant-numeric: tabular-nums; }
+  .frow.dates input.bad { border-color: #c0392b; color: #c0392b; }
   #filters .row { grid-column: 1 / -1; display: flex; gap: 8px; }
   /* Added filters: one row each (field, value, ✕); "+ Add filter" below them. */
   #chips:empty { display: none; }
@@ -145,7 +146,7 @@
   .batchnav button { min-width: 34px; padding-left: 0; padding-right: 0; border-radius: 0; }
   #batch-prev { border-radius: 8px 0 0 8px; }
   .batchnav button:last-child { border-radius: 0 8px 8px 0; }
-  .batchnav select { flex: 1; width: auto; min-width: 0; font-size: 14px; padding-left: 6px; padding-right: 2px; border-radius: 0; margin: 0 -1px; }
+  .batchnav select { flex: 1; width: auto; min-width: 0; font-size: 12.5px; font-variant-numeric: tabular-nums; letter-spacing: -0.2px; padding-left: 4px; padding-right: 0; border-radius: 0; margin: 0 -1px; }
   .bottombar .colpick button { min-width: 34px; }
   .grid:empty + .bottombar, body.selecting .bottombar { display: none; }
   .grid:not(:empty) { margin-bottom: 64px; }
@@ -328,8 +329,8 @@
 
     <section id="view-search" class="view" hidden>
       <form id="filters" autocomplete="off">
-        <div class="wide frow dates"><label class="date">From <input type="date" name="from"></label>
-          <label class="date">To <input type="date" name="to"></label>
+        <div class="wide frow dates"><label class="date">From <input name="from" placeholder="YYYY-MM-DD" inputmode="numeric" maxlength="10" autocomplete="off" enterkeyhint="search"></label>
+          <label class="date">To <input name="to" placeholder="YYYY-MM-DD" inputmode="numeric" maxlength="10" autocomplete="off" enterkeyhint="search"></label>
           <button type="button" class="x" id="clear-dates" aria-label="Any date" hidden>✕</button></div>
         <input name="place" class="wide" placeholder="Place contains" enterkeyhint="search">
         <div id="chips" class="wide"></div>
