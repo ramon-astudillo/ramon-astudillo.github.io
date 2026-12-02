@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "55";
+const APP_JS_VERSION = "56";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -123,6 +123,74 @@ const Index = {
       };
     });
     this.byHash = new Map(this.rows.map((r) => [r.h, r]));
+    // The dHash as two 32-bit halves, for Sim; absent in lists built before v56.
+    this.hasFp = "fp" in col;
+    this.fpHi = new Uint32Array(this.rows.length);
+    this.fpLo = new Uint32Array(this.rows.length);
+    data.rows.forEach((r, i) => {
+      const fp = this.hasFp ? r[col.fp] : "";
+      if (fp && fp.length === 16) {
+        this.fpHi[i] = parseInt(fp.slice(0, 8), 16);
+        this.fpLo[i] = parseInt(fp.slice(8), 16);
+        this.rows[i].fi = i;
+      } else {
+        this.rows[i].fi = -1;
+      }
+    });
+  },
+};
+
+// -- similarity: the 64-bit dHash of each photo's thumbnail (D10) ----------------
+//
+// Bits that differ between two hashes. Measured on the library (2026-12-02):
+// up to 4 is the same picture (copies, edits); 5-14 the same moment (bursts,
+// retakes); 15-20 the same kind of scene, often the same place; past 20
+// unrelated photos start to match, so the bands stop there.
+const SIM_BANDS = { copy: [0, 4, "copies"], moment: [5, 14, "same moment"], scene: [15, 20, "same kind of scene"] };
+// Variety: random results where no two shown photos are this close (or closer).
+const VARIETY = { copy: 4, moment: 14, scene: 20 };
+
+function popcount32(x) {
+  x -= (x >>> 1) & 0x55555555;
+  x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
+  return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
+}
+const Sim = {
+  // Rows carry fi: their place in hi/lo, or -1 with no hash.
+  dist(a, b) {
+    if (a.fi < 0 || b.fi < 0) return 99;
+    return popcount32(Index.fpHi[a.fi] ^ Index.fpHi[b.fi]) + popcount32(Index.fpLo[a.fi] ^ Index.fpLo[b.fi]);
+  },
+  // Photos in a band from this one (itself left out).
+  band(row, key) {
+    const [lo, hi] = SIM_BANDS[key];
+    const out = new Set();
+    if (!row || row.fi < 0) return out;
+    for (const r of Index.rows) {
+      if (r === row || r.fi < 0) continue;
+      const d = this.dist(row, r);
+      if (d >= lo && d <= hi) out.add(r.h);
+    }
+    return out;
+  },
+  counts(row) {
+    const n = { copy: 0, moment: 0, scene: 0 };
+    if (!row || row.fi < 0) return n;
+    for (const r of Index.rows) {
+      if (r === row || r.fi < 0) continue;
+      const d = this.dist(row, r);
+      for (const k in SIM_BANDS) if (d >= SIM_BANDS[k][0] && d <= SIM_BANDS[k][1]) n[k]++;
+    }
+    return n;
+  },
+  // Up to n of rows, in random order, none within t bits of one already taken.
+  varied(rows, n, t) {
+    const out = [];
+    for (const r of sample(rows, rows.length)) {
+      if (out.length >= n) break;
+      if (r.fi < 0 || out.every((o) => this.dist(o, r) > t)) out.push(r);
+    }
+    return out;
   },
 };
 
@@ -443,6 +511,8 @@ const FIELDS = [
   { key: "pat", name: "Name pattern" },
   { key: "dev", name: "Device" },
   { key: "regex", name: "File name", text: "Regex, e.g. ^/Pictures/2014/0[78]" },
+  // Similar to a photo: "<hash>:<band>", set from a photo (Search from this photo).
+  { key: "sim", name: "Similar to", photo: true },
   // The same day in any year (from a photo: "this day every year").
   { key: "md", name: "Day of the year", text: "MM-DD, e.g. 09-13" },
 ];
@@ -466,6 +536,11 @@ const Search = {
     if (key === "kind") return [["photo", "Photos"], ["video", "Videos"]];
     if (key === "ev") return [["conflict", "Camera or name date disagrees with folder"], ["distrusted", "Camera date not trusted"],
       ["folderonly", "Date from the folder only"]];
+    // Each similar-to filter offers its photo in the three bands.
+    if (key === "sim") return this.extra.filter((x) => x.key === "sim").flatMap((x) => {
+      const h = x.value.split(":")[0], r = Index.byHash.get(h);
+      return Object.keys(SIM_BANDS).map((k) => [h + ":" + k, (r ? r.name : h.slice(0, 8)) + " · " + SIM_BANDS[k][2] + " (" + SIM_BANDS[k][0] + "–" + SIM_BANDS[k][1] + " bits)"]);
+    });
     if (key === "pat") return counted(this.opts.pat);
     if (key === "dev") return counted(this.opts.dev);
     return [];
@@ -474,7 +549,7 @@ const Search = {
   filters() {
     const form = $("#filters");
     const f = { from: form.from.value, to: form.to.value, place: form.place.value.trim(),
-      sort: $("#sort").value, random: $("#random").checked };
+      sort: $("#sort").value, random: $("#random").checked, variety: $("#variety").value };
     this.extra.forEach((x) => {
       const fd = FIELD.get(x.key);
       if (fd.multi) (f[x.key] = f[x.key] || []).push(x.value);
@@ -529,7 +604,7 @@ const Search = {
     const used = new Set(this.extra.map((x) => x.key));
     const sel = $("#addf-field");
     sel.innerHTML = '<option value="">+ Add filter…</option>' +
-      FIELDS.filter((fd) => fd.multi || !used.has(fd.key)).map((fd) => '<option value="' + fd.key + '">' + esc(fd.name) + "</option>").join("");
+      FIELDS.filter((fd) => !fd.photo && (fd.multi || !used.has(fd.key))).map((fd) => '<option value="' + fd.key + '">' + esc(fd.name) + "</option>").join("");
     sel.value = "";
     $("#addf-value").innerHTML = "";
     this.drawClear();
@@ -589,6 +664,7 @@ const Search = {
     const to = f.to || "";
     const place = f.place.toLowerCase();
     const people = (f.people || []).map((n) => People.photosOf(n));
+    const sims = [].concat(f.sim || []).map((v) => Sim.band(Index.byHash.get(v.split(":")[0]), v.split(":")[1] || "moment"));
     return Index.rows.filter((r) => {
       const s = Labels.get(r.h);
       const d = dateOf(r);
@@ -608,6 +684,7 @@ const Search = {
       if (f.kind && r.k !== f.kind) return false;
       if (f.tags && !f.tags.every((t) => s && s.tags.has(t))) return false;
       if (people.length && !people.every((set) => set.has(r.h))) return false;
+      if (sims.length && !sims.every((set) => set.has(r.h))) return false;
       // The "No album" option: photos in no album.
       if (f.lab === NO_ALBUM ? s && s.albums.size : f.lab && !(s && s.albums.has(f.lab))) return false;
       if (f.ev) {
@@ -671,7 +748,7 @@ const Search = {
         this.seen.hashes.clear();
         left = found;
       }
-      shown = sample(left, this.size());
+      shown = f.variety && VARIETY[f.variety] ? Sim.varied(left, this.size(), VARIETY[f.variety]) : sample(left, this.size());
       shown.forEach((r) => this.seen.hashes.add(r.h));
       note = found.length.toLocaleString() + " photos: showing a random " + shown.length +
         " (" + this.seen.hashes.size.toLocaleString() + " seen)";
@@ -683,7 +760,10 @@ const Search = {
     }
     // A sample is shown in time order; a small result is all shown, shuffled.
     if (shown !== found) sortRows(shown, f.sort);
-    else shown = sample(found, found.length);
+    else if (f.variety && VARIETY[f.variety]) {
+      shown = Sim.varied(found, found.length, VARIETY[f.variety]);
+      note = shown.length + " of " + found.length + " photos (no two alike)";
+    } else shown = sample(found, found.length);
     $("#result-count").textContent = note;
     UI.grid(shown);
     lsSet("photos_filters", JSON.stringify(f));
@@ -1818,23 +1898,38 @@ const UI = {
         '<label><input type="radio" name="day" value=""> Any date</label>' : '<p class="muted small">No date known.</p>') +
       people.map((n) => '<label><input type="checkbox" data-person="' + esc(n) + '"> With ' + esc(n) + "</label>").join("") +
       (people.length ? "" : '<p class="muted small">No people named in this photo.</p>') + "</div>" +
+      (r.fi >= 0 ? (() => {
+        const n = Sim.counts(r);
+        return '<h4>Similar to this photo</h4><div class="sf-opts">' +
+          '<label><input type="radio" name="sim" value="" checked> No</label>' +
+          Object.keys(SIM_BANDS).map((k) => '<label><input type="radio" name="sim" value="' + k + '"> ' +
+            SIM_BANDS[k][2][0].toUpperCase() + SIM_BANDS[k][2].slice(1) + ' <span class="muted">(' + n[k].toLocaleString() + ")</span></label>").join("") + "</div>";
+      })() : '<p class="muted small">' + (Index.hasFp ? "No fingerprint for this photo (videos have none)." :
+        "Similar photos: not yet, the photo list has no fingerprints (after the next nightly run on Pluto).") + "</p>") +
       '<p class="muted small">Replaces the current search.</p>' +
       '<div class="row"><button type="submit" class="primary">Search</button><button type="button" data-cancel>Cancel</button></div></form>';
     sheet.hidden = false;
     const f = $("form", sheet);
     $("[data-cancel]", f).onclick = () => (sheet.hidden = true);
+    // Similar photos are usually wanted from any date.
+    $$("input[name=sim]", f).forEach((b) => (b.onchange = () => {
+      const any = $("input[name=day][value='']", f);
+      if (b.value && any) any.checked = true;
+    }));
     f.onsubmit = (ev) => {
       ev.preventDefault();
+      const sim = f.sim ? f.sim.value : "";
       const pick = f.day ? f.day.value : "";
       const day = pick === "day", every = pick === "every";
       const who = $$("[data-person]", f).filter((b) => b.checked).map((b) => b.dataset.person);
-      if (!day && !every && !who.length) return UI.toast("Pick a date or a person");
+      if (!day && !every && !who.length && !sim) return UI.toast("Pick a date, a person or similar");
       const form = $("#filters");
       form.from.value = day ? from : "";
       form.to.value = day ? to : "";
       form.place.value = "";
       Search.extra = who.map((n) => ({ key: "people", value: n }));
       if (every) Search.extra.unshift({ key: "md", value: d.slice(5) });
+      if (sim) Search.extra.unshift({ key: "sim", value: r.h + ":" + sim });
       Search.drawChips();
       sheet.hidden = true;
       this.closeNow();
@@ -3076,7 +3171,10 @@ function wire() {
     Search.run();
   };
   $("#sort").onchange = () => Search.run();
-  $("#random").onchange = () => Search.run();
+  $("#random").onchange = () => { $("#variety").hidden = !$("#random").checked; Search.run(); };
+  $("#variety").onchange = () => { lsSet("photos_variety", $("#variety").value); Search.run(); };
+  $("#variety").value = lsGet("photos_variety") || "";
+  $("#variety").hidden = !$("#random").checked;
   $("#addf-field").onchange = (ev) => Search.addField(ev.target.value);
   $("#resample").onclick = () => ($("#random").checked ? Search.run(true) : Search.showBatch(Search.page + 1, true));
   $("#pagesize").value = String(Search.size());
