@@ -32,6 +32,9 @@ const CONFIG = {
   CLIP_VEC_PATH: "/ml/app_clip.bin",
   // The text half of the same model, run in the browser (transformers.js), for typed searches.
   CLIP_TEXT_MODEL: "Xenova/clip-vit-base-patch16",
+  // Its fp16 file (127 MB): matches Pluto's vectors (cosine 0.999 on the 30 concepts);
+  // the 8-bit "quantized" one (65 MB) only 0.96 (worst 0.87), too loose for ranking.
+  CLIP_TEXT_FILE: "text_model_fp16",
   TRANSFORMERS_JS: "https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/transformers.min.js",
 
   // In the labels app folder: one append-only log per phone.
@@ -42,5 +45,5 @@ const CONFIG = {
   SAMPLE_SIZE: 120,
 
   // Bump with sw.js CACHE_NAME on every deploy that changes these files.
-  APP_VERSION: "63",
+  APP_VERSION: "64",
 };

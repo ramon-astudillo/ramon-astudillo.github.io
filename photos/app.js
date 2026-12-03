@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "63";
+const APP_JS_VERSION = "64";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -295,12 +295,13 @@ const Clip = {
   },
 
   // The text model, loaded on first use. The first time it downloads (about
-  // 60 MB) and says so; the browser keeps the files (transformers.js cache).
+  // 130 MB) and says so; the browser keeps the files (transformers.js cache).
   loadModel(note) {
     if (!this.model) {
       this.model = (async () => {
-        const first = lsGet("photos_clip_model") !== CONFIG.CLIP_TEXT_MODEL;
-        note(first ? "Downloading the search model (about 60 MB, only this once)…" : "Loading the search model…");
+        const which = CONFIG.CLIP_TEXT_MODEL + "/" + CONFIG.CLIP_TEXT_FILE;
+        const first = lsGet("photos_clip_model") !== which;
+        note(first ? "Downloading the search model (about 130 MB, only this once)…" : "Loading the search model…");
         if (first && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
         const T = await import(CONFIG.TRANSFORMERS_JS);
         T.env.allowLocalModels = false;
@@ -314,8 +315,9 @@ const Clip = {
             Math.round(a / 1e6) + " of " + Math.round(b / 1e6) + " MB");
         };
         const tok = await T.AutoTokenizer.from_pretrained(CONFIG.CLIP_TEXT_MODEL, { progress_callback: progress });
-        const net = await T.CLIPTextModelWithProjection.from_pretrained(CONFIG.CLIP_TEXT_MODEL, { quantized: true, progress_callback: progress });
-        lsSet("photos_clip_model", CONFIG.CLIP_TEXT_MODEL);
+        const net = await T.CLIPTextModelWithProjection.from_pretrained(CONFIG.CLIP_TEXT_MODEL,
+          { quantized: false, model_file_name: CONFIG.CLIP_TEXT_FILE, progress_callback: progress });
+        lsSet("photos_clip_model", which);
         return { tok, net };
       })();
       this.model.catch(() => (this.model = null)); // try again next time
