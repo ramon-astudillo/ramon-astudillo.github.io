@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "61";
+const APP_JS_VERSION = "62";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -203,7 +203,7 @@ const Sim = {
 const NO_ALBUM = "(no album)";
 
 // The labels of a photo nobody has labelled.
-const EMPTY_LABELS = Object.freeze({ fav: false, del: false, tags: new Set(), albums: new Set(), people: new Set(), spots: new Map(), date: "", place: null, move: "", dup: "" });
+const EMPTY_LABELS = Object.freeze({ fav: false, del: false, tags: new Set(), albums: new Set(), people: new Set(), spots: new Map(), faces: new Map(), date: "", place: null, move: "", dup: "" });
 
 // The bag: photos picked for one batch change, kept on this phone only.
 const Bag = {
@@ -392,6 +392,7 @@ const Labels = {
 
   // Last write wins, per photo and per kind of label (per tag for tags).
   applyOne(e) {
+    this.applied = (this.applied || 0) + 1; // a change counter, for caches built from labels
     // A review answers a machine claim; it belongs to the claim, not to a photo.
     if (e.op === "review") {
       this.reviews.set(e.ref, e);
@@ -399,7 +400,7 @@ const Labels = {
     }
     let s = this.state.get(e.h);
     if (!s) {
-      s = { fav: false, del: false, tags: new Set(), albums: new Set(), people: new Set(), spots: new Map(), date: "", place: null, move: "", dup: "", last: null };
+      s = { fav: false, del: false, tags: new Set(), albums: new Set(), people: new Set(), spots: new Map(), faces: new Map(), date: "", place: null, move: "", dup: "", last: null };
       this.state.set(e.h, s);
     }
     if (e.op === "fav") s.fav = !!e.on;
@@ -413,6 +414,11 @@ const Labels = {
     else if (e.op === "person") {
       if (e.on) s.people.add(e.name); else s.people.delete(e.name);
       if (e.on && e.x != null) s.spots.set(e.name, { x: e.x, y: e.y }); else s.spots.delete(e.name);
+    }
+    // A name for one face found in the photo (n = its number in the face file),
+    // over whatever its group was answered: the face job's seed for the next run.
+    else if (e.op === "face") {
+      if (e.on && e.name) s.faces.set(e.n, e.name); else s.faces.delete(e.n);
     }
     else if (e.op === "date") s.date = e.d || "";
     else if (e.op === "place") s.place = e.place ? { place: e.place, lat: e.lat, lon: e.lon } : null;
@@ -518,6 +524,8 @@ const FIELDS = [
   { key: "sim", name: "Similar to", photo: true },
   // The same day in any year (from a photo: "this day every year").
   { key: "md", name: "Day of the year", text: "MM-DD, e.g. 09-13" },
+  // From the face boxes: how big the largest face is (see People.faceSize).
+  { key: "fg", name: "Faces" },
 ];
 const FIELD = new Map(FIELDS.map((x) => [x.key, x]));
 
@@ -544,6 +552,12 @@ const Search = {
       const h = x.value.split(":")[0], r = Index.byHash.get(h);
       return Object.keys(SIM_BANDS).map((k) => [h + ":" + k, (r ? r.name : h.slice(0, 8)) + " · " + SIM_BANDS[k][2] + " (" + SIM_BANDS[k][0] + "–" + SIM_BANDS[k][1] + " bits)"]);
     });
+    if (key === "fg") {
+      const n = { close: 0, fore: 0, any: 0 };
+      for (const v of People.faceSize().values()) { n.any++; if (v >= FACE_FORE) n.fore++; if (v >= FACE_CLOSE) n.close++; }
+      return [["close", "Close-up (" + n.close.toLocaleString() + ")"], ["fore", "Person in the foreground (" + n.fore.toLocaleString() + ")"],
+        ["any", "Any face found (" + n.any.toLocaleString() + ")"], ["none", "No face found"]];
+    }
     if (key === "pat") return counted(this.opts.pat);
     if (key === "dev") return counted(this.opts.dev);
     return [];
@@ -673,11 +687,16 @@ const Search = {
     const to = f.to || "";
     const place = f.place.toLowerCase();
     const people = (f.people || []).map((n) => People.photosOf(n));
+    const fsize = f.fg ? People.faceSize() : null;
     const sims = [].concat(f.sim || []).map((v) => Sim.band(Index.byHash.get(v.split(":")[0]), v.split(":")[1] || "moment"));
     return Index.rows.filter((r) => {
       const s = Labels.get(r.h);
       const d = dateOf(r);
       if (f.md && (d || "").slice(5, 10) !== f.md) return false;
+      if (f.fg) {
+        const v = fsize.get(r.h) || 0;
+        if (f.fg === "none" ? v > 0 : v < ({ close: FACE_CLOSE, fore: FACE_FORE }[f.fg] || 1e-9)) return false;
+      }
       if (f.undated) {
         if (d) return false;
       } else if (from || to) {
@@ -1861,13 +1880,13 @@ const UI = {
       (attr ? ' <button type="button" ' + attr + '="' + esc(t) + '" aria-label="remove">×</button>' : "") + "</span>").join("") + "</span>";
     const none = '<span class="muted">none</span>';
     const faced = People.namesIn(r.h), hand = People.handIn(r.h);
-    const boxes = People.facesIn(r.h).map((x) => '<div class="fbox ' + x.state + '" style="left:' + (x.f[2] * 100) + "%;top:" + (x.f[3] * 100) +
+    const boxes = People.facesIn(r.h).map((x) => '<div class="fbox ' + x.state + '" data-face="' + x.f[1] + '" style="left:' + (x.f[2] * 100) + "%;top:" + (x.f[3] * 100) +
       "%;width:" + (x.f[4] * 100) + "%;height:" + (x.f[5] * 100) + '%"><span>' + esc(x.label) + "</span></div>").join("");
     const spots = Array.from(s.spots, ([n, p]) => '<div class="spot" style="left:' + (p.x * 100) + "%;top:" + (p.y * 100) + '%"><span>' +
       esc(People.canon(n)) + "</span></div>").join("");
     sheet.innerHTML = '<form class="info"><h3>' + esc(r.name) + "</h3>" +
       '<div class="ph-fig" id="ph-fig"><img alt="">' + boxes + spots + "</div>" +
-      '<div class="ph-tools"><span class="muted small" id="ph-hint">Boxes: faces found (yellow: not named yet). Dashed rings: people placed by hand.</span>' +
+      '<div class="ph-tools"><span class="muted small" id="ph-hint">Boxes: faces found (yellow: not named yet). Tap a box to name that face. Dashed rings: people placed by hand.</span>' +
       '<button type="button" id="ph-add">+ Person here</button></div>' +
       "<h4>Labels</h4><div class=\"edit\">" +
       ed("Date", esc(d || "unknown") + (s.date ? ' <span class="muted">(set by hand)</span>' : ""), btn("date", "Edit")) +
@@ -1925,7 +1944,11 @@ const UI = {
     };
     $("#ph-fig", f).onclick = (ev) => {
       const fig = $("#ph-fig", f);
-      if (!fig.classList.contains("picking")) return;
+      if (!fig.classList.contains("picking")) {
+        const box = ev.target.closest("[data-face]");
+        if (box) this.ask("face", () => this.info(), { n: parseInt(box.dataset.face, 10) });
+        return;
+      }
       const b = $("img", fig).getBoundingClientRect();
       const x = Math.round(Math.min(1, Math.max(0, (ev.clientX - b.left) / b.width)) * 1000) / 1000;
       const y = Math.round(Math.min(1, Math.max(0, (ev.clientY - b.top) / b.height)) * 1000) / 1000;
@@ -2039,6 +2062,14 @@ const UI = {
           '<p class="muted small">For people the face job did not find (turned away, too small, a back). ' +
           "Tags the whole photo; the same names as in People, so Search → Person finds it.</p>",
         ok: (f) => f.v && this.label("person", Object.assign({ name: f.v, on: true }, extra || {})),
+      },
+      face: {
+        title: "Who is this face?",
+        html: '<input name="v" placeholder="Name" autocomplete="off" enterkeyhint="done" value="' +
+          esc(extra && s.faces ? s.faces.get(extra.n) || "" : "") + '"><div class="pp-sugg" id="ask-sugg"></div>' +
+          '<p class="muted small">Names this one face, over what its group says. The face job uses these names to sort faces next time.</p>',
+        ok: (f) => f.v && this.label("face", { n: extra.n, name: f.v, on: true }),
+        clear: extra && s.faces && s.faces.has(extra.n) ? () => this.label("face", { n: extra.n, name: "", on: false }) : null,
       },
       album: {
         title: "Add to an album",
@@ -2482,6 +2513,9 @@ function askName(force) {
 
 const FACE_VERDICTS = { person: "Named", mixed: "Several people", not_face: "Not faces" };
 const FACE_PAGE = 30;
+// Faces filter cuts, on People.faceSize: a face box this share of the photo across.
+// At 0.1: about 10k of the 16.6k photos with a grouped face; at 0.2 about 5k (2026-12-03).
+const FACE_FORE = 0.1, FACE_CLOSE = 0.2;
 
 const People = {
   list: [],
@@ -2513,6 +2547,31 @@ const People = {
     const data = JSON.parse(text);
     this.by = data.by || "";
     this.list = data.clusters || [];
+    // v2: the faces in no group (alone, or too small for grouping), same rows.
+    this.loose = data.loose || [];
+  },
+  // A name given to this one face in Details (op face), or "".
+  faceName(f) {
+    const s = Labels.get(f[0]);
+    return (s && s.faces && s.faces.get(f[1])) || "";
+  },
+  // hash -> size of the largest face, as the square root of its share of the
+  // photo (0.1 = a face box a tenth of the photo across). Faces whose group was
+  // answered "not faces" do not count, nor do faces named "not a face".
+  faceSize() {
+    if (this._fs && this._fsList === this.list && this._fsN === Labels.applied) return this._fs;
+    const m = new Map();
+    for (const [h, arr] of this.byPhoto()) {
+      let best = 0;
+      for (const [c, f] of arr) {
+        const rv = c && this.answer(c);
+        if (rv && rv.verdict === "not_face" && !this.faceName(f)) continue;
+        best = Math.max(best, Math.sqrt(f[4] * f[5]));
+      }
+      if (best) m.set(h, best);
+    }
+    this._fs = m; this._fsList = this.list; this._fsN = Labels.applied;
+    return m;
   },
 
   key(f) { return f[0] + ":" + f[1]; },
@@ -2575,9 +2634,12 @@ const People = {
       const rv = this.answer(c);
       if (!rv || rv.verdict !== "person" || this.canon(rv.name) !== name) continue;
       const wrong = new Set(rv.wrong || []);
-      for (const f of c.faces) if (!wrong.has(this.key(f))) out.add(f[0]);
+      for (const f of c.faces) if (!wrong.has(this.key(f)) && !this.faceName(f)) out.add(f[0]);
     }
-    for (const [h, s] of Labels.state) for (const n of s.people) if (this.canon(n) === name) out.add(h);
+    for (const [h, s] of Labels.state) {
+      for (const n of s.people) if (this.canon(n) === name) out.add(h);
+      if (s.faces) for (const n of s.faces.values()) if (this.canon(n) === name) out.add(h);
+    }
     return out;
   },
   // The people tagged by hand in one photo (canonical names), but those already named by a face.
@@ -2595,6 +2657,10 @@ const People = {
       if (!m.has(f[0])) m.set(f[0], []);
       m.get(f[0]).push([c, f]);
     }
+    for (const f of this.loose || []) {
+      if (!m.has(f[0])) m.set(f[0], []);
+      m.get(f[0]).push([null, f]);
+    }
     this._bp = m;
     this._bpList = this.list;
     return m;
@@ -2602,8 +2668,13 @@ const People = {
   // The faces found in one photo, each with what its group was answered:
   // named (label = the name), open (not answered yet), wrong (marked not that
   // person), mixed, not_face.
+  // A name given to the face itself wins; loose faces (in no group) are open,
+  // marked small under the grouping size.
   facesIn(h) {
     return (this.byPhoto().get(h) || []).map(([c, f]) => {
+      const own = this.faceName(f);
+      if (own) return { f, state: "named own", label: this.canon(own) };
+      if (!c) return { f, state: "open loose" + (f[6] < 32 ? " small" : ""), label: "?" };
       const rv = this.answer(c);
       if (!rv || rv.verdict === "open") return { f, state: "open", label: "?" };
       if (rv.verdict === "person") {
@@ -2616,12 +2687,7 @@ const People = {
   // The people named in one photo (from the answered face groups), sorted.
   namesIn(h) {
     const out = new Set();
-    for (const [c] of this.byPhoto().get(h) || []) {
-      const rv = this.answer(c);
-      if (!rv || rv.verdict !== "person" || !rv.name) continue;
-      const wrong = new Set(rv.wrong || []);
-      if (c.faces.some((f) => f[0] === h && !wrong.has(this.key(f)))) out.add(this.canon(rv.name));
-    }
+    for (const x of this.facesIn(h)) if (x.state.startsWith("named")) out.add(x.label);
     return Array.from(out).sort((a, b) => a.localeCompare(b));
   },
   // Names by use: how many groups were given each (merged names counted as their target).
@@ -2632,7 +2698,10 @@ const People = {
       const k = this.canon(e.name);
       n.set(k, (n.get(k) || 0) + 1);
     }
-    for (const s of Labels.state.values()) for (const p of s.people) { const k = this.canon(p); n.set(k, (n.get(k) || 0) + 1); }
+    for (const s of Labels.state.values()) {
+      for (const p of s.people) { const k = this.canon(p); n.set(k, (n.get(k) || 0) + 1); }
+      if (s.faces) for (const p of s.faces.values()) { const k = this.canon(p); n.set(k, (n.get(k) || 0) + 1); }
+    }
     return n;
   },
   // Up to 8 names for what is typed: names starting with it first, then names
@@ -2652,7 +2721,10 @@ const People = {
   names() {
     const n = new Set();
     for (const [ref, e] of Labels.reviews) if (ref.startsWith("face:") && e.verdict === "person" && e.name) n.add(this.canon(e.name));
-    for (const s of Labels.state.values()) for (const p of s.people) n.add(this.canon(p));
+    for (const s of Labels.state.values()) {
+      for (const p of s.people) n.add(this.canon(p));
+      if (s.faces) for (const p of s.faces.values()) n.add(this.canon(p));
+    }
     return Array.from(n).sort((a, b) => a.localeCompare(b));
   },
   build() {

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="61">
+<html lang="en" data-v="62">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -203,6 +203,12 @@
   .fbox { border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.6); border-radius: 4px; }
   .fbox.open, .fbox.wrong { border-color: #ffd54a; }
   .fbox.mixed, .fbox.not_face { border-color: #bbb; border-style: dotted; }
+  .fbox { pointer-events: auto; cursor: pointer; }
+  .fbox::after { content: ""; position: absolute; inset: -10px; } /* a bigger target than a small face */
+  .fbox.own { border-color: #7ee08a; }
+  .fbox.loose { border-style: dashed; }
+  .fbox.small { border-width: 1px; }
+  .ph-fig.picking .fbox { pointer-events: none; }
   .spot { width: 34px; height: 34px; margin: -17px 0 0 -17px; border: 2px dashed #fff; border-radius: 50%; box-shadow: 0 0 0 1px rgba(0,0,0,.6); }
   .fbox span, .spot span { position: absolute; left: -2px; top: 100%; margin-top: 2px; line-height: 1.2; white-space: nowrap; font-size: 12px;
     background: rgba(0,0,0,.7); color: #fff; padding: 1px 5px; border-radius: 4px; }
