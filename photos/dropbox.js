@@ -189,6 +189,21 @@ const DropboxBackend = {
     return resp.arrayBuffer();
   },
 
+  // CLIP files (imgrepo/clip.py): one revision for both (null: none), then each file's bytes.
+  async clipRev() {
+    if (LOCAL_INDEX) return (await (await fetch("mock/clip-rev")).text()) || null;
+    const a = await rpc(Auth.labels, "files/get_metadata", { path: CONFIG.CLIP_META_PATH });
+    const b = await rpc(Auth.labels, "files/get_metadata", { path: CONFIG.CLIP_VEC_PATH });
+    return a.error || b.error ? null : a.rev + "/" + b.rev;
+  },
+
+  async clipBytes(which) {
+    if (LOCAL_INDEX) return (await fetch("mock/clip-" + which)).arrayBuffer();
+    const resp = await contentCall(Auth.labels, "files/download", { path: which === "meta" ? CONFIG.CLIP_META_PATH : CONFIG.CLIP_VEC_PATH });
+    if (!resp) throw new Error("No CLIP file");
+    return resp.arrayBuffer();
+  },
+
   // paths -> { path: dataURL or null }, up to 25 per call.
   async thumbs(paths, size) {
     const out = {};
@@ -265,6 +280,12 @@ const MockBackend = {
   },
   async facesBytes() {
     return (await fetch("mock/faces")).arrayBuffer();
+  },
+  async clipRev() {
+    return (await (await fetch("mock/clip-rev")).text()) || null;
+  },
+  async clipBytes(which) {
+    return (await fetch("mock/clip-" + which)).arrayBuffer();
   },
   async thumbs(paths) {
     const out = {};

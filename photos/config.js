@@ -25,6 +25,15 @@ const CONFIG = {
   // the People task. Without the file the task is simply empty.
   FACES_PATH: "/ml/app_faces.json.gz",
 
+  // CLIP vectors (imgrepo/clip.py on Pluto), same folder and token: the photo
+  // vectors (int8 rows) and their list of hashes plus ready-made concepts.
+  // Without them semantic search is simply not offered.
+  CLIP_META_PATH: "/ml/app_clip.json.gz",
+  CLIP_VEC_PATH: "/ml/app_clip.bin",
+  // The text half of the same model, run in the browser (transformers.js), for typed searches.
+  CLIP_TEXT_MODEL: "Xenova/clip-vit-base-patch16",
+  TRANSFORMERS_JS: "https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/transformers.min.js",
+
   // In the labels app folder: one append-only log per phone.
   EVENTS_DIR: "/events",
 
@@ -33,5 +42,5 @@ const CONFIG = {
   SAMPLE_SIZE: 120,
 
   // Bump with sw.js CACHE_NAME on every deploy that changes these files.
-  APP_VERSION: "62",
+  APP_VERSION: "63",
 };

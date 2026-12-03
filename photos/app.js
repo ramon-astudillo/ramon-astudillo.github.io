@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "62";
+const APP_JS_VERSION = "63";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -194,6 +194,171 @@ const Sim = {
       if (r.fi < 0 || out.every((o) => this.dist(o, r) > t)) out.push(r);
     }
     return out;
+  },
+};
+
+// -- semantic search: CLIP vectors made on Pluto (imgrepo/clip.py, D19) ----------
+//
+// Every photo has a 512-number vector (int8 rows of app_clip.bin, in the order of
+// meta.hashes); a text or another photo is turned into a vector of the same kind
+// and photos are ranked by the dot product, best first. Ready-made concepts come
+// with the file; typed text is encoded on the phone by the text half of the same
+// model (transformers.js), downloaded once and kept by the browser.
+// Photos marked to delete and duplicate copies have no vector (Pluto leaves them out).
+const CLIP_TOP = 500; // a semantic search shows this many best matches at most
+const CLIP_NEAR = 200; // "same subject": this many nearest photos
+const Clip = {
+  ready: false,
+  rows: null, // hash -> row number
+  vec: null, // Int8Array, rows x dim
+  dim: 512,
+  concepts: [], // [{text, v: Float32Array (unit)}]
+  texts: new Map(), // typed text -> Float32Array (unit), or a Promise while encoding
+  model: null, // Promise of {tok, net}
+
+  loading: false,
+  async load() {
+    this.loading = true;
+    try { await this.read(); } finally { this.loading = false; }
+  },
+  async read() {
+    let rev = null;
+    try {
+      rev = await Backend.clipRev();
+    } catch (e) { /* offline: the saved copy */ }
+    const cached = await Store.get("kv", "clip");
+    let meta, bin;
+    if (cached && (rev === null || cached.rev === rev)) {
+      ({ meta, bin } = cached);
+    } else if (rev === null) {
+      return;
+    } else {
+      [meta, bin] = await Promise.all([Backend.clipBytes("meta"), Backend.clipBytes("bin")]);
+      await Store.put("kv", "clip", { rev, meta, bin });
+    }
+    const m = JSON.parse(await new Response(new Blob([meta]).stream().pipeThrough(new DecompressionStream("gzip"))).text());
+    this.dim = m.dim || 512;
+    this.vec = new Int8Array(bin);
+    if (this.vec.length !== m.hashes.length * this.dim) throw new Error("CLIP files do not match (" + this.vec.length + " numbers for " + m.hashes.length + " photos)");
+    this.rows = new Map(m.hashes.map((h, i) => [h, i]));
+    this.concepts = (m.concepts || []).map((c) => ({ text: c.text, v: this.unit(Float32Array.from(c.q)) }));
+    this.model_name = m.model || "";
+    this.ready = true;
+  },
+
+  unit(v) {
+    let n = 0;
+    for (let i = 0; i < v.length; i++) n += v[i] * v[i];
+    n = Math.sqrt(n) || 1;
+    for (let i = 0; i < v.length; i++) v[i] /= n;
+    return v;
+  },
+  has(h) { return this.ready && this.rows.has(h); },
+  // A photo's vector (unit); a photo left out (a copy) borrows the vector of a
+  // photo within copy distance (dHash) that has one.
+  photoVec(h) {
+    if (!this.ready) return null;
+    let i = this.rows.get(h);
+    if (i === undefined) {
+      const row = Index.byHash.get(h);
+      if (!row || row.fi < 0) return null;
+      for (const r of Index.rows) {
+        if (r.fi >= 0 && this.rows.has(r.h) && Sim.dist(row, r) <= SIM_BANDS.copy[1]) { i = this.rows.get(r.h); break; }
+      }
+      if (i === undefined) return null;
+    }
+    return this.unit(Float32Array.from(this.vec.subarray(i * this.dim, (i + 1) * this.dim)));
+  },
+  // Score of every photo with a vector against q (unit): Float32Array by row.
+  scores(q) {
+    const n = this.rows.size, d = this.dim, v = this.vec, out = new Float32Array(n);
+    for (let i = 0, o = 0; i < n; i++, o += d) {
+      let s = 0;
+      for (let k = 0; k < d; k++) s += v[o + k] * q[k];
+      out[i] = s;
+    }
+    return out;
+  },
+  // The photos nearest to this one (itself first): a set of hashes.
+  near(h, n) {
+    const q = this.photoVec(h);
+    const out = new Set([h]);
+    if (!q) return out;
+    const sc = this.scores(q);
+    const order = Array.from(this.rows.keys()).map((x, i) => [x, sc[i]]).sort((a, b) => b[1] - a[1]);
+    for (const [x] of order.slice(0, n)) out.add(x);
+    return out;
+  },
+  concept(text) {
+    const c = this.concepts.find((x) => x.text === text);
+    return c ? c.v : null;
+  },
+
+  // The text model, loaded on first use. The first time it downloads (about
+  // 60 MB) and says so; the browser keeps the files (transformers.js cache).
+  loadModel(note) {
+    if (!this.model) {
+      this.model = (async () => {
+        const first = lsGet("photos_clip_model") !== CONFIG.CLIP_TEXT_MODEL;
+        note(first ? "Downloading the search model (about 60 MB, only this once)…" : "Loading the search model…");
+        if (first && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+        const T = await import(CONFIG.TRANSFORMERS_JS);
+        T.env.allowLocalModels = false;
+        const got = new Map();
+        const progress = (p) => {
+          if (p.status !== "progress" || !p.total) return;
+          got.set(p.file, [p.loaded, p.total]);
+          let a = 0, b = 0;
+          for (const [x, y] of got.values()) { a += x; b += y; }
+          if (b > 2e6) note((first ? "Downloading the search model (only this once): " : "Loading the search model: ") +
+            Math.round(a / 1e6) + " of " + Math.round(b / 1e6) + " MB");
+        };
+        const tok = await T.AutoTokenizer.from_pretrained(CONFIG.CLIP_TEXT_MODEL, { progress_callback: progress });
+        const net = await T.CLIPTextModelWithProjection.from_pretrained(CONFIG.CLIP_TEXT_MODEL, { quantized: true, progress_callback: progress });
+        lsSet("photos_clip_model", CONFIG.CLIP_TEXT_MODEL);
+        return { tok, net };
+      })();
+      this.model.catch(() => (this.model = null)); // try again next time
+    }
+    return this.model;
+  },
+  // Typed text -> vector, as Pluto makes the concepts: the mean of "a photo of X" and "X".
+  async encode(text, note) {
+    const { tok, net } = await this.loadModel(note);
+    note("Searching…");
+    const inp = tok(["a photo of " + text, text], { padding: true, truncation: true });
+    const { text_embeds: e } = await net(inp);
+    const d = e.dims[1], a = e.data, v = new Float32Array(d);
+    for (let r = 0; r < 2; r++) {
+      const row = this.unit(Float32Array.from(a.subarray(r * d, (r + 1) * d)));
+      for (let k = 0; k < d; k++) v[k] += row[k];
+    }
+    return this.unit(v);
+  },
+  // The search's query vector: concepts, typed text and "same subject" photos
+  // summed. null: no semantic part. {wait: Promise}: text still being encoded.
+  query(f, note) {
+    const parts = [];
+    if (f.con) { const v = this.concept(f.con); if (v) parts.push(v); }
+    if (f.q) {
+      const t = f.q.trim().toLowerCase();
+      const v = this.texts.get(t);
+      if (v instanceof Float32Array) parts.push(v);
+      else if (v) return { wait: v };
+      else {
+        const p = this.encode(t, note).then((x) => { this.texts.set(t, x); return x; }, (e) => { this.texts.delete(t); throw e; });
+        this.texts.set(t, p);
+        return { wait: p };
+      }
+    }
+    for (const s of [].concat(f.sim || [])) {
+      const [h, band] = s.split(":");
+      if (band === "subject") { const v = this.photoVec(h); if (v) parts.push(v); }
+    }
+    if (!parts.length) return null;
+    const q = new Float32Array(this.dim);
+    for (const p of parts) for (let k = 0; k < this.dim; k++) q[k] += p[k];
+    return this.unit(q);
   },
 };
 
@@ -526,6 +691,10 @@ const FIELDS = [
   { key: "md", name: "Day of the year", text: "MM-DD, e.g. 09-13" },
   // From the face boxes: how big the largest face is (see People.faceSize).
   { key: "fg", name: "Faces" },
+  // Semantic (CLIP, offered once the vectors are on the phone): a ready-made
+  // concept, or words typed and encoded on the phone. Results best match first.
+  { key: "con", name: "Shows", clip: true },
+  { key: "q", name: "Describe", text: "Words, e.g. street musicians", clip: true },
 ];
 const FIELD = new Map(FIELDS.map((x) => [x.key, x]));
 
@@ -550,8 +719,10 @@ const Search = {
     // Each similar-to filter offers its photo in the three bands.
     if (key === "sim") return this.extra.filter((x) => x.key === "sim").flatMap((x) => {
       const h = x.value.split(":")[0], r = Index.byHash.get(h);
-      return Object.keys(SIM_BANDS).map((k) => [h + ":" + k, (r ? r.name : h.slice(0, 8)) + " · " + SIM_BANDS[k][2] + " (" + SIM_BANDS[k][0] + "–" + SIM_BANDS[k][1] + " bits)"]);
+      return Object.keys(SIM_BANDS).map((k) => [h + ":" + k, (r ? r.name : h.slice(0, 8)) + " · " + SIM_BANDS[k][2] + " (" + SIM_BANDS[k][0] + "–" + SIM_BANDS[k][1] + " bits)"])
+        .concat(Clip.ready ? [[h + ":subject", (r ? r.name : h.slice(0, 8)) + " · same subject (by meaning)"]] : []);
     });
+    if (key === "con") return Clip.concepts.map((c) => [c.text, c.text]);
     if (key === "fg") {
       const n = { close: 0, fore: 0, any: 0 };
       for (const v of People.faceSize().values()) { n.any++; if (v >= FACE_FORE) n.fore++; if (v >= FACE_CLOSE) n.close++; }
@@ -627,7 +798,7 @@ const Search = {
     const used = new Set(this.extra.map((x) => x.key));
     const sel = $("#addf-field");
     sel.innerHTML = '<option value="">+ Add filter…</option>' +
-      FIELDS.filter((fd) => !fd.photo && (fd.multi || !used.has(fd.key))).map((fd) => '<option value="' + fd.key + '">' + esc(fd.name) + "</option>").join("");
+      FIELDS.filter((fd) => !fd.photo && (!fd.clip || Clip.ready) && (fd.multi || !used.has(fd.key))).map((fd) => '<option value="' + fd.key + '">' + esc(fd.name) + "</option>").join("");
     sel.value = "";
     $("#addf-value").innerHTML = "";
     this.drawClear();
@@ -688,7 +859,9 @@ const Search = {
     const place = f.place.toLowerCase();
     const people = (f.people || []).map((n) => People.photosOf(n));
     const fsize = f.fg ? People.faceSize() : null;
-    const sims = [].concat(f.sim || []).map((v) => Sim.band(Index.byHash.get(v.split(":")[0]), v.split(":")[1] || "moment"));
+    // "subject" is not a band: it is ranked by meaning (Clip.query).
+    const sims = [].concat(f.sim || []).filter((v) => v.split(":")[1] !== "subject")
+      .map((v) => Sim.band(Index.byHash.get(v.split(":")[0]), v.split(":")[1] || "moment"));
     return Index.rows.filter((r) => {
       const s = Labels.get(r.h);
       const d = dateOf(r);
@@ -750,6 +923,25 @@ const Search = {
 
   run(resample) {
     const f = this.filters();
+    // Semantic part first: typed words may need the text model (async; runs again when ready).
+    const sem = (f.con || f.q || [].concat(f.sim || []).some((v) => v.endsWith(":subject")));
+    let qv = null;
+    if (sem) {
+      if (!Clip.ready) {
+        $("#result-count").textContent = Clip.loading ? "Search by meaning: getting the photo vectors (about 20 MB the first time)…" :
+          "Search by meaning: no photo vectors yet (they are made on Pluto).";
+        return UI.grid([]);
+      }
+      const note = (t) => ($("#result-count").textContent = t);
+      qv = Clip.query(f, note);
+      if (qv && qv.wait) {
+        const key = JSON.stringify(f);
+        qv.wait.then(() => { if (JSON.stringify(this.filters()) === key) this.run(resample); },
+          (e) => note("Search by meaning failed: " + e.message));
+        $(".batchnav").hidden = true;
+        return UI.grid([]);
+      }
+    }
     let found;
     try {
       found = this.match(f);
@@ -757,6 +949,13 @@ const Search = {
       $("#result-count").textContent = "Bad name pattern: " + e.message;
       UI.grid([]);
       return;
+    }
+    // Best match first, the CLIP_TOP best (photos without a vector drop out).
+    if (qv) {
+      const sc = Clip.scores(qv);
+      found = found.filter((r) => Clip.rows.has(r.h)).map((r) => [r, sc[Clip.rows.get(r.h)]])
+        .sort((a, b) => b[1] - a[1]).slice(0, CLIP_TOP).map(([r]) => r);
+      f.sort = "score";
     }
     this.found = found;
     let shown = found;
@@ -800,10 +999,13 @@ const Search = {
   // All results sorted by date and cut into batches of SAMPLE_SIZE; the list at
   // the bottom names each batch by its dates.
   batches(found, how) {
-    // Photos with no date go last, after the dated ones.
-    const rows = found.filter((r) => dateOf(r));
-    sortRows(rows, how);
-    found.forEach((r) => dateOf(r) || rows.push(r));
+    // Photos with no date go last, after the dated ones (by meaning: as ranked).
+    let rows = found.slice();
+    if (how !== "score") {
+      rows = found.filter((r) => dateOf(r));
+      sortRows(rows, how);
+      found.forEach((r) => dateOf(r) || rows.push(r));
+    }
     const n = this.size();
     this.pages = [];
     for (let i = 0; i < rows.length; i += n) this.pages.push(rows.slice(i, i + n));
@@ -811,9 +1013,11 @@ const Search = {
     // Both ends in full (ISO): 2014-12-30–2014-12-31.
     const span = (a, b) => (a === b ? a : a + "–" + b);
     $("#batch").innerHTML = this.pages.map((pg, i) => {
+      if (how === "score") return '<option value="' + i + '">Best ' + (i * n + 1) + "–" + (i * n + pg.length) + "</option>";
       const a = day(pg[0]), b = day(pg[pg.length - 1]);
       return '<option value="' + i + '">' + esc(span(a, b)) + "</option>";
     }).join("");
+    this.ranked = how === "score";
     $(".batchnav").hidden = this.pages.length < 2;
     this.showBatch(0);
   },
@@ -836,7 +1040,7 @@ const Search = {
     // Not random: the same button moves to the next batch.
     $("#resample").hidden = left === 0;
     $("#resample").textContent = "Next";
-    $("#result-count").textContent = total.toLocaleString() + (total === 1 ? " photo" : " photos") +
+    $("#result-count").textContent = (this.ranked ? "Best matches first: " : "") + total.toLocaleString() + (total === 1 ? " photo" : " photos") +
       (pages.length > 1 ? ": " + first.toLocaleString() + "–" + (first + pages[i].length - 1).toLocaleString() +
         " (batch " + (i + 1) + " of " + pages.length + ")" : "");
     UI.grid(pages[i]);
@@ -859,6 +1063,7 @@ function sample(rows, n) {
 // Time order, photos with no date first either way.
 function sortRows(rows, how) {
   if (how === "random") return;
+  if (how === "score") how = "old";
   const dir = how === "old" ? 1 : -1;
   rows.sort((a, b) => {
     const da = dateOf(a), db = dateOf(b);
@@ -1989,7 +2194,9 @@ const UI = {
         return '<h4>Similar to this photo</h4><div class="sf-opts">' +
           '<label><input type="radio" name="sim" value="" checked> No</label>' +
           Object.keys(SIM_BANDS).map((k) => '<label><input type="radio" name="sim" value="' + k + '"> ' +
-            SIM_BANDS[k][2][0].toUpperCase() + SIM_BANDS[k][2].slice(1) + ' <span class="muted">(' + n[k].toLocaleString() + ")</span></label>").join("") + "</div>";
+            SIM_BANDS[k][2][0].toUpperCase() + SIM_BANDS[k][2].slice(1) + ' <span class="muted">(' + n[k].toLocaleString() + ")</span></label>").join("") +
+          (Clip.ready && Clip.photoVec(r.h) ? '<label><input type="radio" name="sim" value="subject"> Same subject, by meaning <span class="muted">(best ' +
+            CLIP_TOP + ")</span></label>" : "") + "</div>";
       })() : '<p class="muted small">' + (Index.hasFp ? "No fingerprint for this photo (videos have none)." :
         "Similar photos: not yet, the photo list has no fingerprints (after the next nightly run on Pluto).") + "</p>") +
       '<p class="muted small">Replaces the current search.</p>' +
@@ -3272,6 +3479,14 @@ async function start() {
   } catch (e) {
     UI.toast("Face groups: " + e.message);
   }
+  // CLIP vectors (about 20 MB the first time): in the background, then the
+  // search offers Shows / Describe, and a search that needs them runs again.
+  Clip.load().then(() => {
+    if (!Clip.ready) return;
+    Search.drawChips();
+    const f = Search.filters();
+    if (f.con || f.q || [].concat(f.sim || []).some((v) => v.endsWith(":subject"))) Search.run();
+  }, (e) => UI.toast("Search by meaning: " + e.message));
   Review.badge();
   UI.tagOptions();
   UI.restoreFilters();
