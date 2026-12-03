@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "64";
+const APP_JS_VERSION = "65";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -3425,9 +3425,13 @@ function connectScreen() {
 
 // Chrome's "Desktop site" lays the page out 980 px wide and shrinks it: say so.
 function checkDesktopMode() {
+  // Compare with the screen's side in the page's own orientation: an app opened
+  // in landscape is wide without being a desktop site. Checked again on resize.
   const coarse = window.matchMedia("(pointer: coarse)").matches;
   const banner = $("#desktop-mode");
-  banner.hidden = !(coarse && window.innerWidth > 1.5 * Math.min(screen.width, screen.height));
+  const wide = window.innerWidth > window.innerHeight;
+  const side = wide ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height);
+  banner.hidden = !(coarse && window.innerWidth > 1.5 * side);
   if (banner.hidden) return;
   // Chrome keeps "Desktop site" per site (all of ramon-astudillo.github.io)
   // and applies it to apps added to the home screen too.
@@ -3437,6 +3441,7 @@ function checkDesktopMode() {
 
 async function start() {
   checkDesktopMode();
+  window.addEventListener("resize", checkDesktopMode);
   Labels.init();
   Bag.load();
   if (!Backend.mock) {
