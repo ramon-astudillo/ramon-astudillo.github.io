@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "68";
+const APP_JS_VERSION = "69";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -370,7 +370,7 @@ const Clip = {
 const NO_ALBUM = "(no album)";
 
 // The labels of a photo nobody has labelled.
-const EMPTY_LABELS = Object.freeze({ fav: false, del: false, baddate: false, tags: new Set(), albums: new Set(), people: new Set(), spots: new Map(), faces: new Map(), date: "", place: null, move: "", dup: "" });
+const EMPTY_LABELS = Object.freeze({ fav: false, del: false, baddate: false, dateTo: "", approx: false, tags: new Set(), albums: new Set(), people: new Set(), spots: new Map(), faces: new Map(), date: "", place: null, move: "", dup: "" });
 
 // The bag: photos picked for one batch change, kept on this phone only.
 // Bag buttons for a flag: [text to set, text to clear, word for the toast].
@@ -573,7 +573,7 @@ const Labels = {
     }
     let s = this.state.get(e.h);
     if (!s) {
-      s = { fav: false, del: false, baddate: false, tags: new Set(), albums: new Set(), people: new Set(), spots: new Map(), faces: new Map(), date: "", place: null, move: "", dup: "", last: null };
+      s = { fav: false, del: false, baddate: false, dateTo: "", approx: false, tags: new Set(), albums: new Set(), people: new Set(), spots: new Map(), faces: new Map(), date: "", place: null, move: "", dup: "", last: null };
       this.state.set(e.h, s);
     }
     if (e.op === "fav") s.fav = !!e.on;
@@ -595,7 +595,13 @@ const Labels = {
     else if (e.op === "face") {
       if (e.on && e.name) s.faces.set(e.n, e.name); else s.faces.delete(e.n);
     }
-    else if (e.op === "date") s.date = e.d || "";
+    // A date given by a person: as much as they know. d is YYYY, YYYY-MM, YYYY-MM-DD (or with a
+    // time); "to" ends a range ("between d and to"); approx: "about". Each date event replaces the last.
+    else if (e.op === "date") {
+      s.date = e.d || "";
+      s.dateTo = (e.d && e.to) || "";
+      s.approx = !!(e.d && e.approx);
+    }
     else if (e.op === "place") s.place = e.place ? { place: e.place, lat: e.lat, lon: e.lon } : null;
     else if (e.op === "move") s.move = e.to || "";
     // "This is a copy of the photo `of`" (set when a duplicate group is approved).
@@ -645,7 +651,7 @@ const agrees = (date, fd) => !!(date && fd && date.slice(0, 4) === fd[0] && (!fd
 // date, else a file-name date, adds month/day/time only when it agrees.
 function dateWhy(r, s) {
   const out = [];
-  if (s && s.date) out.push("Set by hand to " + s.date + ": it overrides everything below.");
+  if (s && s.date) out.push("Set by hand to " + dateText(s) + ": it overrides everything below.");
   const fd = folderDate(r.p);
   if (!fd) {
     out.push(r.al ? "It is in the undated folder “" + r.al + "”, so it has no date." : "It is not in a dated folder.");
@@ -671,7 +677,13 @@ function dateWhy(r, s) {
   return out;
 }
 
-// The date a photo is shown under: a person's date beats the index's.
+// A hand date as people read it: "about 2006-06", "2006 – 2007".
+function dateText(s) {
+  if (!s || !s.date) return "";
+  return (s.approx ? "about " : "") + s.date + (s.dateTo ? " – " + s.dateTo : "");
+}
+
+// The date a photo is shown under: a person's date beats the index's (for a range, its start).
 function dateOf(row) {
   const s = Labels.get(row.h);
   return (s && s.date) || row.d;
@@ -900,7 +912,8 @@ const Search = {
       } else if (from || to) {
         if (!d) return false;
         const day = d.slice(0, 10);
-        if (from && (day + "-99-99").slice(0, 10) < from) return false;
+        const end = ((s && s.date && s.dateTo) || d).slice(0, 10); // a hand range ends at "to"
+        if (from && (end + "-99-99").slice(0, 10) < from) return false;
         if (to && (day + "-00-00").slice(0, 10) > to) return false;
       }
       if (f.album === "dated" && r.al) return false;
@@ -1613,7 +1626,7 @@ const UI = {
     this.current = view;
     $$(".view").forEach((v) => (v.hidden = v.id !== "view-" + view));
     // A task (Duplicates) is part of Label.
-    const tab = view === "review" || view === "faces" ? "label" : view;
+    const tab = view === "review" || view === "faces" || view === "dates" ? "label" : view;
     $$("nav button").forEach((b) => b.classList.toggle("on", b.dataset.view === tab));
     lsSet("photos_view", view);
     // The bag is for Search: its button shows there and on the bag itself.
@@ -1625,6 +1638,7 @@ const UI = {
     if (view === "bag") this.renderBag();
     if (view === "review") Review.render();
     if (view === "faces") People.render();
+    if (view === "dates") Dates.render();
     if (view === "stats") Stats.render();
   },
 
@@ -1641,6 +1655,7 @@ const UI = {
   labelTasks() {
     const open = Review.openCount();
     const peopleOpen = People.openCount();
+    const datesOpen = Dates.queue().length;
     $("#label-body").innerHTML = '<div class="sgroup"><h3>Annotation tasks</h3><div class="scard">' +
       '<button class="srow" data-task="review"><span class="k">Duplicates<small>Photos the machine thinks are copies of each other: ' +
       "keep one, mark the rest.</small></span><span class=\"v\">" +
@@ -1648,6 +1663,9 @@ const UI = {
       '<button class="srow" data-task="faces"><span class="k">People<small>Groups of faces the machine thinks are one person: ' +
       "name them, or pick out the faces that do not belong.</small></span><span class=\"v\">" +
       (People.list.length ? (peopleOpen ? '<span class="count">' + peopleOpen.toLocaleString() + "</span>" : "done") : "no data yet") + "</span></button>" +
+      '<button class="srow" data-task="dates"><span class="k">Dates<small>Photos marked 🕓? (date looks wrong): give what you know, ' +
+      "a year, a month, a range or “about”.</small></span><span class=\"v\">" +
+      (datesOpen ? '<span class="count">' + datesOpen.toLocaleString() + "</span>" : "done") + "</span></button>" +
       "</div></div>";
     $$("[data-task]", $("#label-body")).forEach((b) => (b.onclick = () => this.show(b.dataset.task)));
   },
@@ -2077,7 +2095,7 @@ const UI = {
     $("#v-del").classList.toggle("on", s.del);
     $("#v-baddate").classList.toggle("on", s.baddate);
     $("#v-info").innerHTML =
-      '<div class="when">' + esc(d || "Date unknown") + ' <span class="muted">(' + esc(src) + ")</span></div>" +
+      '<div class="when">' + esc(dateText(s) || d || "Date unknown") + ' <span class="muted">(' + esc(src) + ")</span></div>" +
       '<div class="muted path">' + esc(r.p) + "</div>" +
       '<div class="muted">' + esc([r.dev, r.k === "video" ? "video" : "", Math.round(r.s / 1024) + " KB"].filter(Boolean).join(" · ")) + "</div>" +
       (s.place ? '<div>📍 ' + esc(s.place.place) + (s.place.lat != null ? ' <span class="muted">(' + s.place.lat + ", " + s.place.lon + ")</span>" : "") + "</div>" : "") +
@@ -2144,7 +2162,7 @@ const UI = {
       '<div class="ph-tools"><span class="muted small" id="ph-hint">Boxes: faces found (yellow: not named yet). Tap a box to name that face. Dashed rings: people placed by hand.</span>' +
       '<button type="button" id="ph-add">+ Person here</button></div>' +
       "<h4>Labels</h4><div class=\"edit\">" +
-      ed("Date", esc(d || "unknown") + (s.date ? ' <span class="muted">(set by hand)</span>' : ""), btn("date", "Edit")) +
+      ed("Date", esc(dateText(s) || d || "unknown") + (s.date ? ' <span class="muted">(set by hand)</span>' : ""), btn("date", "Edit")) +
       ed("Place", s.place ? esc(s.place.place) : none, btn("place", s.place ? "Edit" : "Add")) +
       ed("Tags", s.tags.size ? chips(Array.from(s.tags).sort(), "", "data-i-untag") : none, btn("tag", "+ Add")) +
       ed("Albums", s.albums.size ? chips(Array.from(s.albums).sort(), "album", "data-i-unalbum") : none, btn("album", "+ Add")) +
@@ -2155,7 +2173,7 @@ const UI = {
         btn("person", "+ Add")) +
       "</div>" +
       (hand.length ? '<p class="muted small">Dashed: tagged by hand, the whole photo (no face picked out). Solid: a face named in Label → People.</p>' : "") +
-      "<h4>Date</h4><dl>" + row("Shown", esc(d || "unknown") + (s.date ? " (set by hand)" : "")) + "</dl>" +
+      "<h4>Date</h4><dl>" + row("Shown", esc(dateText(s) || d || "unknown") + (s.date ? " (set by hand)" : "")) + "</dl>" +
       '<div class="why">' + dateWhy(r, s).map((x) => "<p>" + esc(x) + "</p>").join("") + "</div>" +
       "<h4>Evidence</h4><dl>" +
       row("Folder", esc(r.folder)) +
@@ -2757,6 +2775,173 @@ function askName(force) {
   };
 }
 
+// -- the Dates task: photos marked 🕓?, one at a time ------------------------------
+//
+// The answer is as much as the person knows: a year, a month, a day; "about"; or a
+// range ("between 2006 and 2007-03"). Help on the card: the evidence behind the date
+// shown, and the nearest photos from the same camera in its file numbering (a camera
+// numbers its photos in order, so a dated neighbour brackets this one).
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const Dates = {
+  at: 0,
+  last: null, // the last answer saved: {d, to, approx}, offered as "Same as last"
+  undo: null, // the last photo answered: {r, before}
+
+  queue() {
+    return Index.rows.filter((r) => {
+      const s = Labels.get(r.h);
+      return s && s.baddate && !s.del;
+    }).sort((a, b) => a.folder.localeCompare(b.folder) || a.name.localeCompare(b.name, undefined, { numeric: true }));
+  },
+
+  // "IMGP0349.JPG" -> ["IMGP", 349]; names without a number give null.
+  numbered(name) {
+    const m = name.match(/^(.*?)(\d{3,})\D*$/);
+    return m ? [m[1].toLowerCase(), parseInt(m[2], 10)] : null;
+  },
+
+  // Up to 3 dated photos on each side, same camera and same name pattern, by file number.
+  neighbours(r) {
+    const me = this.numbered(r.name);
+    if (!me || !r.cam) return [];
+    const near = [];
+    for (const x of Index.rows) {
+      if (x === r || x.cam !== r.cam) continue;
+      const s = Labels.get(x.h);
+      if (s && s.baddate) continue; // its date is the question too
+      const k = this.numbered(x.name);
+      if (!k || k[0] !== me[0] || Math.abs(k[1] - me[1]) > 400) continue;
+      const d = dateText(s) || dateOf(x);
+      if (d) near.push({ x, n: k[1], d, hand: !!(s && s.date) });
+    }
+    const before = near.filter((o) => o.n < me[1]).sort((a, b) => b.n - a.n).slice(0, 3).reverse();
+    const after = near.filter((o) => o.n > me[1]).sort((a, b) => a.n - b.n).slice(0, 3);
+    return before.concat([{ me: true, n: me[1] }], after);
+  },
+
+  render() {
+    const q = this.queue();
+    this.at = Math.max(0, Math.min(this.at, q.length - 1));
+    const body = $("#dates-body");
+    let html = '<button class="rv-back" id="dt-back">‹ Tasks</button><h2 style="margin:0 0 8px">Dates</h2>' +
+      '<div class="resultbar"><span class="muted">' + (q.length ? (this.at + 1) + " of " + q.length : "none") + "</span>" +
+      (this.undo ? '<button id="dt-undo" class="spacer-left">↶ Undo last</button>' : "") + "</div>";
+    if (!q.length) {
+      body.innerHTML = html + '<p class="muted">No photo is marked 🕓?. Mark one with the clock button in the photo view.</p>';
+      return this.wire(null);
+    }
+    const r = q[this.at];
+    const s = Labels.get(r.h) || EMPTY_LABELS;
+    const ev = [
+      ["Shown", (dateText(s) || dateOf(r) || "unknown") + (s.date ? " (set by hand)" : "")],
+      ["Folder", r.folder],
+      ["Camera", r.cam],
+      ["Camera date", r.ex ? r.ex + (r.exs === "suspicious" ? " (not trusted)" : "") : ""],
+      ["File-name date", r.nd],
+      ["File date", r.cm ? r.cm + " (often the copy date)" : ""],
+    ].filter(([, v]) => v);
+    const nb = this.neighbours(r);
+    const opt = (v, t, sel) => '<option value="' + v + '"' + (sel ? " selected" : "") + ">" + t + "</option>";
+    const cur = s.date ? s.date.split(/[- ]/) : [];
+    const curTo = s.dateTo ? s.dateTo.split("-") : [];
+    html += '<div class="dt-card">' +
+      '<button class="tile dt-photo" id="dt-open" aria-label="Open the photo"><img alt=""></button>' +
+      '<div class="dt-side"><div class="small rv-path muted">' + esc(r.name) + "</div>" +
+      "<dl class=\"dt-ev\">" + ev.map(([k, v]) => "<dt>" + esc(k) + "</dt><dd>" + esc(v) + "</dd>").join("") + "</dl>" +
+      (nb.length > 1 ? '<div class="small muted">Same camera, by file number (tap to use its date):</div><div class="dt-nb">' +
+        nb.map((o) => o.me ? '<span class="chip dt-me">this one</span>'
+          : '<button type="button" class="chip" data-nb="' + esc(o.d.replace(/^about /, "").split(" – ")[0].slice(0, 10)) + '">' +
+            esc(o.x.name.replace(/\.\w+$/, "")) + " · " + esc(o.d.slice(0, 16)) + (o.hand ? " ✎" : "") + "</button>").join("") + "</div>" : "") +
+      "</div></div>" +
+      '<form id="dt-form" class="dt-form">' +
+      '<div class="dt-row"><input name="y" inputmode="numeric" maxlength="4" placeholder="Year" value="' + esc(cur[0] || "") + '">' +
+      '<select name="m">' + opt("", "Month?", !cur[1]) + MONTHS.map((t, i) => opt(String(i + 1).padStart(2, "0"), t, cur[1] === String(i + 1).padStart(2, "0"))).join("") + "</select>" +
+      '<select name="d">' + opt("", "Day?", !cur[2]) + Array.from({ length: 31 }, (_, i) => opt(String(i + 1).padStart(2, "0"), String(i + 1), cur[2] === String(i + 1).padStart(2, "0"))).join("") + "</select></div>" +
+      '<div class="dt-row"><label class="check"><input type="checkbox" name="approx"' + (s.approx ? " checked" : "") + "> About (≈)</label>" +
+      '<label class="check"><input type="checkbox" name="range"' + (s.dateTo ? " checked" : "") + "> Until…</label></div>" +
+      '<div class="dt-row" id="dt-to"' + (s.dateTo ? "" : " hidden") + '><span class="muted">until</span>' +
+      '<input name="y2" inputmode="numeric" maxlength="4" placeholder="Year" value="' + esc(curTo[0] || "") + '">' +
+      '<select name="m2">' + opt("", "Month?", !curTo[1]) + MONTHS.map((t, i) => opt(String(i + 1).padStart(2, "0"), t, curTo[1] === String(i + 1).padStart(2, "0"))).join("") + "</select></div>" +
+      '<div class="dt-row"><button type="submit" class="primary">Save</button>' +
+      (this.last ? '<button type="button" id="dt-same">Same as last: ' + esc(dateText({ date: this.last.d, dateTo: this.last.to, approx: this.last.approx })) + "</button>" : "") + "</div>" +
+      '<div class="dt-row"><button type="button" id="dt-prev"' + (this.at ? "" : " disabled") + '>‹ Previous</button>' +
+      '<button type="button" id="dt-skip">Skip ›</button>' +
+      '<button type="button" id="dt-right" title="Remove 🕓?: the date shown is right">Date is right</button></div>' +
+      '<p class="muted small">Give only what you know: a year alone, a year and month, or a day. “About” and “Until” say how sure you are. Saving removes 🕓?.</p>' +
+      "</form>";
+    body.innerHTML = html;
+    Thumbs.want($("#dt-open img"), r, "w640h480");
+    this.wire(r);
+  },
+
+  // The form as a date label, or a message saying what is wrong.
+  read(f) {
+    const y = f.y.value.trim(), m = f.m.value, d = f.d.value;
+    if (!/^(18|19|20)\d\d$/.test(y)) return "Give at least the year (4 digits)";
+    if (d && !m) return "A day needs its month";
+    const out = { d: y + (m ? "-" + m + (d ? "-" + d : "") : "") };
+    if (f.approx.checked) out.approx = true;
+    if (f.range.checked) {
+      const y2 = f.y2.value.trim(), m2 = f.m2.value;
+      if (!/^(18|19|20)\d\d$/.test(y2)) return "“Until” needs a year";
+      out.to = y2 + (m2 ? "-" + m2 : "");
+      if (out.to < out.d.slice(0, out.to.length)) return "“Until” is before the start";
+    }
+    return out;
+  },
+
+  save(r, label) {
+    const s = Labels.get(r.h) || EMPTY_LABELS;
+    this.undo = { r, before: { d: s.date, to: s.dateTo, approx: s.approx, baddate: s.baddate } };
+    Labels.add(r, "date", label);
+    if (s.baddate) Labels.add(r, "baddate", { on: false });
+    this.last = label;
+    this.render(); // the photo leaves the queue; the next one takes its place
+    Review.badge();
+  },
+
+  wire(r) {
+    $("#dt-back").onclick = () => UI.show("label");
+    if ($("#dt-undo")) $("#dt-undo").onclick = () => {
+      const u = this.undo;
+      this.undo = null;
+      const b = u.before;
+      Labels.add(u.r, "date", b.d ? Object.assign({ d: b.d }, b.to ? { to: b.to } : {}, b.approx ? { approx: true } : {}) : { d: "" });
+      if (b.baddate) Labels.add(u.r, "baddate", { on: true });
+      const i = this.queue().findIndex((x) => x.h === u.r.h);
+      if (i >= 0) this.at = i;
+      this.render();
+      Review.badge();
+    };
+    if (!r) return;
+    const f = $("#dt-form");
+    $("#dt-open").onclick = () => UI.open(this.at, this.queue());
+    f.range.onchange = () => ($("#dt-to").hidden = !f.range.checked);
+    $$("[data-nb]").forEach((b) => (b.onclick = () => {
+      const [y, m, d] = b.dataset.nb.split("-");
+      f.y.value = y || "";
+      f.m.value = m || "";
+      f.d.value = d || "";
+    }));
+    f.onsubmit = (ev) => {
+      ev.preventDefault();
+      const label = this.read(f);
+      if (typeof label === "string") return UI.toast(label);
+      this.save(r, label);
+    };
+    if ($("#dt-same")) $("#dt-same").onclick = () => this.save(r, Object.assign({}, this.last));
+    $("#dt-prev").onclick = () => { this.at--; this.render(); };
+    $("#dt-skip").onclick = () => { this.at = (this.at + 1) % this.queue().length; this.render(); };
+    $("#dt-right").onclick = () => {
+      const s = Labels.get(r.h) || EMPTY_LABELS;
+      this.undo = { r, before: { d: s.date, to: s.dateTo, approx: s.approx, baddate: true } };
+      Labels.add(r, "baddate", { on: false });
+      this.render();
+      Review.badge();
+    };
+  },
+};
+
 // -- face clusters and the People task -------------------------------------------
 //
 // A cluster is a machine claim (imgrepo/faces_cluster.py, by auto_face_v1):
@@ -3289,7 +3474,7 @@ const Review = {
     return Claims.list.filter((c) => this.rows(c).length >= 2 && this.isOpen(c)).length;
   },
   badge() {
-    const n = this.openCount() + People.openCount();
+    const n = this.openCount() + People.openCount() + Dates.queue().length;
     // Short (3.6k), so the menu fits a phone with the bag button showing.
     $("#rvcount").textContent = n ? (n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1) + "k" : String(n)) : "";
     if (UI.current === "label") UI.labelTasks();
@@ -3446,6 +3631,7 @@ async function syncNow(loud) {
     UI.syncBadge();
     Review.badge();
     if ($("#viewer").hidden && !$("#view-review").hidden) Review.render();
+    if ($("#viewer").hidden && !$("#view-dates").hidden) Dates.render();
     if ($("#viewer").hidden) UI.hideDeleted();
     if (!Labels.dirty) { Labels.syncError = null; Labels.failures = 0; Labels.failSince = 0; UI.syncBadge(); }
     if (loud) UI.toast("Labels up to date");

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="68">
+<html lang="en" data-v="69">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -276,6 +276,23 @@
   .face:disabled { cursor: default; opacity: 1; }
   /* People: one header row; the answer controls stay pinned at the bottom while the faces scroll. */
   .pp-head { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; }
+  /* Dates task: photo + evidence, then the answer (as much as is known). */
+  .dt-card { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+  .dt-photo { flex: 1 1 220px; max-width: 100%; aspect-ratio: 4 / 3; }
+  .dt-photo img { object-fit: contain; background: #000; }
+  .dt-side { flex: 1 1 200px; min-width: 0; display: grid; gap: 6px; align-content: start; }
+  .dt-ev { display: grid; grid-template-columns: max-content 1fr; gap: 2px 8px; margin: 0; font-size: 14px; }
+  .dt-ev dt { color: var(--muted); }
+  .dt-ev dd { margin: 0; overflow-wrap: anywhere; }
+  .dt-nb { display: flex; flex-wrap: wrap; gap: 4px; }
+  .dt-nb .chip { font-size: 13px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--fg); }
+  .dt-nb .dt-me { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  .dt-form { display: grid; gap: 8px; }
+  .dt-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .dt-row input[name="y"], .dt-row input[name="y2"] { width: 5.5em; flex: none; }
+  .dt-row select { width: auto; flex: none; }
+  .dt-row label.check { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+  .dt-row label.check input { width: auto; margin: 0; }
   .pp-head select { width: auto; flex: 0 1 auto; padding: 7px 8px; }
   .pp-head button { padding: 7px 10px; }
   .pp-card > p { margin: 0 0 6px; }
@@ -391,6 +408,10 @@
 
     <section id="view-review" class="view" hidden>
       <div id="review-body"></div>
+    </section>
+
+    <section id="view-dates" class="view" hidden>
+      <div id="dates-body"></div>
     </section>
 
     <section id="view-stats" class="view" hidden>
