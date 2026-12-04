@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "72";
+const APP_JS_VERSION = "73";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -209,13 +209,56 @@ const Events = {
     for (const r of sample(rows, rows.length)) {
       if (out.length >= n) break;
       const s = Labels.get(r.h);
-      const evs = s ? Array.from(s.events) : [];
-      if (evs.some((e) => used.has(e))) continue;
-      evs.forEach((e) => used.add(e));
+      const id = s && s.event;
+      if (id && used.has(id)) continue;
+      if (id) used.add(id);
       out.push(r);
     }
     return out;
   },
+};
+
+// Events do not overlap in time either. A photo counts by its date (a day with no
+// time spans the whole day; one known only to the month or year is not counted).
+// clash(name, rows): the other events whose span would overlap name's once rows
+// are in it (rows leave their old events): [[other, from, to]].
+Events.span = function (rows) {
+  let lo = "", hi = "";
+  for (const r of rows) {
+    const d = dateOf(r);
+    if (!d || d.length < 10) continue;
+    const a = d.length === 10 ? d + " 00:00" : d.slice(0, 16), b = d.length === 10 ? d + " 23:59" : d.slice(0, 16);
+    if (!lo || a < lo) lo = a;
+    if (!hi || b > hi) hi = b;
+  }
+  return lo ? [lo, hi] : null;
+};
+Events.members = function () {
+  const m = new Map();
+  for (const r of Index.rows) {
+    const s = Labels.get(r.h);
+    if (!s || !s.event || s.del) continue;
+    if (!m.has(s.event)) m.set(s.event, []);
+    m.get(s.event).push(r);
+  }
+  return m;
+};
+Events.clash = function (name, rows) {
+  const moving = new Set(rows.map((r) => r.h));
+  const m = this.members();
+  const mine = this.span((m.get(name) || []).concat(rows));
+  if (!mine) return [];
+  const out = [];
+  for (const [other, rs] of m) {
+    if (other === name) continue;
+    const sp = this.span(rs.filter((r) => !moving.has(r.h)));
+    if (sp && sp[0] <= mine[1] && mine[0] <= sp[1]) out.push([other, sp[0], sp[1]]);
+  }
+  return out;
+};
+Events.clashText = function (name, cl) {
+  return "“" + name + "” would overlap in time with " + cl.map(([o, a, b]) => "“" + o + "” (" + a.slice(0, 10) + (a.slice(0, 10) === b.slice(0, 10) ? "" : " – " + b.slice(0, 10)) + ")").join(", ") +
+    ". Events do not overlap: check the dates, or add anyway if a date is wrong.";
 };
 
 // Random results with variety: none alike (dHash bits), or one per event.
@@ -402,7 +445,7 @@ const Clip = {
 const NO_ALBUM = "(no album)";
 
 // The labels of a photo nobody has labelled.
-const EMPTY_LABELS = Object.freeze({ fav: false, del: false, baddate: false, dateTo: "", approx: false, tags: new Set(), albums: new Set(), events: new Set(), people: new Set(), spots: new Map(), faces: new Map(), date: "", place: null, move: "", dup: "" });
+const EMPTY_LABELS = Object.freeze({ fav: false, del: false, baddate: false, dateTo: "", approx: false, tags: new Set(), albums: new Set(), event: "", people: new Set(), spots: new Map(), faces: new Map(), date: "", place: null, move: "", dup: "" });
 
 // The bag: photos picked for one batch change, kept on this phone only.
 // Bag buttons for a flag: [text to set, text to clear, word for the toast].
@@ -605,7 +648,7 @@ const Labels = {
     }
     let s = this.state.get(e.h);
     if (!s) {
-      s = { fav: false, del: false, baddate: false, dateTo: "", approx: false, tags: new Set(), albums: new Set(), events: new Set(), people: new Set(), spots: new Map(), faces: new Map(), date: "", place: null, move: "", dup: "", last: null };
+      s = { fav: false, del: false, baddate: false, dateTo: "", approx: false, tags: new Set(), albums: new Set(), event: "", people: new Set(), spots: new Map(), faces: new Map(), date: "", place: null, move: "", dup: "", last: null };
       this.state.set(e.h, s);
     }
     if (e.op === "fav") s.fav = !!e.on;
@@ -615,7 +658,8 @@ const Labels = {
     else if (e.op === "tag") e.on ? s.tags.add(e.tag) : s.tags.delete(e.tag);
     // An album is a tag of its own kind: same rules, kept apart from tags.
     else if (e.op === "album") e.on ? s.albums.add(e.album) : s.albums.delete(e.album);
-    else if (e.op === "event") e.on ? s.events.add(e.event) : s.events.delete(e.event);
+    // Events do not overlap: a photo is in one event at most (adding it to one takes it out of the other).
+    else if (e.op === "event") { if (e.on) s.event = e.event; else if (s.event === e.event) s.event = ""; }
     // A person in the photo, tagged by hand: the whole photo, no face box. Kept
     // apart from the names given to face groups (People), which say which face.
     // x, y (0-1, from the top left): where the person is, when tapped on the photo.
@@ -660,7 +704,7 @@ const Labels = {
     const n = new Map();
     for (const s of this.state.values()) {
       if (s.del) continue;
-      for (const t of s.events) n.set(t, (n.get(t) || 0) + 1);
+      if (s.event) n.set(s.event, (n.get(s.event) || 0) + 1);
     }
     return Array.from(n).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   },
@@ -976,7 +1020,7 @@ const Search = {
       const s = Labels.get(r.h);
       const d = dateOf(r);
       if (f.md && (d || "").slice(5, 10) !== f.md) return false;
-      if (f.event && !(s && s.events.has(f.event))) return false;
+      if (f.event && !(s && s.event === f.event)) return false;
       if (f.fg) {
         const v = fsize.get(r.h) || 0;
         if (f.fg === "none" ? v > 0 : v < ({ close: FACE_CLOSE, fore: FACE_FORE }[f.fg] || 1e-9)) return false;
@@ -1008,7 +1052,7 @@ const Search = {
       }
       if (place && !(s && s.place && s.place.place.toLowerCase().includes(place))) return false;
       if (f.label) {
-        if (f.label === "none" && s && (s.fav || s.del || s.baddate || s.tags.size || s.albums.size || s.events.size || s.people.size || s.date || s.place || s.move)) return false;
+        if (f.label === "none" && s && (s.fav || s.del || s.baddate || s.tags.size || s.albums.size || s.event || s.people.size || s.date || s.place || s.move)) return false;
         if (f.label === "albumed" && !(s && s.albums.size)) return false;
         if (f.label === "fav" && !(s && s.fav)) return false;
         if (f.label === "del" && !(s && s.del)) return false;
@@ -1945,7 +1989,7 @@ const UI = {
     const K = {
       tag: { set: "tags", add: "Tag all ", dl: "dl-tags", ph: "e.g. beach, family" },
       album: { set: "albums", add: "Add all to an album: ", dl: "dl-albums", ph: "e.g. Lisbon 2024" },
-      event: { set: "events", add: "Add all to an event: ", dl: "dl-events", ph: "e.g. Rio New Year 2006" },
+      event: { add: "Add all to an event: ", dl: "dl-events", ph: "e.g. Rio New Year 2006" },
     }[op];
     const noun = op;
     const sheet = $("#sheet");
@@ -1966,15 +2010,37 @@ const UI = {
       if (op === "tag") v = v.toLowerCase();
       const has = (r) => {
         const s = Labels.get(r.h);
-        return !!(s && s[K.set].has(v));
+        return !!(s && (op === "event" ? s.event === v : s[K.set].has(v)));
       };
       // Only photos whose label changes get an event (and an undo).
       const change = rows.filter((r) => has(r) !== on);
       const fields = { [op]: v, on };
+      // Events: a photo is in one at most (it moves), and events do not overlap in time.
+      const before = new Map(change.map((r) => [r.h, (Labels.get(r.h) || EMPTY_LABELS).event]));
+      if (op === "event" && on && f.dataset.force !== v) {
+        const moved = change.filter((r) => before.get(r.h));
+        const cl = Events.clash(v, change);
+        if (cl.length || moved.length) {
+          f.dataset.force = v;
+          const from = new Map();
+          moved.forEach((r) => from.set(before.get(r.h), (from.get(before.get(r.h)) || 0) + 1));
+          ($(".warn", f) || $(".row", f).insertAdjacentElement("beforebegin", document.createElement("p"))).className = "warn";
+          $(".warn", f).textContent = (moved.length ? moved.length + " of these photos move out of their event (" +
+            Array.from(from).map(([n, c]) => "“" + n + "”: " + c).join(", ") + "). " : "") + (cl.length ? Events.clashText(v, cl) : "");
+          $("button[type=submit]", f).textContent = cl.length ? "Add anyway" : "Move them";
+          return;
+        }
+      }
       Labels.addMany(change, op, fields);
       sheet.hidden = true;
       const what = (on ? "added " : "removed ") + noun + " “" + v + "” " + (on ? "to " : "from ") + change.length;
       this.undoBatch = change.length ? { op, fields: Object.assign({}, fields, { on: !on }), rows: change, what } : null;
+      // Undo of an event: each photo back in the event it was in before.
+      if (op === "event" && on && change.length) this.undoBatch.restore = () => {
+        const back = new Map();
+        change.forEach((r) => { const b = before.get(r.h) || ""; if (!back.has(b)) back.set(b, []); back.get(b).push(r); });
+        for (const [b, rs] of back) Labels.addMany(rs, "event", b ? { event: b, on: true } : { event: v, on: false });
+      };
       this.toast(what + " photos" + (rows.length > change.length ? " (" + (rows.length - change.length) + " already " + (on ? "had it)" : "did not)") : ""));
       this.tagOptions();
       this.renderBag();
@@ -2020,7 +2086,8 @@ const UI = {
   undoLast() {
     const u = this.undoBatch;
     if (!u) return;
-    Labels.addMany(u.rows, u.op, u.fields);
+    if (u.restore) u.restore();
+    else Labels.addMany(u.rows, u.op, u.fields);
     this.undoBatch = null;
     if (u.op === "del") {
       this.delChanged = true;
@@ -2187,8 +2254,7 @@ const UI = {
         ' <button data-unperson="' + esc(n) + '" aria-label="remove">×</button></span>').join("") +
       Array.from(s.albums).sort().map((t) =>
         '<span class="chip album">📒 ' + esc(t) + ' <button data-unalbum="' + esc(t) + '" aria-label="remove">×</button></span>').join("") +
-      Array.from(s.events).sort().map((t) =>
-        '<span class="chip event">🎉 ' + esc(t) + ' <button data-unevent="' + esc(t) + '" aria-label="remove">×</button></span>').join("") +
+      (s.event ? '<span class="chip event">🎉 ' + esc(s.event) + ' <button data-unevent="' + esc(s.event) + '" aria-label="remove">×</button></span>' : "") +
       Array.from(s.tags).sort().map((t) =>
         '<span class="chip">' + esc(t) + ' <button data-untag="' + esc(t) + '" aria-label="remove">×</button></span>').join("") + "</div>" +
       (s.last ? '<div class="muted small">Last change: ' + esc(s.last.by) + ", " + esc(new Date(s.last.t).toLocaleString()) + "</div>" : "");
@@ -2250,7 +2316,7 @@ const UI = {
       ed("Place", s.place ? esc(s.place.place) : none, btn("place", s.place ? "Edit" : "Add")) +
       ed("Tags", s.tags.size ? chips(Array.from(s.tags).sort(), "", "data-i-untag") : none, btn("tag", "+ Add")) +
       ed("Albums", s.albums.size ? chips(Array.from(s.albums).sort(), "album", "data-i-unalbum") : none, btn("album", "+ Add")) +
-      ed("Events", s.events.size ? chips(Array.from(s.events).sort(), "event", "data-i-unevent") : none, btn("event", "+ Add")) +
+      ed("Event", s.event ? chips([s.event], "event", "data-i-unevent") : none, btn("event", s.event ? "Change" : "+ Add")) +
       ed("People", faced.length || hand.length ? '<span class="chips">' +
         faced.map((n) => '<span class="chip person" title="Face found">' + esc(n) + "</span>").join("") +
         hand.map((n) => '<span class="chip person hand" title="Tagged by hand, no face">' + esc(n) +
@@ -2332,7 +2398,7 @@ const UI = {
     const d = (dateOf(r) || "").slice(0, 10);
     const people = Array.from(new Set(People.namesIn(r.h).concat(People.handIn(r.h)))).sort((a, b) => a.localeCompare(b));
     let from = "", to = "", what = "";
-    const handEv = Array.from((Labels.get(r.h) || EMPTY_LABELS).events).sort();
+    const handEv = (Labels.get(r.h) || EMPTY_LABELS).event ? [(Labels.get(r.h) || EMPTY_LABELS).event] : [];
     if (d.length === 10) { from = to = d; what = "This day, " + d; }
     else if (d.length === 7) {
       from = d + "-01"; to = d + "-" + String(new Date(+d.slice(0, 4), +d.slice(5, 7), 0).getDate()).padStart(2, "0"); what = "This month, " + d;
@@ -2450,10 +2516,25 @@ const UI = {
         ok: (f) => f.v && this.label("album", { album: f.v, on: true }),
       },
       event: {
-        title: "Add to an event",
-        html: '<input name="v" list="dl-events" placeholder="e.g. Rio New Year 2006" autocomplete="off">' +
-          '<p class="muted small">An event: one occasion (a trip, a party). Search → Event finds it; Random → One per event samples across events.</p>',
-        ok: (f) => f.v && this.label("event", { event: f.v, on: true }),
+        title: s.event ? "Change the event" : "Add to an event",
+        html: '<input name="v" list="dl-events" placeholder="e.g. Rio New Year 2006" autocomplete="off" value="' + esc(s.event || "") + '">' +
+          '<p class="muted small">An event: one occasion (a trip, a party). A photo is in one event at most, and events do not overlap in time. ' +
+          "Search → Event finds it; Random → One per event samples across events.</p>",
+        ok: (f) => {
+          if (!f.v || f.v === s.event) return;
+          const cl = Events.clash(f.v, [r]);
+          if (cl.length && this.forceEvent !== f.v) {
+            this.forceEvent = f.v;
+            const form = $("#sheet form");
+            ($(".warn", form) || $(".row", form).insertAdjacentElement("beforebegin", document.createElement("p"))).className = "warn";
+            $(".warn", form).textContent = Events.clashText(f.v, cl);
+            $("button[type=submit]", form).textContent = "Add anyway";
+            return false;
+          }
+          this.forceEvent = null;
+          this.label("event", { event: f.v, on: true });
+        },
+        clear: s.event ? () => this.label("event", { event: s.event, on: false }) : null,
       },
       date: {
         title: "Date taken",
@@ -2692,7 +2773,7 @@ const UI = {
     const box = $("#settings-body");
     const linked = (a) => (a.isLinked() ? "connected" : "not connected");
     let n = 0;
-    for (const s of Labels.state.values()) if (s.fav || s.del || s.tags.size || s.albums.size || s.events.size || s.people.size || s.date || s.place || s.move) n++;
+    for (const s of Labels.state.values()) if (s.fav || s.del || s.tags.size || s.albums.size || s.event || s.people.size || s.date || s.place || s.move) n++;
     const row = (k, v, extra) => '<div class="srow' + (extra || "") + '"><span class="k">' + k + '</span><span class="v">' + v + "</span></div>";
     const group = (title, rows) => '<div class="sgroup"><h3>' + esc(title) + '</h3><div class="scard">' + rows + "</div></div>";
     const saved = Labels.syncError && !Labels.stuck()
