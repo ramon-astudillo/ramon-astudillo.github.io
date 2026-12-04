@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "65";
+const APP_JS_VERSION = "66";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -370,7 +370,7 @@ const Clip = {
 const NO_ALBUM = "(no album)";
 
 // The labels of a photo nobody has labelled.
-const EMPTY_LABELS = Object.freeze({ fav: false, del: false, tags: new Set(), albums: new Set(), people: new Set(), spots: new Map(), faces: new Map(), date: "", place: null, move: "", dup: "" });
+const EMPTY_LABELS = Object.freeze({ fav: false, del: false, baddate: false, tags: new Set(), albums: new Set(), people: new Set(), spots: new Map(), faces: new Map(), date: "", place: null, move: "", dup: "" });
 
 // The bag: photos picked for one batch change, kept on this phone only.
 const Bag = {
@@ -567,11 +567,13 @@ const Labels = {
     }
     let s = this.state.get(e.h);
     if (!s) {
-      s = { fav: false, del: false, tags: new Set(), albums: new Set(), people: new Set(), spots: new Map(), faces: new Map(), date: "", place: null, move: "", dup: "", last: null };
+      s = { fav: false, del: false, baddate: false, tags: new Set(), albums: new Set(), people: new Set(), spots: new Map(), faces: new Map(), date: "", place: null, move: "", dup: "", last: null };
       this.state.set(e.h, s);
     }
     if (e.op === "fav") s.fav = !!e.on;
     else if (e.op === "del") s.del = !!e.on;
+    // "The date looks wrong": a flag to come back to; a date set by hand clears it.
+    else if (e.op === "baddate") s.baddate = !!e.on;
     else if (e.op === "tag") e.on ? s.tags.add(e.tag) : s.tags.delete(e.tag);
     // An album is a tag of its own kind: same rules, kept apart from tags.
     else if (e.op === "album") e.on ? s.albums.add(e.album) : s.albums.delete(e.album);
@@ -712,7 +714,7 @@ const Search = {
     // Most photos first.
     if (key === "people") return People.names().map((n) => [n, People.photosOf(n).size])
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([n, c]) => [n, n + " (" + c.toLocaleString() + ")"]);
-    if (key === "label") return [["fav", "♥ Favourites"], ["del", "🗑 Marked to delete"],
+    if (key === "label") return [["fav", "♥ Favourites"], ["del", "🗑 Marked to delete"], ["baddate", "🕓? Date looks wrong"],
       ["date", "Date set by hand"], ["place", "With a place"], ["tagged", "Tagged"], ["albumed", "In an album"], ["none", "No labels"]];
     if (key === "album") return [["dated", "Dated folders only"]].concat(counted(this.opts.al, "Undated folder: "));
     if (key === "kind") return [["photo", "Photos"], ["video", "Videos"]];
@@ -898,10 +900,11 @@ const Search = {
       }
       if (place && !(s && s.place && s.place.place.toLowerCase().includes(place))) return false;
       if (f.label) {
-        if (f.label === "none" && s && (s.fav || s.del || s.tags.size || s.albums.size || s.people.size || s.date || s.place || s.move)) return false;
+        if (f.label === "none" && s && (s.fav || s.del || s.baddate || s.tags.size || s.albums.size || s.people.size || s.date || s.place || s.move)) return false;
         if (f.label === "albumed" && !(s && s.albums.size)) return false;
         if (f.label === "fav" && !(s && s.fav)) return false;
         if (f.label === "del" && !(s && s.del)) return false;
+        if (f.label === "baddate" && !(s && s.baddate)) return false;
         if (f.label === "date" && !(s && s.date)) return false;
         if (f.label === "place" && !(s && s.place)) return false;
         if (f.label === "tagged" && !(s && s.tags.size)) return false;
@@ -1655,9 +1658,10 @@ const UI = {
 
   tileBadges(tile, r) {
     const s = Labels.get(r.h);
-    $$(".badge.fav,.badge.del,.badge.bag", tile).forEach((b) => b.remove());
+    $$(".badge.fav,.badge.del,.badge.bad,.badge.bag", tile).forEach((b) => b.remove());
     if (s && s.fav) tile.insertAdjacentHTML("beforeend", '<span class="badge fav">♥</span>');
     if (s && s.del) tile.insertAdjacentHTML("beforeend", '<span class="badge del">🗑</span>');
+    else if (s && s.baddate) tile.insertAdjacentHTML("beforeend", '<span class="badge bad">🕓?</span>');
     if (Bag.has(r.h)) tile.insertAdjacentHTML("beforeend", '<span class="badge bag">👜</span>');
   },
 
@@ -2031,12 +2035,14 @@ const UI = {
     $("#v-fav").classList.toggle("on", s.fav);
     this.drawBagButton();
     $("#v-del").classList.toggle("on", s.del);
+    $("#v-baddate").classList.toggle("on", s.baddate);
     $("#v-info").innerHTML =
       '<div class="when">' + esc(d || "Date unknown") + ' <span class="muted">(' + esc(src) + ")</span></div>" +
       '<div class="muted path">' + esc(r.p) + "</div>" +
       '<div class="muted">' + esc([r.dev, r.k === "video" ? "video" : "", Math.round(r.s / 1024) + " KB"].filter(Boolean).join(" · ")) + "</div>" +
       (s.place ? '<div>📍 ' + esc(s.place.place) + (s.place.lat != null ? ' <span class="muted">(' + s.place.lat + ", " + s.place.lon + ")</span>" : "") + "</div>" : "") +
       (s.del ? '<div>🗑 <span class="muted">marked to delete (a request only)</span></div>' : "") +
+      (s.baddate ? '<div>🕓? <span class="muted">date looks wrong (set the right one under Details)</span></div>' : "") +
       '<div class="chips">' + People.namesIn(r.h).map((n) => '<span class="chip person" title="Face found">👤 ' + esc(n) + "</span>").join("") +
       People.handIn(r.h).map((n) => '<span class="chip person hand" title="Tagged by hand, no face">👤 ' + esc(n) +
         ' <button data-unperson="' + esc(n) + '" aria-label="remove">×</button></span>').join("") +
@@ -2059,6 +2065,8 @@ const UI = {
   label(op, fields) {
     const r = this.list[this.at];
     Labels.add(r, op, fields);
+    // A date set by hand answers "date looks wrong".
+    if (op === "date" && fields.d && (Labels.get(r.h) || EMPTY_LABELS).baddate) Labels.add(r, "baddate", { on: false });
     this.drawInfo();
     this.refreshTile(r);
     if (op === "del") {
@@ -3582,6 +3590,10 @@ function wire() {
   $("#v-infobtn").onclick = () => UI.info();
   $("#v-search").onclick = () => UI.searchFrom();
   $("#v-download").onclick = () => UI.download();
+  $("#v-baddate").onclick = () => {
+    const s = Labels.get(UI.list[UI.at].h);
+    UI.label("baddate", { on: !(s && s.baddate) });
+  };
   $("#v-del").onclick = () => {
     const s = Labels.get(UI.list[UI.at].h);
     UI.label("del", { on: !(s && s.del) });
