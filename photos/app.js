@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "67";
+const APP_JS_VERSION = "68";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -373,6 +373,12 @@ const NO_ALBUM = "(no album)";
 const EMPTY_LABELS = Object.freeze({ fav: false, del: false, baddate: false, tags: new Set(), albums: new Set(), people: new Set(), spots: new Map(), faces: new Map(), date: "", place: null, move: "", dup: "" });
 
 // The bag: photos picked for one batch change, kept on this phone only.
+// Bag buttons for a flag: [text to set, text to clear, word for the toast].
+const BAG_FLAGS = {
+  fav: ["♥ Like all", "♡ Unlike all", "liked"],
+  baddate: ["🕓? Date wrong on all", "🕓 Clear date wrong on all", "flagged date wrong on"],
+};
+
 const Bag = {
   hashes: [],
   load() {
@@ -1825,7 +1831,12 @@ const UI = {
     $("#bag-count").textContent = rows.length
       ? rows.length + (rows.length === 1 ? " photo" : " photos") + (hid ? " (and " + marked + ", hidden; Empty bag drops them)" : "")
       : hid ? "Nothing to show: the " + marked + " are hidden. Empty bag drops them." : "The bag is empty.";
-    $$(".bag-actions [data-batch], #bag-del, #bag-gif").forEach((b) => (b.disabled = !rows.length));
+    $$(".bag-actions [data-batch], [data-flag], #bag-del, #bag-gif").forEach((b) => (b.disabled = !rows.length));
+    // ♥ / 🕓? on all; once every photo has it, the same button takes it off all.
+    $$("[data-flag]").forEach((b) => {
+      const all = rows.length && rows.every((r) => (Labels.get(r.h) || EMPTY_LABELS)[b.dataset.flag]);
+      b.textContent = BAG_FLAGS[b.dataset.flag][all ? 1 : 0];
+    });
     $("#bag-empty").disabled = !Bag.set.size;
     this.bagBadge();
     $("#bag-undo").hidden = !this.undoBatch;
@@ -1869,6 +1880,19 @@ const UI = {
       this.tagOptions();
       this.renderBag();
     };
+  },
+  // ♥ or 🕓? on every photo in the bag (off when all have it). No question
+  // asked: only the photos that change get an event, and Undo reverses them.
+  batchFlag(op) {
+    const rows = Bag.rows();
+    const has = (r) => !!(Labels.get(r.h) || EMPTY_LABELS)[op];
+    const on = !rows.every(has);
+    const change = rows.filter((r) => has(r) !== on);
+    Labels.addMany(change, op, { on });
+    const what = (on ? "" : "un") + BAG_FLAGS[op][2] + " " + change.length;
+    this.undoBatch = change.length ? { op, fields: { on: !on }, rows: change, what } : null;
+    this.toast(what + " photos");
+    this.renderBag();
   },
   // 🗑 on every photo in the bag: a label only, nothing is deleted. They leave
   // the bag view (and everything but Search with the box ticked); Undo brings them back.
@@ -3581,6 +3605,7 @@ function wire() {
   $$("[data-batch]").forEach((b) => (b.onclick = () => UI.batch(b.dataset.batch, b.dataset.on === "1")));
   $("#bag-undo").onclick = () => UI.undoLast();
   $("#bag-del").onclick = () => UI.batchDel();
+  $$("[data-flag]").forEach((b) => (b.onclick = () => UI.batchFlag(b.dataset.flag)));
   $("#bag-gif").onclick = () => Gif.sheet();
   $("#bag-empty").onclick = () => {
     const b = $("#bag-empty");
