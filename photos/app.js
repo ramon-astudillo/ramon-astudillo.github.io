@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "66";
+const APP_JS_VERSION = "67";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -675,26 +675,27 @@ function dateOf(row) {
 
 // The search fields beyond dates and place, added one at a time ("+ Add
 // filter"). key = the filter's name in the search; multi: can be added more
-// than once (all must hold); text: typed; flag: no value.
+// than once (all must hold); text: typed; flag: no value; neg: the row's ≠
+// button flips it to "not" (photos that match it are left out).
 const FIELDS = [
-  { key: "lab", name: "Album" },
-  { key: "tags", name: "Tag", multi: true },
+  { key: "lab", name: "Album", neg: true },
+  { key: "tags", name: "Tag", neg: true, multi: true },
   // Named in the People task (several: all of them in the photo).
-  { key: "people", name: "Person", multi: true },
-  { key: "label", name: "Label" },
-  { key: "album", name: "Folder" },
+  { key: "people", name: "Person", neg: true, multi: true },
+  { key: "label", name: "Label", neg: true },
+  { key: "album", name: "Folder", neg: true },
   { key: "kind", name: "Type" },
-  { key: "ev", name: "Date evidence" },
+  { key: "ev", name: "Date evidence", neg: true },
   { key: "undated", name: "Date unknown", flag: true },
-  { key: "pat", name: "Name pattern" },
-  { key: "dev", name: "Device" },
-  { key: "regex", name: "File name", text: "Regex, e.g. ^/Pictures/2014/0[78]" },
+  { key: "pat", name: "Name pattern", neg: true },
+  { key: "dev", name: "Device", neg: true },
+  { key: "regex", name: "File name", neg: true, text: "Regex, e.g. ^/Pictures/2014/0[78]" },
   // Similar to a photo: "<hash>:<band>", set from a photo (Search from this photo).
   { key: "sim", name: "Similar to", photo: true },
   // The same day in any year (from a photo: "this day every year").
   { key: "md", name: "Day of the year", text: "MM-DD, e.g. 09-13" },
   // From the face boxes: how big the largest face is (see People.faceSize).
-  { key: "fg", name: "Faces" },
+  { key: "fg", name: "Faces", neg: true },
   // Semantic (CLIP, offered once the vectors are on the phone): a ready-made
   // concept, or words typed and encoded on the phone. Results best match first.
   { key: "con", name: "Shows", clip: true },
@@ -750,7 +751,8 @@ const Search = {
       sort: $("#sort").value, random: $("#random").checked, variety: $("#variety").value };
     this.extra.forEach((x) => {
       const fd = FIELD.get(x.key);
-      if (fd.multi) (f[x.key] = f[x.key] || []).push(x.value);
+      if (x.not) (f.not = f.not || []).push([x.key, x.value]);
+      else if (fd.multi) (f[x.key] = f[x.key] || []).push(x.value);
       else f[x.key] = fd.flag ? true : x.value;
     });
     // 🗑 photos only show when asked for with Label: 🗑.
@@ -786,10 +788,20 @@ const Search = {
     this.extra.forEach((x, i) => {
       const fd = FIELD.get(x.key);
       const row = document.createElement("div");
-      row.className = "frow";
-      row.innerHTML = '<span class="fname">' + esc(fd.name) + "</span>";
+      row.className = "frow" + (x.not ? " not" : "");
+      row.innerHTML = '<span class="fname">' + (x.not ? "not " : "") + esc(fd.name) + "</span>";
       if (fd.flag) row.insertAdjacentHTML("beforeend", '<span style="flex:1">Yes</span>');
       else row.appendChild(this.valueControl(fd, x.value, (v) => { x.value = v; this.run(); }));
+      if (fd.neg) {
+        const neg = document.createElement("button");
+        neg.type = "button";
+        neg.className = "x neg" + (x.not ? " on" : "");
+        neg.textContent = "≠";
+        neg.title = x.not ? "Back to: is" : "Flip to: is not";
+        neg.setAttribute("aria-label", (x.not ? "Back to is " : "Is not ") + fd.name);
+        neg.onclick = () => { x.not = !x.not; this.drawChips(); this.run(); };
+        row.appendChild(neg);
+      }
       const del = document.createElement("button");
       del.type = "button";
       del.className = "x";
@@ -849,6 +861,7 @@ const Search = {
       if (fd.multi) (Array.isArray(v) ? v : []).forEach((t) => this.extra.push({ key: fd.key, value: t }));
       else if (fd.flag ? v === true : v) this.extra.push({ key: fd.key, value: v });
     });
+    (f.not || []).forEach(([key, value]) => FIELD.has(key) && this.extra.push({ key, value, not: true }));
     this.drawChips();
   },
 
@@ -864,6 +877,8 @@ const Search = {
     const people = (f.people || []).map((n) => People.photosOf(n));
     const fsize = f.fg ? People.faceSize() : null;
     // "subject" is not a band: it is ranked by meaning (Clip.query).
+    const nots = (f.not || []).map(([k, v]) => new Set(this.match({ from: "", to: "", place: "", showdel: true,
+      [k]: FIELD.get(k).multi ? [v] : v }).map((r) => r.h)));
     const sims = [].concat(f.sim || []).filter((v) => v.split(":")[1] !== "subject")
       .map((v) => Sim.band(Index.byHash.get(v.split(":")[0]), v.split(":")[1] || "moment"));
     return Index.rows.filter((r) => {
@@ -912,6 +927,7 @@ const Search = {
       // Marked to delete: hidden everywhere unless the box is ticked.
       if (s && s.del && !f.showdel) return false;
       if (re && !re.test(r.p)) return false;
+      if (nots.some((set) => set.has(r.h))) return false;
       return true;
     });
   },
