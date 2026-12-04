@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="69">
+<html lang="en" data-v="70">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -293,6 +293,15 @@
   .dt-row select { width: auto; flex: none; }
   .dt-row label.check { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
   .dt-row label.check input { width: auto; margin: 0; }
+  /* Events task: a card per event, four photos and its dates. */
+  .ev-list { display: grid; gap: 8px; margin: 10px 0; }
+  .ev-card { display: grid; gap: 6px; text-align: left; padding: 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--fg); width: 100%; }
+  .ev-thumbs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; }
+  .ev-thumbs .tile { aspect-ratio: 1; }
+  .ev-thumbs img { width: 100%; height: 100%; object-fit: cover; }
+  .ev-text { display: grid; gap: 2px; }
+  #events-body label.check { display: flex; align-items: center; gap: 6px; }
+  #events-body label.check input { width: auto; margin: 0; }
   .pp-head select { width: auto; flex: 0 1 auto; padding: 7px 8px; }
   .pp-head button { padding: 7px 10px; }
   .pp-card > p { margin: 0 0 6px; }
@@ -368,7 +377,7 @@
         <select id="sort" aria-label="Order"><option value="old">Oldest</option><option value="new">Newest</option></select>
         <label class="check"><input type="checkbox" id="random"> Random</label>
         <select id="variety" aria-label="Variety" title="Random results with no two photos alike" hidden>
-          <option value="">Any</option><option value="copy">No copies</option><option value="moment">One per moment</option></select>
+          <option value="">Any</option><option value="copy">No copies</option><option value="moment">One per moment</option><option value="event">One per event</option></select>
         <select id="pagesize" aria-label="Photos at a time"><option>1</option><option>2</option><option>3</option><option>6</option><option>10</option><option>12</option><option>20</option><option>30</option><option>60</option><option>120</option><option>240</option><option>480</option></select>
         <span class="spacer"></span><button id="resample" hidden>New sample</button></div>
       <div class="selbar" id="sel-grid" hidden></div>
@@ -408,6 +417,10 @@
 
     <section id="view-review" class="view" hidden>
       <div id="review-body"></div>
+    </section>
+
+    <section id="view-events" class="view" hidden>
+      <div id="events-body"></div>
     </section>
 
     <section id="view-dates" class="view" hidden>
