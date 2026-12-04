@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "71";
+const APP_JS_VERSION = "72";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -197,99 +197,21 @@ const Sim = {
   },
 };
 
-// -- events: the photo days cut into chunks of time and content ------------------
+// -- events: a label given by hand (like an album), to one photo or the whole bag ---
 //
-// Days with photos, in order, are chained into one event while the gap is at most
-// EV_GAP days without photos and the day looks like the event so far: the cosine
-// of the day's mean CLIP vector against the event's (a running mean leaning to the
-// latest days) is at least EV_SIM. Without CLIP vectors only the gap counts.
-// Measured on the library (2026-12-04, pomot e41b7f): 0.70 keeps New York 2012,
-// Asturias 2013 and the two wedding weekends whole; 0.75 cut Asturias in three.
-// Photos dated only to a month or year, or undated, are in no event. Built on the
-// phone, so it follows every hand date; rebuilt when the labels change.
-const EV_GAP = 2, EV_SIM = 0.70;
+// D22 first tried cutting the photo days into events automatically (time gaps +
+// CLIP); the user found it did not work (2026-12-04) and it was removed in v72.
+// An event is now only what a person says: op "event" {event, on}. "One per
+// event" sampling uses these labels; photos in no event each count alone.
 const Events = {
-  built: -1, // Labels.applied when built
-  clip: false, // built with CLIP vectors
-  of: new Map(), // hash -> event id (the event's first day)
-  byId: new Map(), // id -> {id, from, to, rows}
-  list: [],
-
-  get() {
-    if (this.built !== Labels.applied || this.clip !== Clip.ready) this.build();
-    return this;
-  },
-
-  build() {
-    const days = new Map();
-    for (const r of Index.rows) {
-      const s = Labels.get(r.h);
-      if (s && s.del) continue;
-      const d = dateOf(r);
-      if (!d || d.length < 10) continue;
-      const k = d.slice(0, 10);
-      if (!days.has(k)) days.set(k, []);
-      days.get(k).push(r);
-    }
-    const dim = Clip.dim;
-    const mean = (rows) => {
-      if (!Clip.ready) return null;
-      const v = new Float32Array(dim);
-      let n = 0;
-      for (const r of rows) {
-        const i = Clip.rows.get(r.h);
-        if (i === undefined) continue;
-        n++;
-        for (let k = 0, o = i * dim; k < dim; k++) v[k] += Clip.vec[o + k];
-      }
-      return n ? Clip.unit(v) : null;
-    };
-    const dayNo = (k) => Date.UTC(+k.slice(0, 4), +k.slice(5, 7) - 1, +k.slice(8, 10)) / 864e5;
-    this.of = new Map();
-    this.byId = new Map();
-    this.list = [];
-    let cur = null;
-    for (const k of Array.from(days.keys()).sort()) {
-      const rows = days.get(k), c = mean(rows), n = dayNo(k);
-      if (cur && n - cur.last <= EV_GAP + 1) {
-        let sim = 1;
-        if (c && cur.c) { sim = 0; for (let i = 0; i < dim; i++) sim += c[i] * cur.c[i]; }
-        if (sim >= EV_SIM) {
-          cur.rows.push(...rows);
-          cur.last = n;
-          cur.to = k;
-          if (c) {
-            if (!cur.c) cur.c = c;
-            else { for (let i = 0; i < dim; i++) cur.c[i] = 0.6 * cur.c[i] + 0.4 * c[i]; Clip.unit(cur.c); }
-          }
-          continue;
-        }
-      }
-      cur = { id: k, from: k, to: k, last: n, c, rows: rows.slice() };
-      this.list.push(cur);
-    }
-    for (const e of this.list) {
-      delete e.c;
-      this.byId.set(e.id, e);
-      for (const r of e.rows) this.of.set(r.h, e.id);
-    }
-    this.built = Labels.applied;
-    this.clip = Clip.ready;
-  },
-
-  name(e) {
-    return (e.from === e.to ? e.from : e.from + " – " + e.to) + " (" + e.rows.length.toLocaleString() + (e.rows.length === 1 ? " photo)" : " photos)");
-  },
-
-  // Up to n of rows, in random order, at most one per event (photos in no event each count alone).
   varied(rows, n) {
-    this.get();
     const out = [], used = new Set();
     for (const r of sample(rows, rows.length)) {
       if (out.length >= n) break;
-      const id = this.of.get(r.h);
-      if (id && used.has(id)) continue;
-      if (id) used.add(id);
+      const s = Labels.get(r.h);
+      const evs = s ? Array.from(s.events) : [];
+      if (evs.some((e) => used.has(e))) continue;
+      evs.forEach((e) => used.add(e));
       out.push(r);
     }
     return out;
@@ -310,7 +232,12 @@ function varied(rows, n, variety) {
 // with the file; typed text is encoded on the phone by the text half of the same
 // model (transformers.js), downloaded once and kept by the browser.
 // Photos marked to delete and duplicate copies have no vector (Pluto leaves them out).
-const CLIP_TOP = 500; // a semantic search shows this many best matches at most
+// How close by meaning, set on the results: the top p% of all photos with a vector
+// against the query (a percentile of the whole library, so other filters do not move it).
+const CLOSENESS = [["0.05", "Closest 0.05%"], ["0.1", "Closest 0.1%"], ["0.25", "Closest 0.25%"], ["0.5", "Closest 0.5%"],
+  ["1", "Closest 1%"], ["2", "Closest 2%"], ["5", "Closest 5%"], ["10", "Closest 10%"], ["25", "Closest 25%"]];
+// Around a day (Search from this photo, and beside the dates): ± days.
+const AROUND = [[0, "same day"], [1, "1 day"], [3, "3 days"], [7, "1 week"], [14, "2 weeks"], [30, "1 month"], [90, "3 months"], [365, "1 year"]];
 const CLIP_NEAR = 200; // "same subject": this many nearest photos
 const Clip = {
   ready: false,
@@ -475,7 +402,7 @@ const Clip = {
 const NO_ALBUM = "(no album)";
 
 // The labels of a photo nobody has labelled.
-const EMPTY_LABELS = Object.freeze({ fav: false, del: false, baddate: false, dateTo: "", approx: false, tags: new Set(), albums: new Set(), people: new Set(), spots: new Map(), faces: new Map(), date: "", place: null, move: "", dup: "" });
+const EMPTY_LABELS = Object.freeze({ fav: false, del: false, baddate: false, dateTo: "", approx: false, tags: new Set(), albums: new Set(), events: new Set(), people: new Set(), spots: new Map(), faces: new Map(), date: "", place: null, move: "", dup: "" });
 
 // The bag: photos picked for one batch change, kept on this phone only.
 // Bag buttons for a flag: [text to set, text to clear, word for the toast].
@@ -678,7 +605,7 @@ const Labels = {
     }
     let s = this.state.get(e.h);
     if (!s) {
-      s = { fav: false, del: false, baddate: false, dateTo: "", approx: false, tags: new Set(), albums: new Set(), people: new Set(), spots: new Map(), faces: new Map(), date: "", place: null, move: "", dup: "", last: null };
+      s = { fav: false, del: false, baddate: false, dateTo: "", approx: false, tags: new Set(), albums: new Set(), events: new Set(), people: new Set(), spots: new Map(), faces: new Map(), date: "", place: null, move: "", dup: "", last: null };
       this.state.set(e.h, s);
     }
     if (e.op === "fav") s.fav = !!e.on;
@@ -688,6 +615,7 @@ const Labels = {
     else if (e.op === "tag") e.on ? s.tags.add(e.tag) : s.tags.delete(e.tag);
     // An album is a tag of its own kind: same rules, kept apart from tags.
     else if (e.op === "album") e.on ? s.albums.add(e.album) : s.albums.delete(e.album);
+    else if (e.op === "event") e.on ? s.events.add(e.event) : s.events.delete(e.event);
     // A person in the photo, tagged by hand: the whole photo, no face box. Kept
     // apart from the names given to face groups (People), which say which face.
     // x, y (0-1, from the top left): where the person is, when tapped on the photo.
@@ -725,6 +653,16 @@ const Labels = {
     const n = new Set();
     for (const s of this.state.values()) for (const t of s.albums) n.add(t);
     return Array.from(n).sort();
+  },
+
+  // Events by photo count, most first: [[name, count]].
+  allEvents() {
+    const n = new Map();
+    for (const s of this.state.values()) {
+      if (s.del) continue;
+      for (const t of s.events) n.set(t, (n.get(t) || 0) + 1);
+    }
+    return Array.from(n).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   },
 
   allPlaces() {
@@ -817,8 +755,8 @@ const FIELDS = [
   { key: "sim", name: "Similar to", photo: true },
   // The same day in any year (from a photo: "this day every year").
   { key: "md", name: "Day of the year", text: "MM-DD, e.g. 09-13" },
-  // An event (Events): its first day, set from a photo or from Label → Events.
-  { key: "event", name: "Event", neg: true, photo: true },
+  // An event given by hand (Details, or the bag).
+  { key: "event", name: "Event", neg: true },
   // From the face boxes: how big the largest face is (see People.faceSize).
   { key: "fg", name: "Faces", neg: true },
   // Semantic (CLIP, offered once the vectors are on the phone): a ready-made
@@ -853,10 +791,7 @@ const Search = {
         .concat(Clip.ready ? [[h + ":subject", (r ? r.name : h.slice(0, 8)) + " · same subject (by meaning)"]] : []);
     });
     if (key === "con") return Clip.concepts.map((c) => [c.text, c.text]);
-    if (key === "event") return this.extra.filter((x) => x.key === "event").map((x) => {
-      const e = Events.get().byId.get(x.value);
-      return [x.value, e ? Events.name(e) : x.value + " (gone: dates changed)"];
-    });
+    if (key === "event") return Labels.allEvents().map(([v, n]) => [v, v + " (" + n.toLocaleString() + ")"]);
     if (key === "fg") {
       const n = { close: 0, fore: 0, any: 0 };
       for (const v of People.faceSize().values()) { n.any++; if (v >= FACE_FORE) n.fore++; if (v >= FACE_CLOSE) n.close++; }
@@ -877,7 +812,8 @@ const Search = {
     if (from) form.from.value = from;
     if (to) form.to.value = to;
     const f = { from: from || "", to: to || "", place: form.place.value.trim(),
-      sort: $("#sort").value, random: $("#random").checked, variety: $("#variety").value };
+      sort: $("#sort").value, random: $("#random").checked, variety: $("#variety").value, close: $("#closeness").value || "1" };
+    if (this.around) f.around = this.around.day + ":" + this.around.days;
     this.extra.forEach((x) => {
       const fd = FIELD.get(x.key);
       if (x.not) (f.not = f.not || []).push([x.key, x.value]);
@@ -949,6 +885,28 @@ const Search = {
     this.drawClear();
   },
 
+  // Around a day: From/To are day ± days; the ± list beside the dates changes it.
+  around: null, // {day, days}
+  setAround(day, days) {
+    const form = $("#filters");
+    this.around = day ? { day, days } : null;
+    if (day) {
+      const t = Date.UTC(+day.slice(0, 4), +day.slice(5, 7) - 1, +day.slice(8, 10));
+      const iso = (ms) => new Date(ms).toISOString().slice(0, 10);
+      form.from.value = iso(t - days * 864e5);
+      form.to.value = iso(t + days * 864e5);
+    }
+    this.drawAround();
+  },
+  drawAround() {
+    const el = $("#around");
+    el.hidden = !this.around;
+    if (!this.around) return (el.innerHTML = "");
+    el.innerHTML = '<span class="muted">Dates are</span> ' + esc(this.around.day) + ' ± <select aria-label="How far around">' +
+      AROUND.map(([n, tx]) => '<option value="' + n + '"' + (n === this.around.days ? " selected" : "") + ">" + tx + "</option>").join("") + "</select>";
+    $("select", el).onchange = (ev) => { this.setAround(this.around.day, parseInt(ev.target.value, 10)); this.drawClear(); this.run(); };
+  },
+
   // ✕ beside the dates when one is set; "Clear search" when anything is.
   drawClear() {
     const form = $("#filters");
@@ -982,6 +940,10 @@ const Search = {
       f.random = true;
     }
     $("#sort").value = f.sort === "new" ? "new" : "old";
+    $("#closeness").value = CLOSENESS.some(([v]) => v === f.close) ? f.close : "1";
+    const [ad, an] = (f.around || "").split(":");
+    this.around = ad ? { day: ad, days: parseInt(an, 10) || 0 } : null;
+    this.drawAround();
     $("#random").checked = !!f.random;
     if (f.tag && !f.tags) f.tags = [f.tag];
     this.extra = [];
@@ -1005,7 +967,6 @@ const Search = {
     const place = f.place.toLowerCase();
     const people = (f.people || []).map((n) => People.photosOf(n));
     const fsize = f.fg ? People.faceSize() : null;
-    const evOf = f.event ? Events.get().of : null;
     // "subject" is not a band: it is ranked by meaning (Clip.query).
     const nots = (f.not || []).map(([k, v]) => new Set(this.match({ from: "", to: "", place: "", showdel: true,
       [k]: FIELD.get(k).multi ? [v] : v }).map((r) => r.h)));
@@ -1015,7 +976,7 @@ const Search = {
       const s = Labels.get(r.h);
       const d = dateOf(r);
       if (f.md && (d || "").slice(5, 10) !== f.md) return false;
-      if (evOf && evOf.get(r.h) !== f.event) return false;
+      if (f.event && !(s && s.events.has(f.event))) return false;
       if (f.fg) {
         const v = fsize.get(r.h) || 0;
         if (f.fg === "none" ? v > 0 : v < ({ close: FACE_CLOSE, fore: FACE_FORE }[f.fg] || 1e-9)) return false;
@@ -1047,7 +1008,7 @@ const Search = {
       }
       if (place && !(s && s.place && s.place.place.toLowerCase().includes(place))) return false;
       if (f.label) {
-        if (f.label === "none" && s && (s.fav || s.del || s.baddate || s.tags.size || s.albums.size || s.people.size || s.date || s.place || s.move)) return false;
+        if (f.label === "none" && s && (s.fav || s.del || s.baddate || s.tags.size || s.albums.size || s.events.size || s.people.size || s.date || s.place || s.move)) return false;
         if (f.label === "albumed" && !(s && s.albums.size)) return false;
         if (f.label === "fav" && !(s && s.fav)) return false;
         if (f.label === "del" && !(s && s.del)) return false;
@@ -1103,11 +1064,15 @@ const Search = {
       UI.grid([]);
       return;
     }
-    // Best match first, the CLIP_TOP best (photos without a vector drop out).
+    // Best match first, the photos in the closest p% of the library (photos without a vector drop out).
+    $("#closeness").hidden = !qv;
     if (qv) {
       const sc = Clip.scores(qv);
+      const pct = parseFloat(f.close || "1");
+      const sorted = Float32Array.from(sc).sort();
+      const cutAt = sorted[Math.max(0, Math.min(sorted.length - 1, Math.floor(sorted.length * (1 - pct / 100))))];
       found = found.filter((r) => Clip.rows.has(r.h)).map((r) => [r, sc[Clip.rows.get(r.h)]])
-        .sort((a, b) => b[1] - a[1]).slice(0, CLIP_TOP).map(([r]) => r);
+        .filter(([, v]) => v >= cutAt).sort((a, b) => b[1] - a[1]).map(([r]) => r);
       f.sort = "score";
     }
     this.found = found;
@@ -1739,7 +1704,7 @@ const UI = {
     this.current = view;
     $$(".view").forEach((v) => (v.hidden = v.id !== "view-" + view));
     // A task (Duplicates) is part of Label.
-    const tab = view === "review" || view === "faces" || view === "dates" || view === "events" ? "label" : view;
+    const tab = view === "review" || view === "faces" || view === "dates" ? "label" : view;
     $$("nav button").forEach((b) => b.classList.toggle("on", b.dataset.view === tab));
     lsSet("photos_view", view);
     // The bag is for Search: its button shows there and on the bag itself.
@@ -1752,7 +1717,6 @@ const UI = {
     if (view === "review") Review.render();
     if (view === "faces") People.render();
     if (view === "dates") Dates.render();
-    if (view === "events") EventTask.render();
     if (view === "stats") Stats.render();
   },
 
@@ -1770,7 +1734,6 @@ const UI = {
     const open = Review.openCount();
     const peopleOpen = People.openCount();
     const datesOpen = Dates.queue().length;
-    const evOpen = EventTask.queue().length;
     $("#label-body").innerHTML = '<div class="sgroup"><h3>Annotation tasks</h3><div class="scard">' +
       '<button class="srow" data-task="review"><span class="k">Duplicates<small>Photos the machine thinks are copies of each other: ' +
       "keep one, mark the rest.</small></span><span class=\"v\">" +
@@ -1781,9 +1744,6 @@ const UI = {
       '<button class="srow" data-task="dates"><span class="k">Dates<small>Photos marked 🕓? (date looks wrong): give what you know, ' +
       "a year, a month, a range or “about”.</small></span><span class=\"v\">" +
       (datesOpen ? '<span class="count">' + datesOpen.toLocaleString() + "</span>" : "done") + "</span></button>" +
-      '<button class="srow" data-task="events"><span class="k">Events<small>Photos cut into chunks of time that look alike ' +
-      "(trips, parties): open one, put it all in an album.</small></span><span class=\"v\">" +
-      (evOpen ? '<span class="count">' + evOpen.toLocaleString() + "</span>" : "done") + "</span></button>" +
       "</div></div>";
     $$("[data-task]", $("#label-body")).forEach((b) => (b.onclick = () => this.show(b.dataset.task)));
   },
@@ -1982,12 +1942,15 @@ const UI = {
   // A tag or album added to (on) or removed from (off) every photo in the bag.
   batch(op, on) {
     const rows = Bag.rows();
-    const noun = op === "tag" ? "tag" : "album";
+    const K = {
+      tag: { set: "tags", add: "Tag all ", dl: "dl-tags", ph: "e.g. beach, family" },
+      album: { set: "albums", add: "Add all to an album: ", dl: "dl-albums", ph: "e.g. Lisbon 2024" },
+      event: { set: "events", add: "Add all to an event: ", dl: "dl-events", ph: "e.g. Rio New Year 2006" },
+    }[op];
+    const noun = op;
     const sheet = $("#sheet");
-    sheet.innerHTML = '<form><h3>' + esc((on ? (op === "tag" ? "Tag all " : "Add all to an album: ") : "Remove " + noun + " from all ") +
-      rows.length + " photos") + "</h3>" +
-      '<input name="v" list="' + (op === "tag" ? "dl-tags" : "dl-albums") + '" placeholder="' +
-      (op === "tag" ? "e.g. beach, family" : "e.g. Lisbon 2024") + '" autocomplete="off">' +
+    sheet.innerHTML = '<form><h3>' + esc((on ? K.add : "Remove " + noun + " from all ") + rows.length + " photos") + "</h3>" +
+      '<input name="v" list="' + K.dl + '" placeholder="' + K.ph + '" autocomplete="off">' +
       '<p class="muted small">One label change per photo; “Undo” in the bag reverses it.</p>' +
       '<div class="row"><button type="submit" class="primary">' + (on ? "Add" : "Remove") + "</button>" +
       '<button type="button" data-cancel>Cancel</button></div></form>';
@@ -2003,11 +1966,11 @@ const UI = {
       if (op === "tag") v = v.toLowerCase();
       const has = (r) => {
         const s = Labels.get(r.h);
-        return !!(s && (op === "tag" ? s.tags : s.albums).has(v));
+        return !!(s && s[K.set].has(v));
       };
       // Only photos whose label changes get an event (and an undo).
       const change = rows.filter((r) => has(r) !== on);
-      const fields = op === "tag" ? { tag: v, on } : { album: v, on };
+      const fields = { [op]: v, on };
       Labels.addMany(change, op, fields);
       sheet.hidden = true;
       const what = (on ? "added " : "removed ") + noun + " “" + v + "” " + (on ? "to " : "from ") + change.length;
@@ -2224,11 +2187,14 @@ const UI = {
         ' <button data-unperson="' + esc(n) + '" aria-label="remove">×</button></span>').join("") +
       Array.from(s.albums).sort().map((t) =>
         '<span class="chip album">📒 ' + esc(t) + ' <button data-unalbum="' + esc(t) + '" aria-label="remove">×</button></span>').join("") +
+      Array.from(s.events).sort().map((t) =>
+        '<span class="chip event">🎉 ' + esc(t) + ' <button data-unevent="' + esc(t) + '" aria-label="remove">×</button></span>').join("") +
       Array.from(s.tags).sort().map((t) =>
         '<span class="chip">' + esc(t) + ' <button data-untag="' + esc(t) + '" aria-label="remove">×</button></span>').join("") + "</div>" +
       (s.last ? '<div class="muted small">Last change: ' + esc(s.last.by) + ", " + esc(new Date(s.last.t).toLocaleString()) + "</div>" : "");
     $$("[data-untag]").forEach((b) => (b.onclick = () => this.label("tag", { tag: b.dataset.untag, on: false })));
     $$("[data-unalbum]").forEach((b) => (b.onclick = () => this.label("album", { album: b.dataset.unalbum, on: false })));
+    $$("[data-unevent]").forEach((b) => (b.onclick = () => this.label("event", { event: b.dataset.unevent, on: false })));
     $$("[data-unperson]").forEach((b) => (b.onclick = () => this.unperson(b.dataset.unperson)));
   },
   // Remove a hand tag: the name as shown may be a merge target, so every name
@@ -2264,8 +2230,6 @@ const UI = {
       .map(([k, v]) => [k, (v || "").slice(0, 10)])
       .filter(([, v]) => v && v !== (d || "").slice(0, 10));
     const sheet = $("#sheet");
-    // The event (Events) this photo is in: all its photos are one tap away.
-    const evId = Events.get().of.get(r.h), evOne = evId && Events.byId.get(evId);
     // What can be changed, each with its button; the evidence and file details below.
     const ed = (k, v, btn) => "<span>" + esc(k) + "</span><span>" + v + "</span>" + (btn || "<span></span>");
     const btn = (kind, text) => '<button type="button" data-edit="' + kind + '">' + text + "</button>";
@@ -2286,6 +2250,7 @@ const UI = {
       ed("Place", s.place ? esc(s.place.place) : none, btn("place", s.place ? "Edit" : "Add")) +
       ed("Tags", s.tags.size ? chips(Array.from(s.tags).sort(), "", "data-i-untag") : none, btn("tag", "+ Add")) +
       ed("Albums", s.albums.size ? chips(Array.from(s.albums).sort(), "album", "data-i-unalbum") : none, btn("album", "+ Add")) +
+      ed("Events", s.events.size ? chips(Array.from(s.events).sort(), "event", "data-i-unevent") : none, btn("event", "+ Add")) +
       ed("People", faced.length || hand.length ? '<span class="chips">' +
         faced.map((n) => '<span class="chip person" title="Face found">' + esc(n) + "</span>").join("") +
         hand.map((n) => '<span class="chip person hand" title="Tagged by hand, no face">' + esc(n) +
@@ -2293,9 +2258,7 @@ const UI = {
         btn("person", "+ Add")) +
       "</div>" +
       (hand.length ? '<p class="muted small">Dashed: tagged by hand, the whole photo (no face picked out). Solid: a face named in Label → People.</p>' : "") +
-      "<h4>Date</h4><dl>" + row("Shown", esc(dateText(s) || d || "unknown") + (s.date ? " (set by hand)" : "")) +
-      row("Event", evOne ? esc(Events.name(evOne)) + ' <button type="button" data-event="' + esc(evOne.id) + '">Show all</button>'
-        : '<span class="muted">none (only photos dated to the day are in one)</span>') + "</dl>" +
+      "<h4>Date</h4><dl>" + row("Shown", esc(dateText(s) || d || "unknown") + (s.date ? " (set by hand)" : "")) + "</dl>" +
       '<div class="why">' + dateWhy(r, s).map((x) => "<p>" + esc(x) + "</p>").join("") + "</div>" +
       "<h4>Evidence</h4><dl>" +
       row("Folder", esc(r.folder)) +
@@ -2329,13 +2292,6 @@ const UI = {
     const f = $("form", sheet);
     f.onsubmit = (ev) => { ev.preventDefault(); sheet.hidden = true; };
     $("[data-dl]", f).onclick = () => this.download();
-    if ($("[data-event]", f)) $("[data-event]", f).onclick = () => {
-      sheet.hidden = true;
-      // As Search from this photo: back returns to this photo.
-      this.photoReturn = { list: this.list, at: this.at };
-      this.closeNow();
-      EventTask.open(evId);
-    };
     Thumbs.want($("#ph-fig img", f), r, "w640h480");
     // + Person here: the next tap on the photo places the person (a dashed ring), then the name.
     $("#ph-add", f).onclick = () => {
@@ -2360,6 +2316,7 @@ const UI = {
     $$("[data-edit]", f).forEach((b) => (b.onclick = () => this.ask(b.dataset.edit, () => this.info())));
     $$("[data-i-untag]", f).forEach((b) => (b.onclick = () => { this.label("tag", { tag: b.dataset.iUntag, on: false }); this.info(); }));
     $$("[data-i-unalbum]", f).forEach((b) => (b.onclick = () => { this.label("album", { album: b.dataset.iUnalbum, on: false }); this.info(); }));
+    $$("[data-i-unevent]", f).forEach((b) => (b.onclick = () => { this.label("event", { event: b.dataset.iUnevent, on: false }); this.info(); }));
     $$("[data-i-unperson]", f).forEach((b) => (b.onclick = () => { this.unperson(b.dataset.iUnperson); this.info(); }));
     $$("[data-fix]", f).forEach((b) => (b.onclick = () => {
       this.label("date", { d: b.dataset.fix });
@@ -2375,7 +2332,7 @@ const UI = {
     const d = (dateOf(r) || "").slice(0, 10);
     const people = Array.from(new Set(People.namesIn(r.h).concat(People.handIn(r.h)))).sort((a, b) => a.localeCompare(b));
     let from = "", to = "", what = "";
-    const evId = Events.get().of.get(r.h), ev = evId && Events.byId.get(evId);
+    const handEv = Array.from((Labels.get(r.h) || EMPTY_LABELS).events).sort();
     if (d.length === 10) { from = to = d; what = "This day, " + d; }
     else if (d.length === 7) {
       from = d + "-01"; to = d + "-" + String(new Date(+d.slice(0, 4), +d.slice(5, 7), 0).getDate()).padStart(2, "0"); what = "This month, " + d;
@@ -2384,18 +2341,21 @@ const UI = {
     sheet.innerHTML = '<form class="info"><h3>Search from this photo</h3><div class="sf-opts">' +
       (what ? '<label><input type="radio" name="day" value="day" checked> ' + esc(what) + "</label>" +
         (d.length === 10 ? '<label><input type="radio" name="day" value="every"> This day every year, ' + esc(d.slice(5)) + "</label>" : "") +
-        (ev ? '<label><input type="radio" name="day" value="event"> This event, ' + esc(Events.name(ev)) + "</label>" : "") +
+        (d.length === 10 ? '<label class="sf-around"><input type="radio" name="day" value="around"> Around this day, ± ' +
+          '<select name="days">' + AROUND.map(([n, t]) => '<option value="' + n + '"' + (n === 7 ? " selected" : "") + ">" + t + "</option>").join("") +
+          "</select></label>" : "") +
         '<label><input type="radio" name="day" value=""> Any date</label>' : '<p class="muted small">No date known.</p>') +
       people.map((n) => '<label><input type="checkbox" data-person="' + esc(n) + '"> With ' + esc(n) + "</label>").join("") +
-      (people.length ? "" : '<p class="muted small">No people named in this photo.</p>') + "</div>" +
+      (people.length ? "" : '<p class="muted small">No people named in this photo.</p>') +
+      handEv.map((n) => '<label><input type="checkbox" data-hevent="' + esc(n) + '"> In event ' + esc(n) + "</label>").join("") + "</div>" +
       (r.fi >= 0 ? (() => {
         const n = Sim.counts(r);
         return '<h4>Similar to this photo</h4><div class="sf-opts">' +
           '<label><input type="radio" name="sim" value="" checked> No</label>' +
           Object.keys(SIM_BANDS).map((k) => '<label><input type="radio" name="sim" value="' + k + '"> ' +
             SIM_BANDS[k][2][0].toUpperCase() + SIM_BANDS[k][2].slice(1) + ' <span class="muted">(' + n[k].toLocaleString() + ")</span></label>").join("") +
-          (Clip.ready && Clip.photoVec(r.h) ? '<label><input type="radio" name="sim" value="subject"> Same subject, by meaning <span class="muted">(best ' +
-            CLIP_TOP + ")</span></label>" : "") + "</div>";
+          (Clip.ready && Clip.photoVec(r.h) ? '<label><input type="radio" name="sim" value="subject"> Same subject, by meaning ' +
+            '<span class="muted">(how close: set on the results)</span></label>' : "") + "</div>";
       })() : '<p class="muted small">' + (Index.hasFp ? "No fingerprint for this photo (videos have none)." :
         "Similar photos: not yet, the photo list has no fingerprints (after the next nightly run on Pluto).") + "</p>") +
       '<p class="muted small">Replaces the current search.</p>' +
@@ -2403,25 +2363,30 @@ const UI = {
     sheet.hidden = false;
     const f = $("form", sheet);
     $("[data-cancel]", f).onclick = () => (sheet.hidden = true);
-    // Similar photos are usually wanted from any date.
+    // Copies and moments are usually wanted from any date; by meaning, around this day.
     $$("input[name=sim]", f).forEach((b) => (b.onchange = () => {
-      const any = $("input[name=day][value='']", f);
-      if (b.value && any) any.checked = true;
+      const pick = $("input[name=day][value='" + (b.value === "subject" ? "around" : "") + "']", f) || $("input[name=day][value='']", f);
+      if (b.value && pick) pick.checked = true;
     }));
+    if (f.days) f.days.onchange = () => ($("input[name=day][value=around]", f).checked = true);
     f.onsubmit = (ev) => {
       ev.preventDefault();
       const sim = f.sim ? f.sim.value : "";
       const pick = f.day ? f.day.value : "";
       const day = pick === "day", every = pick === "every";
       const who = $$("[data-person]", f).filter((b) => b.checked).map((b) => b.dataset.person);
-      if (!pick && !who.length && !sim) return UI.toast("Pick a date, a person or similar");
+      const evs = $$("[data-hevent]", f).filter((b) => b.checked).length;
+      if (!pick && !who.length && !sim && !evs) return UI.toast("Pick a date, a person, an event or similar");
       const form = $("#filters");
       form.from.value = day ? from : "";
       form.to.value = day ? to : "";
+      if (sim === "subject") $("#closeness").value = $("#closeness").value || "1";
       form.place.value = "";
       Search.extra = who.map((n) => ({ key: "people", value: n }));
       if (every) Search.extra.unshift({ key: "md", value: d.slice(5) });
-      if (pick === "event") Search.extra.unshift({ key: "event", value: evId });
+      $$("[data-hevent]", f).filter((b) => b.checked).forEach((b) => Search.extra.push({ key: "event", value: b.dataset.hevent }));
+      if (pick === "around") Search.setAround(d, parseInt(f.days.value, 10));
+      else Search.setAround(null);
       if (sim) Search.extra.unshift({ key: "sim", value: r.h + ":" + sim });
       Search.drawChips();
       sheet.hidden = true;
@@ -2483,6 +2448,12 @@ const UI = {
         html: '<input name="v" list="dl-albums" placeholder="e.g. Lisbon 2024" autocomplete="off">' +
           '<p class="muted small">An album is a label like a tag, kept apart from tags.</p>',
         ok: (f) => f.v && this.label("album", { album: f.v, on: true }),
+      },
+      event: {
+        title: "Add to an event",
+        html: '<input name="v" list="dl-events" placeholder="e.g. Rio New Year 2006" autocomplete="off">' +
+          '<p class="muted small">An event: one occasion (a trip, a party). Search → Event finds it; Random → One per event samples across events.</p>',
+        ok: (f) => f.v && this.label("event", { event: f.v, on: true }),
       },
       date: {
         title: "Date taken",
@@ -2552,6 +2523,7 @@ const UI = {
     const opts = (arr) => arr.map((v) => '<option value="' + esc(v) + '">').join("");
     $("#dl-tags").innerHTML = opts(Labels.allTags());
     $("#dl-albums").innerHTML = opts(Labels.allAlbums());
+    $("#dl-events").innerHTML = opts(Labels.allEvents().map(([v]) => v));
     $("#dl-places").innerHTML = opts(Labels.allPlaces());
     if (!this.folders) {
       this.folders = Array.from(new Set(Index.rows.map((r) => r.folder))).sort();
@@ -2720,7 +2692,7 @@ const UI = {
     const box = $("#settings-body");
     const linked = (a) => (a.isLinked() ? "connected" : "not connected");
     let n = 0;
-    for (const s of Labels.state.values()) if (s.fav || s.del || s.tags.size || s.albums.size || s.people.size || s.date || s.place || s.move) n++;
+    for (const s of Labels.state.values()) if (s.fav || s.del || s.tags.size || s.albums.size || s.events.size || s.people.size || s.date || s.place || s.move) n++;
     const row = (k, v, extra) => '<div class="srow' + (extra || "") + '"><span class="k">' + k + '</span><span class="v">' + v + "</span></div>";
     const group = (title, rows) => '<div class="sgroup"><h3>' + esc(title) + '</h3><div class="scard">' + rows + "</div></div>";
     const saved = Labels.syncError && !Labels.stuck()
@@ -3071,76 +3043,6 @@ const Dates = {
       this.render();
       Review.badge();
     };
-  },
-};
-
-// -- the Events task: big chunks not yet in an album -------------------------------
-//
-// Events of at least EV_TASK_MIN photos where fewer than half the photos are in an
-// album, newest first. Opening one searches for it (the Event filter, in time order),
-// where the photos can be selected or bagged and put in an album at once.
-const EV_TASK_MIN = 20, EV_PAGE = 15;
-const EventTask = {
-  shown: EV_PAGE,
-  all: false, // also the events already mostly in an album
-
-  albumed(e) {
-    let n = 0;
-    for (const r of e.rows) { const s = Labels.get(r.h); if (s && s.albums.size) n++; }
-    return n / e.rows.length;
-  },
-  queue() {
-    return Events.get().list.filter((e) => e.rows.length >= EV_TASK_MIN && (this.all || this.albumed(e) < 0.5)).reverse();
-  },
-
-  render() {
-    const q = this.queue();
-    const body = $("#events-body");
-    const top = (e) => {
-      // The albums and folders most of it is in, as a hint of what it was.
-      const c = new Map();
-      for (const r of e.rows) {
-        const s = Labels.get(r.h);
-        const keys = s && s.albums.size ? Array.from(s.albums).map((a) => "📁 " + a) : [r.folder];
-        for (const k of keys) c.set(k, (c.get(k) || 0) + 1);
-      }
-      return Array.from(c).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([k]) => k).join(", ");
-    };
-    let html = '<button class="rv-back" id="ev-back">‹ Tasks</button><h2 style="margin:0 0 8px">Events</h2>' +
-      '<p class="muted small">Days with photos, chained while the gap is at most ' + EV_GAP + " days" +
-      (Clip.ready ? " and the photos look alike (by meaning)" : " (by date only: the photo vectors are not on this phone yet)") +
-      ". Events of " + EV_TASK_MIN + " photos or more" + (this.all ? "" : " not yet mostly in an album") + ", newest first.</p>" +
-      '<label class="check small"><input type="checkbox" id="ev-all"' + (this.all ? " checked" : "") + "> Show events already in an album</label>" +
-      '<div class="ev-list">' + q.slice(0, this.shown).map((e) => {
-        const pick = sample(e.rows, 4).sort(byTime);
-        return '<button class="ev-card" data-ev="' + esc(e.id) + '"><div class="ev-thumbs">' +
-          pick.map((r) => '<span class="tile"><img alt="" data-h="' + esc(r.h) + '"></span>').join("") + "</div>" +
-          '<div class="ev-text"><b>' + esc(Events.name(e)) + "</b><span class=\"muted small\">" + esc(top(e)) +
-          (this.all ? " · " + Math.round(100 * this.albumed(e)) + "% in an album" : "") + "</span></div></button>";
-      }).join("") + "</div>" +
-      (q.length > this.shown ? '<button id="ev-more">More (' + (q.length - this.shown).toLocaleString() + " left)</button>" : "") +
-      (q.length ? "" : '<p class="muted">No event left without an album.</p>');
-    body.innerHTML = html;
-    $$(".ev-thumbs img", body).forEach((img) => Thumbs.want(img, Index.byHash.get(img.dataset.h)));
-    $("#ev-back").onclick = () => UI.show("label");
-    $("#ev-all").onchange = (ev) => { this.all = ev.target.checked; this.shown = EV_PAGE; this.render(); };
-    if ($("#ev-more")) $("#ev-more").onclick = () => { this.shown += EV_PAGE; this.render(); };
-    $$("[data-ev]", body).forEach((b) => (b.onclick = () => this.open(b.dataset.ev)));
-  },
-
-  // The event in Search: in time order, all of it.
-  open(id) {
-    const form = $("#filters");
-    form.from.value = "";
-    form.to.value = "";
-    form.place.value = "";
-    $("#random").checked = false;
-    $("#variety").hidden = true;
-    $("#sort").value = "old";
-    Search.extra = [{ key: "event", value: id }];
-    Search.drawChips();
-    UI.show("search");
-    Search.run();
   },
 };
 
@@ -3834,7 +3736,6 @@ async function syncNow(loud) {
     Review.badge();
     if ($("#viewer").hidden && !$("#view-review").hidden) Review.render();
     if ($("#viewer").hidden && !$("#view-dates").hidden) Dates.render();
-    if ($("#viewer").hidden && !$("#view-events").hidden) EventTask.render();
     if ($("#viewer").hidden) UI.hideDeleted();
     if (!Labels.dirty) { Labels.syncError = null; Labels.failures = 0; Labels.failSince = 0; UI.syncBadge(); }
     if (loud) UI.toast("Labels up to date");
@@ -3951,22 +3852,28 @@ function wire() {
   // Clear all: dates, place and the added filters (order and Random stay).
   $("#filters").onreset = () => setTimeout(() => {
     Search.extra = [];
+    Search.setAround(null);
     Search.drawChips();
     Search.drawClear();
     Search.run();
   }, 0);
   // Any change searches again (the place box on Enter or leaving it).
   ["from", "to", "place"].forEach((n) => ($("#filters")[n].onchange = () => {
+    if (n !== "place") Search.setAround(null);
     Search.drawClear();
     Search.run();
   }));
   $("#clear-dates").onclick = () => {
     $("#filters").from.value = "";
     $("#filters").to.value = "";
+    Search.setAround(null);
     Search.drawClear();
     Search.run();
   };
   $("#sort").onchange = () => Search.run();
+  $("#closeness").innerHTML = CLOSENESS.map(([v, tx]) => '<option value="' + v + '">' + tx + "</option>").join("");
+  $("#closeness").value = "1";
+  $("#closeness").onchange = () => Search.run();
   $("#random").onchange = () => { $("#variety").hidden = !$("#random").checked; Search.run(); };
   $("#variety").onchange = () => { lsSet("photos_variety", $("#variety").value); Search.run(); };
   $("#variety").value = VARIETY[lsGet("photos_variety")] || lsGet("photos_variety") === "event" ? lsGet("photos_variety") : "";

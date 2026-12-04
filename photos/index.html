@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="71">
+<html lang="en" data-v="72">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -173,6 +173,12 @@
   #bagbtn.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
   #viewer .top #v-bag.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
   .chip.album { background: #4a3a2c; color: #f6ece2; }
+  .chip.event { background: #2c3f4a; color: #e2eef6; }
+  .around { display: flex; align-items: center; gap: 6px; font-size: 14px; }
+  .around[hidden] { display: none; }
+  .resultbar #closeness { width: auto; flex: none; }
+  .around select { width: auto; flex: none; }
+  .sf-around select { width: auto; display: inline-block; margin-left: 4px; }
   #viewer { position: fixed; inset: 0; z-index: 20; background: #000; color: #eee; display: flex; flex-direction: column; }
   #viewer .top { display: flex; align-items: center; gap: 8px; padding: 8px 12px; padding-top: max(8px, env(safe-area-inset-top)); }
   #viewer .top button, #viewer .actions button { background: #222; border-color: #333; color: #eee; }
@@ -293,15 +299,6 @@
   .dt-row select { width: auto; flex: none; }
   .dt-row label.check { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
   .dt-row label.check input { width: auto; margin: 0; }
-  /* Events task: a card per event, four photos and its dates. */
-  .ev-list { display: grid; gap: 8px; margin: 10px 0; }
-  .ev-card { display: grid; gap: 6px; text-align: left; padding: 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--fg); width: 100%; }
-  .ev-thumbs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; }
-  .ev-thumbs .tile { aspect-ratio: 1; }
-  .ev-thumbs img { width: 100%; height: 100%; object-fit: cover; }
-  .ev-text { display: grid; gap: 2px; }
-  #events-body label.check { display: flex; align-items: center; gap: 6px; }
-  #events-body label.check input { width: auto; margin: 0; }
   .pp-head select { width: auto; flex: 0 1 auto; padding: 7px 8px; }
   .pp-head button { padding: 7px 10px; }
   .pp-card > p { margin: 0 0 6px; }
@@ -368,6 +365,7 @@
         <div class="wide frow dates"><label class="date">From <input name="from" placeholder="YYYY-MM-DD" inputmode="numeric" maxlength="10" autocomplete="off" enterkeyhint="search"></label>
           <label class="date">To <input name="to" placeholder="YYYY-MM-DD" inputmode="numeric" maxlength="10" autocomplete="off" enterkeyhint="search"></label>
           <button type="button" class="x" id="clear-dates" aria-label="Any date" hidden>✕</button></div>
+        <div id="around" class="wide around" hidden></div>
         <input name="place" class="wide" placeholder="Place contains" enterkeyhint="search">
         <div id="chips" class="wide"></div>
         <div id="addf" class="wide frow"><select id="addf-field" aria-label="Add a filter"></select><span id="addf-value"></span>
@@ -378,6 +376,7 @@
         <label class="check"><input type="checkbox" id="random"> Random</label>
         <select id="variety" aria-label="Variety" title="Random results with no two photos alike" hidden>
           <option value="">Any</option><option value="copy">No copies</option><option value="moment">One per moment</option><option value="event">One per event</option></select>
+        <select id="closeness" aria-label="How close by meaning" title="Search by meaning: how close to the query, as a share of all photos" hidden></select>
         <select id="pagesize" aria-label="Photos at a time"><option>1</option><option>2</option><option>3</option><option>6</option><option>10</option><option>12</option><option>20</option><option>30</option><option>60</option><option>120</option><option>240</option><option>480</option></select>
         <span class="spacer"></span><button id="resample" hidden>New sample</button></div>
       <div class="selbar" id="sel-grid" hidden></div>
@@ -394,6 +393,8 @@
         <button data-batch="tag" data-on="0">− Remove a tag</button>
         <button data-batch="album" data-on="1">+ Add all to album</button>
         <button data-batch="album" data-on="0">− Remove from album</button>
+        <button data-batch="event" data-on="1">+ Add all to event</button>
+        <button data-batch="event" data-on="0">− Remove from event</button>
         <button data-flag="fav">♥ Like all</button>
         <button data-flag="baddate">🕓? Date wrong on all</button>
         <button id="bag-del">🗑 Mark all to delete</button>
@@ -417,10 +418,6 @@
 
     <section id="view-review" class="view" hidden>
       <div id="review-body"></div>
-    </section>
-
-    <section id="view-events" class="view" hidden>
-      <div id="events-body"></div>
     </section>
 
     <section id="view-dates" class="view" hidden>
@@ -463,6 +460,7 @@
 <div id="toast" hidden></div>
 <datalist id="dl-tags"></datalist>
 <datalist id="dl-albums"></datalist>
+<datalist id="dl-events"></datalist>
 <datalist id="dl-places"></datalist>
 <datalist id="dl-folders"></datalist>
 <datalist id="dl-people"></datalist>
