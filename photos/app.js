@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "70";
+const APP_JS_VERSION = "71";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -2264,6 +2264,8 @@ const UI = {
       .map(([k, v]) => [k, (v || "").slice(0, 10)])
       .filter(([, v]) => v && v !== (d || "").slice(0, 10));
     const sheet = $("#sheet");
+    // The event (Events) this photo is in: all its photos are one tap away.
+    const evId = Events.get().of.get(r.h), evOne = evId && Events.byId.get(evId);
     // What can be changed, each with its button; the evidence and file details below.
     const ed = (k, v, btn) => "<span>" + esc(k) + "</span><span>" + v + "</span>" + (btn || "<span></span>");
     const btn = (kind, text) => '<button type="button" data-edit="' + kind + '">' + text + "</button>";
@@ -2291,7 +2293,9 @@ const UI = {
         btn("person", "+ Add")) +
       "</div>" +
       (hand.length ? '<p class="muted small">Dashed: tagged by hand, the whole photo (no face picked out). Solid: a face named in Label → People.</p>' : "") +
-      "<h4>Date</h4><dl>" + row("Shown", esc(dateText(s) || d || "unknown") + (s.date ? " (set by hand)" : "")) + "</dl>" +
+      "<h4>Date</h4><dl>" + row("Shown", esc(dateText(s) || d || "unknown") + (s.date ? " (set by hand)" : "")) +
+      row("Event", evOne ? esc(Events.name(evOne)) + ' <button type="button" data-event="' + esc(evOne.id) + '">Show all</button>'
+        : '<span class="muted">none (only photos dated to the day are in one)</span>') + "</dl>" +
       '<div class="why">' + dateWhy(r, s).map((x) => "<p>" + esc(x) + "</p>").join("") + "</div>" +
       "<h4>Evidence</h4><dl>" +
       row("Folder", esc(r.folder)) +
@@ -2325,6 +2329,13 @@ const UI = {
     const f = $("form", sheet);
     f.onsubmit = (ev) => { ev.preventDefault(); sheet.hidden = true; };
     $("[data-dl]", f).onclick = () => this.download();
+    if ($("[data-event]", f)) $("[data-event]", f).onclick = () => {
+      sheet.hidden = true;
+      // As Search from this photo: back returns to this photo.
+      this.photoReturn = { list: this.list, at: this.at };
+      this.closeNow();
+      EventTask.open(evId);
+    };
     Thumbs.want($("#ph-fig img", f), r, "w640h480");
     // + Person here: the next tap on the photo places the person (a dashed ring), then the name.
     $("#ph-add", f).onclick = () => {
@@ -2373,7 +2384,7 @@ const UI = {
     sheet.innerHTML = '<form class="info"><h3>Search from this photo</h3><div class="sf-opts">' +
       (what ? '<label><input type="radio" name="day" value="day" checked> ' + esc(what) + "</label>" +
         (d.length === 10 ? '<label><input type="radio" name="day" value="every"> This day every year, ' + esc(d.slice(5)) + "</label>" : "") +
-        (ev && ev.from !== ev.to ? '<label><input type="radio" name="day" value="event"> This event, ' + esc(Events.name(ev)) + "</label>" : "") +
+        (ev ? '<label><input type="radio" name="day" value="event"> This event, ' + esc(Events.name(ev)) + "</label>" : "") +
         '<label><input type="radio" name="day" value=""> Any date</label>' : '<p class="muted small">No date known.</p>') +
       people.map((n) => '<label><input type="checkbox" data-person="' + esc(n) + '"> With ' + esc(n) + "</label>").join("") +
       (people.length ? "" : '<p class="muted small">No people named in this photo.</p>') + "</div>" +
