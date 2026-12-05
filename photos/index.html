@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="87">
+<html lang="en" data-v="88">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -418,6 +418,7 @@
           <option value="">Any</option><option value="copy">No copies</option><option value="moment">One per moment</option><option value="event">One per event</option></select>
         <select id="closeness" aria-label="How close by meaning" title="Search by meaning: how close to the query, as a share of all photos" hidden></select>
         <select id="pagesize" aria-label="Photos at a time"><option>1</option><option>2</option><option>3</option><option>6</option><option>10</option><option>12</option><option>20</option><option>30</option><option>60</option><option>120</option><option>240</option><option>480</option></select>
+        <button id="bag-all" type="button" title="Put every result in the bag (not only those shown)" hidden>👜 Bag all</button>
         <span class="spacer"></span><button id="resample" hidden>New sample</button></div>
       <div class="selbar" id="sel-grid" hidden></div>
       <div id="grid" class="grid"></div>

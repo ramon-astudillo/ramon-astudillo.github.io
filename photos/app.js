@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "87";
+const APP_JS_VERSION = "88";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -1130,6 +1130,9 @@ const Search = {
       f.sort = "score";
     }
     this.found = found;
+    // "Bag all": every result, also those not shown (a sample, other batches).
+    $("#bag-all").hidden = !found.length;
+    $("#bag-all").textContent = "👜 Bag all " + found.length.toLocaleString();
     let shown = found;
     let note;
     $(".batchnav").hidden = true;
@@ -4584,6 +4587,12 @@ function wire() {
   $("#batch-prev").onclick = () => Search.showBatch(Search.page - 1, true);
   $("#batch-next").onclick = () => Search.showBatch(Search.page + 1, true);
   $("#bagbtn").onclick = () => UI.show("bag");
+  $("#bag-all").onclick = () => {
+    const rows = Search.found || [];
+    const k = Bag.add(rows);
+    UI.toast(k ? k.toLocaleString() + " added to the bag (" + Bag.count().toLocaleString() + " in it)" : "All " + rows.length.toLocaleString() + " are in the bag already");
+    $$("#grid .tile").forEach((tl) => UI.tileBadges(tl, $("#grid")._rows[tl.dataset.i]));
+  };
   window.addEventListener("popstate", (ev) => UI.onBack(ev));
   document.addEventListener("click", (ev) => {
     if (UI.swallowClick && Date.now() < UI.swallowClick) {
