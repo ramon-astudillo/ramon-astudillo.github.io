@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "90";
+const APP_JS_VERSION = "91";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -2264,7 +2264,14 @@ const UI = {
         tile.classList.toggle("sel", this.sel.has(r.h));
         this.drawSelbar();
       };
-      tile.onclick = () => {
+      tile.onclick = (ev) => {
+        // The 👜 on a tile takes that photo out of the bag (not while selecting).
+        if (this.selMode !== g.id && ev.target.closest(".badge.bag")) {
+          Bag.remove([rows[i]]);
+          this.refreshTile(rows[i]);
+          if (g.id === "bag-grid") this.renderBag();
+          return this.toast("Taken out of the bag (" + Bag.count().toLocaleString() + " in it)");
+        }
         if (this.selMode !== g.id) return this.open(i, rows);
         pick();
       };
@@ -2325,10 +2332,12 @@ const UI = {
     const bar = $("#sel-" + id);
     const n = this.sel.size;
     const found = (Search.found || []).length;
+    const inBag = id === "grid" ? this.selectedRows(id).filter((r) => Bag.has(r.h)).length : 0;
     bar.innerHTML = '<span class="muted">' + n + " selected</span>" +
       '<button type="button" data-s="all">All shown</button>' +
       (id === "grid"
         ? '<button type="button" data-s="add" class="primary"' + (n ? "" : " disabled") + ">👜 Add " + n + " to bag</button>" +
+          (inBag ? '<button type="button" data-s="unbag">Take ' + inBag + " out of the bag</button>" : "") +
           (found > $("#grid")._rows.length ? '<button type="button" data-s="every">👜 Add all ' + found.toLocaleString() + " results</button>" : "")
         : '<button type="button" data-s="out"' + (n ? "" : " disabled") + ">Take " + n + " out of the bag</button>") +
       '<button type="button" data-s="done">Done</button>';
@@ -2346,6 +2355,14 @@ const UI = {
       $('[data-s="add"]', bar).onclick = () => add(this.selectedRows(id));
       const every = $('[data-s="every"]', bar);
       if (every) every.onclick = () => add(Search.found);
+      const unbag = $('[data-s="unbag"]', bar);
+      if (unbag) unbag.onclick = () => {
+        const rs = this.selectedRows(id).filter((r) => Bag.has(r.h));
+        Bag.remove(rs);
+        this.toast(rs.length + " taken out of the bag (" + Bag.count() + " in it)");
+        this.endSelect();
+        $$("#grid .tile").forEach((t) => this.tileBadges(t, $("#grid")._rows[t.dataset.i]));
+      };
     } else {
       $('[data-s="out"]', bar).onclick = () => {
         Bag.remove(this.selectedRows(id));
