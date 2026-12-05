@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "76";
+const APP_JS_VERSION = "77";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -1284,12 +1284,12 @@ const Update = {
 
 // -- photo of the day ----------------------------------------------------------
 
-// The shuffle seed of a task (key in localStorage), made on first use; a new one
-// when its Random is turned on again.
+// The shuffle seed of a task, kept in memory: fresh each time a task is opened
+// from Label (and when its Random is turned on), fixed while in it so ‹ › walk one order.
+const SEEDS = {};
 function taskSeed(key, fresh) {
-  let s = lsGet(key);
-  if (!s || fresh) { s = Date.now().toString(36); lsSet(key, s); }
-  return s;
+  if (!SEEDS[key] || fresh) SEEDS[key] = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  return SEEDS[key];
 }
 
 function hashString(s) {
@@ -1802,7 +1802,14 @@ const UI = {
       "a year, a month, a range or “about”.</small></span><span class=\"v\">" +
       (datesOpen ? '<span class="count">' + datesOpen.toLocaleString() + "</span>" : "done") + "</span></button>" +
       "</div></div>";
-    $$("[data-task]", $("#label-body")).forEach((b) => (b.onclick = () => this.show(b.dataset.task)));
+    $$("[data-task]", $("#label-body")).forEach((b) => (b.onclick = () => {
+      const k = b.dataset.task;
+      const key = { review: "photos_rv_seed", faces: "photos_pp_seed", dates: "photos_dt_seed" }[k];
+      taskSeed(key, true);
+      const task = { review: Review, faces: People, dates: Dates }[k];
+      if (k === "review" ? Review.order === "random" : task.random()) task.at = 0;
+      this.show(k);
+    }));
   },
 
   grid(rows) {
@@ -3116,9 +3123,12 @@ const Dates = {
       const seed = taskSeed("photos_dt_seed");
       return q.sort((a, b) => hashString(seed + a.h) - hashString(seed + b.h));
     }
-    return q.sort((a, b) => a.folder.localeCompare(b.folder) || a.name.localeCompare(b.name, undefined, { numeric: true }));
+    const n = new Map();
+    q.forEach((r) => n.set(r.folder, (n.get(r.folder) || 0) + 1));
+    return q.sort((a, b) => n.get(b.folder) - n.get(a.folder) || a.folder.localeCompare(b.folder) || a.name.localeCompare(b.name, undefined, { numeric: true }));
   },
-  random() { return lsGet("photos_dt_random") !== "0"; }, // on by default; off: by folder and name
+  // Off by default: folders with the most 🕓? photos first, by name in each (a series side by side).
+  random() { return lsGet("photos_dt_random") === "1"; },
 
   // "IMGP0349.JPG" -> ["IMGP", 349]; names without a number give null.
   numbered(name) {
@@ -3515,7 +3525,7 @@ const People = {
     this.queue = q;
     this.at = Math.max(0, Math.min(this.at, q.length - 1));
   },
-  random() { return lsGet("photos_pp_random") !== "0"; }, // on by default
+  random() { return lsGet("photos_pp_random") === "1"; }, // off by default: largest group first
   // Photo switch (on unless turned off): a tap opens the face's photo (to tell who it is);
   // off, a tap marks the face as not this person.
   tapPhoto() { return lsGet("photos_pp_tap") !== "mark"; },
@@ -3781,7 +3791,7 @@ const VERDICTS = { same: "Same picture", different: "Different", burst: "Burst o
 
 const Review = {
   tab: "open",   // "open": needs review, "done": answered
-  order: "random", // random (default, a fixed shuffle), close: most alike first, far: least
+  order: "big", // big (default): most photos first; random; close: most alike first; far: least
   at: 0,
   queue: [],
   keep: null,
@@ -3801,6 +3811,8 @@ const Review = {
     if (this.tab === "open" && this.order === "random") {
       const seed = taskSeed("photos_rv_seed");
       q.sort((a, b) => hashString(seed + a.id) - hashString(seed + b.id));
+    } else if (this.tab === "open" && this.order === "big") {
+      q.sort((a, b) => this.rows(b).length - this.rows(a).length || far(a) - far(b));
     } else if (this.tab === "open") q.sort((a, b) => (this.order === "close" ? far(a) - far(b) : far(b) - far(a)));
     else q.sort((a, b) => Labels.reviews.get(b.id).t.localeCompare(Labels.reviews.get(a.id).t));
     this.queue = q;
@@ -3832,7 +3844,8 @@ const Review = {
       '<div class="resultbar"><select id="rv-tab" aria-label="Show">' +
       '<option value="open"' + (this.tab === "open" ? " selected" : "") + ">Needs review</option>" +
       '<option value="done"' + (this.tab === "done" ? " selected" : "") + ">Answered</option></select>" +
-      (this.tab === "open" ? '<select id="rv-order" aria-label="Order"><option value="random"' + (this.order === "random" ? " selected" : "") + '>Random</option><option value="close"' + (this.order === "close" ? " selected" : "") +
+      (this.tab === "open" ? '<select id="rv-order" aria-label="Order"><option value="big"' + (this.order === "big" ? " selected" : "") + '>Biggest first</option>' +
+        '<option value="random"' + (this.order === "random" ? " selected" : "") + '>Random</option><option value="close"' + (this.order === "close" ? " selected" : "") +
         ">Most alike first</option><option value=\"far\"" + (this.order === "far" ? " selected" : "") + ">Least alike first</option></select>" : "") +
       '<span class="muted">' + (n ? (this.at + 1) + " of " + n : "none") + "</span>" +
       (this.last && Labels.reviews.get(this.last) && !this.isOpen(Claims.list.find((c) => c.id === this.last) || { id: this.last })
@@ -4051,7 +4064,7 @@ async function start() {
   UI.bagBadge();
   UI.colPickers();
   await syncNow(false);
-  Review.order = lsGet("photos_rv_order") || "random";
+  Review.order = lsGet("photos_rv_order") || "big";
   try {
     await Claims.load();
   } catch (e) {
