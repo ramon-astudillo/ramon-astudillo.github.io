@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "78";
+const APP_JS_VERSION = "79";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -1616,6 +1616,7 @@ const Stats = {
     const box = $("#stats-body");
     if (!Index.rows.length) { box.innerHTML = '<p class="muted">Loading the library…</p>'; return; }
     if (this.person) return this.renderPerson();
+    if (this.tab() === "people") return this.renderPeople();
     this.build();
     const ys = this.years();
     if (!ys.length) { box.innerHTML = '<p class="muted">No dated photos.</p>'; return; }
@@ -1695,7 +1696,7 @@ const Stats = {
 
     const key = [0, 1, 2, 3, 4].map((l) => '<span class="hd l' + l + '"></span>').join("");
     const c = this.cuts;
-    box.innerHTML = '<div class="st-head"><button id="st-prev" aria-label="Earlier year"' + (at > 0 ? "" : " disabled") + ">‹</button>" +
+    box.innerHTML = this.tabsHtml() + '<div class="st-head"><button id="st-prev" aria-label="Earlier year"' + (at > 0 ? "" : " disabled") + ">‹</button>" +
       '<select id="st-year" aria-label="Year">' + ys.slice().reverse().map((v) => '<option' + (v === this.year ? " selected" : "") + ">" + v + "</option>").join("") + "</select>" +
       '<button id="st-next" aria-label="Later year"' + (at < ys.length - 1 ? "" : " disabled") + ">›</button></div>" +
       '<p class="muted small">' + total.toLocaleString() + " photos on " + days + " days" +
@@ -1704,8 +1705,7 @@ const Stats = {
       '<div class="heat' + (evs.length ? " with-ev" : "") + '"><div class="hw hh"><span class="hm"></span>' +
       ["M", "T", "W", "T", "F", "S", "S"].map((d) => '<span class="hd">' + d + "</span>").join("") + (evs.length ? "<span></span>" : "") + "</div>" + rows + "</div>" +
       '<p class="hkey muted small">0 ' + key + " " + (c[2] + 1) + "+ · shades: 1–" + c[0] + ", –" + c[1] + ", –" + c[2] + ", more. Tap a day to see it." +
-      (evs.length ? " Coloured rings: event days (tap a name for its photos)." : "") + "</p>" +
-      this.peopleHtml();
+      (evs.length ? " Coloured rings: event days (tap a name for its photos)." : "") + "</p>";
 
     const go = (v) => { this.year = v; lsSet("photos_stats_year", v); this.render(); $("main").scrollTop = 0; window.scrollTo(0, 0); };
     $("#st-year").onchange = (ev) => go(ev.target.value);
@@ -1716,6 +1716,26 @@ const Stats = {
       UI.open(0, rs);
     }));
     $$("[data-event]", box).forEach((b) => (b.onclick = () => UI.open(0, byDate(evMembers.get(b.dataset.event) || []))));
+    this.wireTabs(box);
+  },
+
+  tab() { return lsGet("photos_stats_tab") === "people" ? "people" : "calendar"; },
+  tabsHtml() {
+    const b = (k, text) => '<button data-sttab="' + k + '"' + (this.tab() === k ? ' class="on"' : "") + ">" + text + "</button>";
+    return '<div class="st-tabs">' + b("calendar", "Calendar") + b("people", "People") + "</div>";
+  },
+  wireTabs(box) {
+    $$("[data-sttab]", box).forEach((b) => (b.onclick = () => {
+      lsSet("photos_stats_tab", b.dataset.sttab);
+      this.render();
+      $("main").scrollTop = 0;
+    }));
+  },
+  renderPeople() {
+    const box = $("#stats-body");
+    const html = this.peopleHtml();
+    box.innerHTML = this.tabsHtml() + (html || '<p class="muted">No one named yet (Label → People).</p>');
+    this.wireTabs(box);
     this.wirePeople(box);
   },
 
@@ -1725,7 +1745,7 @@ const Stats = {
     const all = Array.from(People.everyone()).filter(([, p]) => p.photos.size).sort((a, b) => b[1].photos.size - a[1].photos.size || a[0].localeCompare(b[0]));
     if (!all.length) return "";
     this.people = all;
-    return '<h3 class="st-h">People <span class="muted small">' + all.length + " named · tap one for their faces</span></h3>" +
+    return '<p class="muted small">' + all.length + " people named · photos of each, all years · tap one for their faces</p>" +
       '<div class="st-people">' + all.map(([n, p], i) => '<button class="st-person" data-person="' + i + '" aria-label="' + esc(n) + '">' +
         (p.faces.length ? '<canvas width="160" height="160"></canvas>' : '<span class="st-initial">' + esc(n.slice(0, 1).toUpperCase()) + "</span>") +
         '<span class="st-n">' + p.photos.size.toLocaleString() + '</span><span class="st-name">' + esc(n) + "</span></button>").join("") + "</div>";
@@ -1758,7 +1778,7 @@ const Stats = {
     const rows = [];
     const seen = new Set();
     for (const f of fs) if (!seen.has(f[0])) { seen.add(f[0]); rows.push(Index.byHash.get(f[0])); }
-    box.innerHTML = '<button class="rv-back" id="st-back">‹ Stats</button><h2 style="margin:4px 0">' + esc(this.person) + "</h2>" +
+    box.innerHTML = '<button class="rv-back" id="st-back">‹ People</button><h2 style="margin:4px 0">' + esc(this.person) + "</h2>" +
       '<p class="muted small">' + p.photos.size.toLocaleString() + " photos · " + fs.length.toLocaleString() + " faces, oldest first · tap a face for its photo</p>" +
       '<div class="faces" style="grid-template-columns:repeat(4,1fr)">' + shown.map((f, i) => '<button class="face" data-sf="' + i + '" aria-label="Face"><canvas width="200" height="200"></canvas></button>').join("") + "</div>" +
       (shown.length < fs.length ? '<p><button id="st-more">Show ' + Math.min(60, fs.length - shown.length) + " more (" + (fs.length - shown.length).toLocaleString() + " left)</button></p>" : "") +

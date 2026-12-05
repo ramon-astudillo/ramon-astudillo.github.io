@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="78">
+<html lang="en" data-v="79">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -64,7 +64,8 @@
   .he button { border: 0; background: none; padding: 0 0 0 4px; font-size: 12px; font-weight: 600; text-align: left;
     overflow: hidden; min-width: 0; line-height: 1.2; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
   /* People on Stats: each person's largest face, photo count on it, name under. */
-  .st-h { margin: 22px 0 8px; font-size: 17px; }
+  .st-tabs { display: flex; gap: 6px; margin: 0 0 10px; }
+  .st-tabs button.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
   .st-people { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; max-width: 640px; }
   .st-person { position: relative; padding: 0; border: 0; background: none; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
   .st-person canvas, .st-initial { width: 100%; aspect-ratio: 1; border-radius: 10px; background: var(--tile); display: block; }
