@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="84">
+<html lang="en" data-v="85">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -70,6 +70,13 @@
   .st-tabs { display: flex; gap: 6px; margin: 0 0 10px; }
   .st-tabs button.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
   .st-evonly { margin: 0 0 8px; }
+  .st-map { position: relative; max-width: 900px; border-radius: 10px; overflow: hidden; border: 1px solid var(--line, #ddd); }
+  .st-map svg { display: block; width: 100%; aspect-ratio: 360 / 142; touch-action: none; }
+  .st-map .sea { fill: color-mix(in srgb, var(--accent) 8%, var(--card)); }
+  .st-map .land { fill: var(--tile); stroke: color-mix(in srgb, var(--fg) 25%, transparent); stroke-width: 0.15; vector-effect: non-scaling-stroke; }
+  .st-map circle { fill: #e8590c; fill-opacity: .8; stroke: #fff; stroke-width: 1; vector-effect: non-scaling-stroke; cursor: pointer; }
+  .st-zoom { position: absolute; left: 6px; bottom: 6px; display: flex; gap: 4px; }
+  .st-zoom button { width: 34px; height: 34px; padding: 0; font-size: 18px; }
   .st-tags { display: flex; flex-direction: column; gap: 4px; max-width: 640px; }
   .st-tag { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 3.6em; grid-template-rows: auto auto; column-gap: 8px;
     align-items: center; text-align: left; padding: 6px 10px; }
@@ -504,6 +511,7 @@
 
 <script src="config.js"></script>
 <script src="dropbox.js"></script>
+<script src="world.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

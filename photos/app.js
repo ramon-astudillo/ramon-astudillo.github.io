@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "84";
+const APP_JS_VERSION = "85";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -1624,6 +1624,7 @@ const Stats = {
     if (this.person) return this.renderPerson();
     if (this.tab() === "people") return this.renderPeople();
     if (this.tab() === "tags") return this.renderTags();
+    if (this.tab() === "map") return this.renderMap();
     if (lsGet("photos_stats_evonly") === "1") return this.renderEvents();
     this.build();
     const ys = this.years();
@@ -1829,7 +1830,7 @@ const Stats = {
     };
   },
 
-  tab() { const v = lsGet("photos_stats_tab"); return v === "people" || v === "tags" ? v : "calendar"; },
+  tab() { const v = lsGet("photos_stats_tab"); return ["people", "tags", "map"].includes(v) ? v : "calendar"; },
   // Each event's colour, the same on the calendar and in the list: by order of first day.
   evColours() {
     const evs = Array.from(Events.members(), ([name, rs]) => [name, (Events.span(rs) || [dateOf(byDate(rs)[0]) || "9"])[0]]);
@@ -1878,7 +1879,7 @@ const Stats = {
   },
   tabsHtml() {
     const b = (k, text) => '<button data-sttab="' + k + '"' + (this.tab() === k ? ' class="on"' : "") + ">" + text + "</button>";
-    return '<div class="st-tabs">' + b("calendar", "Calendar") + b("people", "People") + b("tags", "Tags") + "</div>";
+    return '<div class="st-tabs">' + b("calendar", "Calendar") + b("people", "People") + b("tags", "Tags") + b("map", "Map") + "</div>";
   },
   wireTabs(box) {
     if ($("#st-evonly", box)) $("#st-evonly", box).onchange = (ev) => {
@@ -1918,6 +1919,80 @@ const Stats = {
           '<span class="st-tagc">' + rs.length.toLocaleString() + '</span><span class="st-tagy muted small">' + esc(years(rs)) + "</span></button>").join("") + "</div>"
       : '<p class="muted">No tags yet. Add them from a photo\'s Details or from the bag.</p>');
     $$("[data-tag]", box).forEach((b) => (b.onclick = () => UI.open(0, byDate(all[parseInt(b.dataset.tag, 10)][1]))));
+    this.wireTabs(box);
+  },
+  // Map (D28): a dot for each place with coordinates, sized by its photos; tap one for them.
+  // The world is drawn from world.js (no map service is called). ＋ − zoom, drag to move.
+  // Under it every place label, with or without coordinates. Photos marked to delete do not count.
+  renderMap() {
+    const box = $("#stats-body");
+    const places = new Map(); // place text -> {rows, lat, lon}
+    for (const [h, s] of Labels.state) {
+      if (!s.place || s.del) continue;
+      const r = Index.byHash.get(h);
+      if (!r) continue;
+      const k = s.place.place;
+      if (!places.has(k)) places.set(k, { rows: [], lat: [], lon: [] });
+      const p = places.get(k);
+      p.rows.push(r);
+      if (s.place.lat != null) { p.lat.push(+s.place.lat); p.lon.push(+s.place.lon); }
+    }
+    const all = Array.from(places).sort((a, b) => b[1].rows.length - a[1].rows.length || a[0].localeCompare(b[0]));
+    const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
+    const dots = all.filter(([, p]) => p.lat.length).map(([k, p]) => ({ k, n: p.rows.length, x: mean(p.lon) + 180, y: 90 - mean(p.lat), rows: p.rows }));
+    const located = dots.reduce((a, d) => a + d.n, 0);
+    const total = all.reduce((a, [, p]) => a + p.rows.length, 0);
+    this.mapDots = dots;
+    this.mapAll = all;
+    box.innerHTML = this.tabsHtml() +
+      '<p class="muted small">' + (total ? total.toLocaleString() + " photos have a place · " + located.toLocaleString() + " with coordinates (on the map)" +
+        (dots.length ? " · tap a dot for its photos" : "") : "No places yet: give one in a photo's Details (Place, with coordinates to show it here).") + "</p>" +
+      '<div class="st-map"><svg id="st-svg" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet">' +
+      '<rect x="-360" y="-180" width="1080" height="540" class="sea"/><path class="land" d="' + WORLD_PATH + '"/>' +
+      '<g id="st-dots">' + dots.map((d, i) => '<circle data-dot="' + i + '" cx="' + d.x.toFixed(3) + '" cy="' + d.y.toFixed(3) + '"><title>' +
+        esc(d.k + ": " + d.n) + "</title></circle>").join("") + "</g></svg>" +
+      '<div class="st-zoom"><button id="st-zin" aria-label="Zoom in">＋</button><button id="st-zout" aria-label="Zoom out">−</button>' +
+      '<button id="st-zfit" aria-label="Whole world">⟲</button></div></div>' +
+      (all.length ? '<h3 class="st-evy">Places</h3><div class="st-tags">' + all.map(([k, p], i) => '<button class="st-tag" data-place="' + i + '"><span class="st-tagn">' +
+        esc(k) + '</span><span class="st-bar"><span style="width:' + Math.max(2, Math.round(100 * p.rows.length / all[0][1].rows.length)) + '%"></span></span>' +
+        '<span class="st-tagc">' + p.rows.length.toLocaleString() + '</span><span class="st-tagy muted small">' + (p.lat.length ? "📍 on the map" : "no coordinates") +
+        "</span></button>").join("") + "</div>" : "");
+    // The view: centre and zoom (1 = the whole world, Antarctica cut), kept while on the tab.
+    const v = this.mapView || (this.mapView = { cx: 180, cy: 79, z: 1 });
+    const svg = $("#st-svg", box);
+    const draw = () => {
+      const w = 360 / v.z, hgt = 142 / v.z;
+      v.cx = Math.min(360 - w / 2, Math.max(w / 2, v.cx));
+      v.cy = Math.min(150 - hgt / 2, Math.max(8 + hgt / 2, v.cy));
+      svg.setAttribute("viewBox", (v.cx - w / 2) + " " + (v.cy - hgt / 2) + " " + w + " " + hgt);
+      // Dots keep their size on screen: radius by photos, divided by the zoom.
+      $$("circle", svg).forEach((c) => c.setAttribute("r", ((1.6 + Math.sqrt(dots[c.dataset.dot].n) * 0.5) / v.z).toFixed(3)));
+    };
+    draw();
+    const zoom = (f) => { v.z = Math.min(64, Math.max(1, v.z * f)); draw(); };
+    $("#st-zin", box).onclick = () => zoom(2);
+    $("#st-zout", box).onclick = () => zoom(0.5);
+    $("#st-zfit", box).onclick = () => { v.cx = 180; v.cy = 79; v.z = 1; draw(); };
+    // Drag to move (a short tap on a dot opens it).
+    let drag = null;
+    svg.onpointerdown = (ev) => { drag = { x: ev.clientX, y: ev.clientY, cx: v.cx, cy: v.cy, moved: false }; svg.setPointerCapture(ev.pointerId); };
+    svg.onpointermove = (ev) => {
+      if (!drag) return;
+      const k = 360 / v.z / svg.clientWidth;
+      const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+      if (Math.abs(dx) + Math.abs(dy) > 6) drag.moved = true;
+      v.cx = drag.cx - dx * k;
+      v.cy = drag.cy - dy * k;
+      draw();
+    };
+    svg.onpointerup = (ev) => {
+      const d = drag;
+      drag = null;
+      if (!d || d.moved) return;
+      const c = document.elementFromPoint(ev.clientX, ev.clientY);
+      if (c && c.dataset && c.dataset.dot != null) UI.open(0, byDate(dots[c.dataset.dot].rows));
+    };
+    $$("[data-place]", box).forEach((b) => (b.onclick = () => UI.open(0, byDate(all[parseInt(b.dataset.place, 10)][1].rows))));
     this.wireTabs(box);
   },
   renderPeople() {
