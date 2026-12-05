@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "75";
+const APP_JS_VERSION = "76";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -1283,6 +1283,14 @@ const Update = {
 };
 
 // -- photo of the day ----------------------------------------------------------
+
+// The shuffle seed of a task (key in localStorage), made on first use; a new one
+// when its Random is turned on again.
+function taskSeed(key, fresh) {
+  let s = lsGet(key);
+  if (!s || fresh) { s = Date.now().toString(36); lsSet(key, s); }
+  return s;
+}
 
 function hashString(s) {
   let h = 2166136261;
@@ -3100,11 +3108,17 @@ const Dates = {
   undo: null, // the last photo answered: {r, before}
 
   queue() {
-    return Index.rows.filter((r) => {
+    const q = Index.rows.filter((r) => {
       const s = Labels.get(r.h);
       return s && s.baddate && !s.del;
-    }).sort((a, b) => a.folder.localeCompare(b.folder) || a.name.localeCompare(b.name, undefined, { numeric: true }));
+    });
+    if (this.random()) {
+      const seed = taskSeed("photos_dt_seed");
+      return q.sort((a, b) => hashString(seed + a.h) - hashString(seed + b.h));
+    }
+    return q.sort((a, b) => a.folder.localeCompare(b.folder) || a.name.localeCompare(b.name, undefined, { numeric: true }));
   },
+  random() { return lsGet("photos_dt_random") !== "0"; }, // on by default; off: by folder and name
 
   // "IMGP0349.JPG" -> ["IMGP", 349]; names without a number give null.
   numbered(name) {
@@ -3137,7 +3151,8 @@ const Dates = {
     const body = $("#dates-body");
     let html = '<button class="rv-back" id="dt-back">‹ Tasks</button><h2 style="margin:0 0 8px">Dates</h2>' +
       '<div class="resultbar"><span class="muted">' + (q.length ? (this.at + 1) + " of " + q.length : "none") + "</span>" +
-      (this.undo ? '<button id="dt-undo" class="spacer-left">↶ Undo last</button>' : "") + "</div>";
+      '<label class="switch small spacer-left"><input type="checkbox" id="dt-random"' + (this.random() ? " checked" : "") + '><span class="track"></span>Random</label>' +
+      (this.undo ? '<button id="dt-undo">↶ Undo last</button>' : "") + "</div>";
     if (!q.length) {
       body.innerHTML = html + '<p class="muted">No photo is marked 🕓?. Mark one with the clock button in the photo view.</p>';
       return this.wire(null);
@@ -3214,6 +3229,12 @@ const Dates = {
 
   wire(r) {
     $("#dt-back").onclick = () => UI.show("label");
+    $("#dt-random").onchange = (ev) => {
+      lsSet("photos_dt_random", ev.target.checked ? "1" : "0");
+      if (ev.target.checked) taskSeed("photos_dt_seed", true);
+      this.at = 0;
+      this.render();
+    };
     if ($("#dt-undo")) $("#dt-undo").onclick = () => {
       const u = this.undo;
       this.undo = null;
@@ -3488,13 +3509,13 @@ const People = {
     // Random (open list only): a shuffle kept until it is turned off and on again,
     // so ‹ › walk the same order. Off: largest first, as in the file.
     else if (this.random()) {
-      const seed = lsGet("photos_pp_seed") || "0";
+      const seed = taskSeed("photos_pp_seed");
       q.sort((a, b) => hashString(seed + a.id) - hashString(seed + b.id));
     }
     this.queue = q;
     this.at = Math.max(0, Math.min(this.at, q.length - 1));
   },
-  random() { return lsGet("photos_pp_random") === "1"; },
+  random() { return lsGet("photos_pp_random") !== "0"; }, // on by default
   // Photo switch (on unless turned off): a tap opens the face's photo (to tell who it is);
   // off, a tap marks the face as not this person.
   tapPhoto() { return lsGet("photos_pp_tap") !== "mark"; },
@@ -3662,7 +3683,7 @@ const People = {
     if ($("#pp-cols")) $("#pp-cols").onchange = (ev) => { lsSet("photos_pp_cols", ev.target.value); this.render(); };
     if ($("#pp-random")) $("#pp-random").onchange = (ev) => {
       lsSet("photos_pp_random", ev.target.checked ? "1" : "0");
-      if (ev.target.checked) lsSet("photos_pp_seed", Date.now().toString(36));
+      if (ev.target.checked) taskSeed("photos_pp_seed", true);
       this.at = 0; this.wrong = new Set(); this.shown = FACE_PAGE;
       this.render();
     };
@@ -3760,7 +3781,7 @@ const VERDICTS = { same: "Same picture", different: "Different", burst: "Burst o
 
 const Review = {
   tab: "open",   // "open": needs review, "done": answered
-  order: "close", // close: most alike first
+  order: "random", // random (default, a fixed shuffle), close: most alike first, far: least
   at: 0,
   queue: [],
   keep: null,
@@ -3777,7 +3798,10 @@ const Review = {
   build() {
     const far = (c) => Math.max.apply(null, Object.values(c.bits));
     const q = Claims.list.filter((c) => this.rows(c).length >= 2 && (this.tab === "open") === this.isOpen(c));
-    if (this.tab === "open") q.sort((a, b) => (this.order === "close" ? far(a) - far(b) : far(b) - far(a)));
+    if (this.tab === "open" && this.order === "random") {
+      const seed = taskSeed("photos_rv_seed");
+      q.sort((a, b) => hashString(seed + a.id) - hashString(seed + b.id));
+    } else if (this.tab === "open") q.sort((a, b) => (this.order === "close" ? far(a) - far(b) : far(b) - far(a)));
     else q.sort((a, b) => Labels.reviews.get(b.id).t.localeCompare(Labels.reviews.get(a.id).t));
     this.queue = q;
     this.at = Math.max(0, Math.min(this.at, q.length - 1));
@@ -3808,7 +3832,7 @@ const Review = {
       '<div class="resultbar"><select id="rv-tab" aria-label="Show">' +
       '<option value="open"' + (this.tab === "open" ? " selected" : "") + ">Needs review</option>" +
       '<option value="done"' + (this.tab === "done" ? " selected" : "") + ">Answered</option></select>" +
-      (this.tab === "open" ? '<select id="rv-order" aria-label="Order"><option value="close"' + (this.order === "close" ? " selected" : "") +
+      (this.tab === "open" ? '<select id="rv-order" aria-label="Order"><option value="random"' + (this.order === "random" ? " selected" : "") + '>Random</option><option value="close"' + (this.order === "close" ? " selected" : "") +
         ">Most alike first</option><option value=\"far\"" + (this.order === "far" ? " selected" : "") + ">Least alike first</option></select>" : "") +
       '<span class="muted">' + (n ? (this.at + 1) + " of " + n : "none") + "</span>" +
       (this.last && Labels.reviews.get(this.last) && !this.isOpen(Claims.list.find((c) => c.id === this.last) || { id: this.last })
@@ -3864,7 +3888,13 @@ const Review = {
   wire() {
     $("#rv-back").onclick = () => UI.show("label");
     $("#rv-tab").onchange = (ev) => { this.tab = ev.target.value; this.at = 0; this.keep = null; this.diff.clear(); this.render(); };
-    if ($("#rv-order")) $("#rv-order").onchange = (ev) => { this.order = ev.target.value; lsSet("photos_rv_order", this.order); this.at = 0; this.render(); };
+    if ($("#rv-order")) $("#rv-order").onchange = (ev) => {
+      this.order = ev.target.value;
+      lsSet("photos_rv_order", this.order);
+      if (this.order === "random") taskSeed("photos_rv_seed", true);
+      this.at = 0;
+      this.render();
+    };
     if ($("#rv-undo")) $("#rv-undo").onclick = () => this.reopen(this.last);
     if (!this.queue.length) return;
     const c = this.queue[this.at];
@@ -4021,7 +4051,7 @@ async function start() {
   UI.bagBadge();
   UI.colPickers();
   await syncNow(false);
-  Review.order = lsGet("photos_rv_order") || "close";
+  Review.order = lsGet("photos_rv_order") || "random";
   try {
     await Claims.load();
   } catch (e) {
