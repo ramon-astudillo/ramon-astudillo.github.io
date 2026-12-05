@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="73">
+<html lang="en" data-v="74">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -175,10 +175,7 @@
   .chip.album { background: #4a3a2c; color: #f6ece2; }
   .chip.event { background: #2c3f4a; color: #e2eef6; }
   #sheet .warn { color: var(--del); font-size: 14px; margin: 6px 0; }
-  .around { display: flex; align-items: center; gap: 6px; font-size: 14px; }
-  .around[hidden] { display: none; }
   .resultbar #closeness { width: auto; flex: none; }
-  .around select { width: auto; flex: none; }
   .sf-around select { width: auto; display: inline-block; margin-left: 4px; }
   #viewer { position: fixed; inset: 0; z-index: 20; background: #000; color: #eee; display: flex; flex-direction: column; }
   #viewer .top { display: flex; align-items: center; gap: 8px; padding: 8px 12px; padding-top: max(8px, env(safe-area-inset-top)); }
@@ -366,7 +363,6 @@
         <div class="wide frow dates"><label class="date">From <input name="from" placeholder="YYYY-MM-DD" inputmode="numeric" maxlength="10" autocomplete="off" enterkeyhint="search"></label>
           <label class="date">To <input name="to" placeholder="YYYY-MM-DD" inputmode="numeric" maxlength="10" autocomplete="off" enterkeyhint="search"></label>
           <button type="button" class="x" id="clear-dates" aria-label="Any date" hidden>✕</button></div>
-        <div id="around" class="wide around" hidden></div>
         <input name="place" class="wide" placeholder="Place contains" enterkeyhint="search">
         <div id="chips" class="wide"></div>
         <div id="addf" class="wide frow"><select id="addf-field" aria-label="Add a filter"></select><span id="addf-value"></span>

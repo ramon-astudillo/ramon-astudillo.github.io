@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "73";
+const APP_JS_VERSION = "74";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -279,7 +279,7 @@ function varied(rows, n, variety) {
 // against the query (a percentile of the whole library, so other filters do not move it).
 const CLOSENESS = [["0.05", "Closest 0.05%"], ["0.1", "Closest 0.1%"], ["0.25", "Closest 0.25%"], ["0.5", "Closest 0.5%"],
   ["1", "Closest 1%"], ["2", "Closest 2%"], ["5", "Closest 5%"], ["10", "Closest 10%"], ["25", "Closest 25%"]];
-// Around a day (Search from this photo, and beside the dates): ± days.
+// Around a day (Search from this photo): From/To become the day ± days, a plain date range.
 const AROUND = [[0, "same day"], [1, "1 day"], [3, "3 days"], [7, "1 week"], [14, "2 weeks"], [30, "1 month"], [90, "3 months"], [365, "1 year"]];
 const CLIP_NEAR = 200; // "same subject": this many nearest photos
 const Clip = {
@@ -857,7 +857,6 @@ const Search = {
     if (to) form.to.value = to;
     const f = { from: from || "", to: to || "", place: form.place.value.trim(),
       sort: $("#sort").value, random: $("#random").checked, variety: $("#variety").value, close: $("#closeness").value || "1" };
-    if (this.around) f.around = this.around.day + ":" + this.around.days;
     this.extra.forEach((x) => {
       const fd = FIELD.get(x.key);
       if (x.not) (f.not = f.not || []).push([x.key, x.value]);
@@ -929,26 +928,13 @@ const Search = {
     this.drawClear();
   },
 
-  // Around a day: From/To are day ± days; the ± list beside the dates changes it.
-  around: null, // {day, days}
+  // Around a day: From/To are the day ± days (only a date range: refine by editing the dates).
   setAround(day, days) {
     const form = $("#filters");
-    this.around = day ? { day, days } : null;
-    if (day) {
-      const t = Date.UTC(+day.slice(0, 4), +day.slice(5, 7) - 1, +day.slice(8, 10));
-      const iso = (ms) => new Date(ms).toISOString().slice(0, 10);
-      form.from.value = iso(t - days * 864e5);
-      form.to.value = iso(t + days * 864e5);
-    }
-    this.drawAround();
-  },
-  drawAround() {
-    const el = $("#around");
-    el.hidden = !this.around;
-    if (!this.around) return (el.innerHTML = "");
-    el.innerHTML = '<span class="muted">Dates are</span> ' + esc(this.around.day) + ' ± <select aria-label="How far around">' +
-      AROUND.map(([n, tx]) => '<option value="' + n + '"' + (n === this.around.days ? " selected" : "") + ">" + tx + "</option>").join("") + "</select>";
-    $("select", el).onchange = (ev) => { this.setAround(this.around.day, parseInt(ev.target.value, 10)); this.drawClear(); this.run(); };
+    const t = Date.UTC(+day.slice(0, 4), +day.slice(5, 7) - 1, +day.slice(8, 10));
+    const iso = (ms) => new Date(ms).toISOString().slice(0, 10);
+    form.from.value = iso(t - days * 864e5);
+    form.to.value = iso(t + days * 864e5);
   },
 
   // ✕ beside the dates when one is set; "Clear search" when anything is.
@@ -985,9 +971,6 @@ const Search = {
     }
     $("#sort").value = f.sort === "new" ? "new" : "old";
     $("#closeness").value = CLOSENESS.some(([v]) => v === f.close) ? f.close : "1";
-    const [ad, an] = (f.around || "").split(":");
-    this.around = ad ? { day: ad, days: parseInt(an, 10) || 0 } : null;
-    this.drawAround();
     $("#random").checked = !!f.random;
     if (f.tag && !f.tags) f.tags = [f.tag];
     this.extra = [];
@@ -2452,7 +2435,6 @@ const UI = {
       if (every) Search.extra.unshift({ key: "md", value: d.slice(5) });
       $$("[data-hevent]", f).filter((b) => b.checked).forEach((b) => Search.extra.push({ key: "event", value: b.dataset.hevent }));
       if (pick === "around") Search.setAround(d, parseInt(f.days.value, 10));
-      else Search.setAround(null);
       if (sim) Search.extra.unshift({ key: "sim", value: r.h + ":" + sim });
       Search.drawChips();
       sheet.hidden = true;
@@ -3933,21 +3915,18 @@ function wire() {
   // Clear all: dates, place and the added filters (order and Random stay).
   $("#filters").onreset = () => setTimeout(() => {
     Search.extra = [];
-    Search.setAround(null);
     Search.drawChips();
     Search.drawClear();
     Search.run();
   }, 0);
   // Any change searches again (the place box on Enter or leaving it).
   ["from", "to", "place"].forEach((n) => ($("#filters")[n].onchange = () => {
-    if (n !== "place") Search.setAround(null);
     Search.drawClear();
     Search.run();
   }));
   $("#clear-dates").onclick = () => {
     $("#filters").from.value = "";
     $("#filters").to.value = "";
-    Search.setAround(null);
     Search.drawClear();
     Search.run();
   };
