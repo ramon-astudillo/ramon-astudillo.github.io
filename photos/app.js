@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "81";
+const APP_JS_VERSION = "82";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -1586,6 +1586,8 @@ const Stats = {
   year: null,
   byDay: null, // "YYYY-MM-DD" -> rows
   person: null, // a person's faces shown instead of the calendar
+  sel: null, // marking an event: null (off), {} (pick the first day), {a} (pick the last)
+  undo: null, // the last event marked here: {what, restore}
   shownFaces: 60,
 
   build() {
@@ -1684,8 +1686,9 @@ const Stats = {
         const n = (this.byDay.get(k) || []).length;
         const ev = evDay.get(k);
         if (ev && evStart.get(ev[0]) === k) starts.push(ev[0]);
-        cells += '<button class="hd l' + this.level(n) + (k === today ? " now" : "") + (ev ? " ev" : "") + '"' + (ev ? ' style="--ev:' + ev[1] + '"' : "") +
-          (n ? ' data-day="' + k + '"' : " disabled") +
+        const inSel = this.sel && this.sel.a && (k === this.sel.a || (this.sel.b && k >= this.sel.a && k <= this.sel.b));
+        cells += '<button class="hd l' + this.level(n) + (k === today ? " now" : "") + (ev ? " ev" : "") + (inSel ? " sel" : "") + '"' + (ev ? ' style="--ev:' + ev[1] + '"' : "") +
+          ' data-day="' + k + '"' + (n || this.sel ? "" : " disabled") +
           ' aria-label="' + k + ": " + n + (ev ? ", " + esc(ev[0]) : "") + '">' + (n ? '<span>' + (n > 999 ? Math.round(n / 1000) + "k" : n) + "</span>" : "") + "</button>";
       }
       // Events starting on a day hidden by another event's colour still get their name.
@@ -1702,6 +1705,10 @@ const Stats = {
     box.innerHTML = this.tabsHtml() + this.evSwitch() + '<div class="st-head"><button id="st-prev" aria-label="Earlier year"' + (at > 0 ? "" : " disabled") + ">‹</button>" +
       '<select id="st-year" aria-label="Year">' + ys.slice().reverse().map((v) => '<option' + (v === this.year ? " selected" : "") + ">" + v + "</option>").join("") + "</select>" +
       '<button id="st-next" aria-label="Later year"' + (at < ys.length - 1 ? "" : " disabled") + ">›</button></div>" +
+      '<div class="st-mark">' + (this.sel
+        ? '<span class="st-mark-hint">' + (this.sel.b ? esc(this.sel.a + " to " + this.sel.b) + ": name the event" : this.sel.a ? "Now tap the last day (from " + esc(this.sel.a) + "; ‹ › change the year)" : "Tap the first day of the event") + "</span>" +
+          '<button id="st-mark-cancel">Cancel</button>'
+        : '<button id="st-mark">＋ Mark an event</button>' + (this.undo ? '<button id="st-undo">↶ Undo: ' + esc(this.undo.what) + "</button>" : "")) + "</div>" +
       '<p class="muted small">' + total.toLocaleString() + " photos on " + days + " days" +
       (best ? " · busiest " + esc(best[0].slice(5)) + " (" + best[1].toLocaleString() + ")" : "") +
       (partial ? " · " + partial.toLocaleString() + " more with only a month or year" : "") + "</p>" +
@@ -1715,11 +1722,96 @@ const Stats = {
     $("#st-prev").onclick = () => at > 0 && go(ys[at - 1]);
     $("#st-next").onclick = () => at < ys.length - 1 && go(ys[at + 1]);
     $$("[data-day]", box).forEach((b) => (b.onclick = () => {
-      const rs = (this.byDay.get(b.dataset.day) || []).slice().sort((a, b2) => dateOf(a).localeCompare(dateOf(b2)) || a.p.localeCompare(b2.p));
-      UI.open(0, rs);
+      const k = b.dataset.day;
+      if (this.sel) return this.pick(k);
+      const rs = (this.byDay.get(k) || []).slice().sort((a, b2) => dateOf(a).localeCompare(dateOf(b2)) || a.p.localeCompare(b2.p));
+      if (rs.length) UI.open(0, rs);
     }));
+    // Marking an event: first day, last day, then a name.
+    const keep = (f) => { const top = $("main").scrollTop; f(); this.render(); $("main").scrollTop = top; };
+    if ($("#st-mark")) $("#st-mark").onclick = () => keep(() => (this.sel = {}));
+    if ($("#st-mark-cancel")) $("#st-mark-cancel").onclick = () => keep(() => (this.sel = null));
+    if ($("#st-undo")) $("#st-undo").onclick = () => keep(() => {
+      this.undo.restore();
+      UI.toast("Undone: " + this.undo.what);
+      this.undo = null;
+    });
     $$("[data-event]", box).forEach((b) => (b.onclick = () => UI.open(0, byDate(evMembers.get(b.dataset.event) || []))));
     this.wireTabs(box);
+  },
+
+  // A day tapped while marking an event: the first, then the last (either order).
+  pick(k) {
+    const top = $("main").scrollTop;
+    if (!this.sel.a) this.sel = { a: k };
+    else {
+      this.sel = k < this.sel.a ? { a: k, b: this.sel.a } : { a: this.sel.a, b: k };
+      this.render();
+      $("main").scrollTop = top;
+      return this.markSheet();
+    }
+    this.render();
+    $("main").scrollTop = top;
+  },
+  // The photos of the chosen days (a date with a day: month- or year-only dates cannot be
+  // placed) go into one event, named here. The same checks as the bag: photos leaving
+  // another event, and events that would overlap. Undo puts each photo back where it was.
+  markSheet() {
+    const { a, b } = this.sel;
+    const rows = byDate(Index.rows.filter((r) => {
+      const d = (dateOf(r) || "").slice(0, 10);
+      return d.length === 10 && d >= a && d <= b && !(Labels.get(r.h) || {}).del;
+    }));
+    const sheet = $("#sheet");
+    const span = a === b ? a : a + " to " + b;
+    sheet.innerHTML = "<form><h3>" + esc("Event: " + span) + "</h3>" +
+      '<p class="muted small">' + rows.length.toLocaleString() + (rows.length === 1 ? " photo" : " photos") + " on these days" +
+      (rows.length ? "" : " (none: choose other days)") + ". Photos dated only to the month or year are not included.</p>" +
+      '<input name="v" list="dl-events" placeholder="Event name, e.g. Rio New Year 2006" autocomplete="off">' +
+      '<div class="row"><button type="submit" class="primary"' + (rows.length ? "" : " disabled") + ">Add " + rows.length + "</button>" +
+      '<button type="button" data-cancel>Cancel</button></div></form>';
+    UI.datalists();
+    sheet.hidden = false;
+    const f = $("form", sheet);
+    $("input", f).focus();
+    const close = () => {
+      sheet.hidden = true;
+      this.sel = null;
+      const top = $("main").scrollTop;
+      this.render();
+      $("main").scrollTop = top;
+    };
+    $("[data-cancel]", f).onclick = close;
+    f.onsubmit = (ev) => {
+      ev.preventDefault();
+      const v = f.v.value.trim();
+      if (!v) return;
+      const change = rows.filter((r) => (Labels.get(r.h) || EMPTY_LABELS).event !== v);
+      const before = new Map(change.map((r) => [r.h, (Labels.get(r.h) || EMPTY_LABELS).event]));
+      if (f.dataset.force !== v) {
+        const moved = change.filter((r) => before.get(r.h));
+        const cl = Events.clash(v, change);
+        if (cl.length || moved.length) {
+          f.dataset.force = v;
+          const from = new Map();
+          moved.forEach((r) => from.set(before.get(r.h), (from.get(before.get(r.h)) || 0) + 1));
+          ($(".warn", f) || $(".row", f).insertAdjacentElement("beforebegin", document.createElement("p"))).className = "warn";
+          $(".warn", f).textContent = (moved.length ? moved.length + " of these photos move out of their event (" +
+            Array.from(from).map(([n, c]) => "“" + n + "”: " + c).join(", ") + "). " : "") + (cl.length ? Events.clashText(v, cl) : "");
+          $("button[type=submit]", f).textContent = cl.length ? "Add anyway" : "Move them";
+          return;
+        }
+      }
+      Labels.addMany(change, "event", { event: v, on: true });
+      const what = "added " + change.length + (change.length === 1 ? " photo" : " photos") + " to “" + v + "”";
+      this.undo = change.length ? { what, restore: () => {
+        const back = new Map();
+        change.forEach((r) => { const o = before.get(r.h) || ""; if (!back.has(o)) back.set(o, []); back.get(o).push(r); });
+        for (const [o, rs] of back) Labels.addMany(rs, "event", o ? { event: o, on: true } : { event: v, on: false });
+      } } : null;
+      UI.toast(what.charAt(0).toUpperCase() + what.slice(1) + (rows.length > change.length ? " (" + (rows.length - change.length) + " were in it already)" : ""));
+      close();
+    };
   },
 
   tab() { const v = lsGet("photos_stats_tab"); return v === "people" || v === "tags" ? v : "calendar"; },

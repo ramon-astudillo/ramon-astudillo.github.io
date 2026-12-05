@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="81">
+<html lang="en" data-v="82">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -60,6 +60,9 @@
   .heat.with-ev { max-width: 640px; }
   .heat.with-ev .hw { grid-template-columns: 54px repeat(5, 1fr) 6px repeat(2, 1fr) minmax(64px, 1.7fr); }
   .hd.ev { box-shadow: inset 0 0 0 3px var(--ev); }
+  .hd.sel { outline: 3px solid var(--fg); outline-offset: -1px; z-index: 1; }
+  .st-mark { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0; }
+  .st-mark-hint { font-size: 14px; font-weight: 600; }
   .he { display: flex; flex-direction: column; justify-content: center; min-width: 0; }
   .he button { border: 0; background: none; padding: 0 0 0 4px; font-size: 12px; font-weight: 600; text-align: left;
     overflow: hidden; min-width: 0; line-height: 1.2; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
