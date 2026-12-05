@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "74";
+const APP_JS_VERSION = "75";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -222,10 +222,10 @@ const Events = {
 // time spans the whole day; one known only to the month or year is not counted).
 // clash(name, rows): the other events whose span would overlap name's once rows
 // are in it (rows leave their old events): [[other, from, to]].
-Events.span = function (rows) {
+Events.span = function (rows, dOf) {
   let lo = "", hi = "";
   for (const r of rows) {
-    const d = dateOf(r);
+    const d = (dOf || dateOf)(r);
     if (!d || d.length < 10) continue;
     const a = d.length === 10 ? d + " 00:00" : d.slice(0, 16), b = d.length === 10 ? d + " 23:59" : d.slice(0, 16);
     if (!lo || a < lo) lo = a;
@@ -253,6 +253,23 @@ Events.clash = function (name, rows) {
     if (other === name) continue;
     const sp = this.span(rs.filter((r) => !moving.has(r.h)));
     if (sp && sp[0] <= mine[1] && mine[0] <= sp[1]) out.push([other, sp[0], sp[1]]);
+  }
+  return out;
+};
+// clashWith(dates: hash -> new date): pairs of events that would overlap once
+// those photos have those dates and did not before (pairs with an event holding one of them).
+Events.clashWith = function (dates) {
+  const dOf = (r) => (dates.has(r.h) ? dates.get(r.h) : dateOf(r));
+  const spans = [], out = [];
+  for (const [name, rs] of this.members()) {
+    const sp = this.span(rs, dOf);
+    if (sp) spans.push([name, sp, rs.some((r) => dates.has(r.h)), this.span(rs)]);
+  }
+  const meet = (x, y) => !!(x && y && x[0] <= y[1] && y[0] <= x[1]);
+  for (let i = 0; i < spans.length; i++) for (let j = i + 1; j < spans.length; j++) {
+    const [a, x, ca, x0] = spans[i], [b, y, cb, y0] = spans[j];
+    // New overlaps only (two that overlapped already are not this change's doing).
+    if ((ca || cb) && meet(x, y) && !meet(x0, y0)) out.push([a, b]);
   }
   return out;
 };
@@ -612,8 +629,13 @@ const Labels = {
 
   // One label change on many photos: one event each, stored and sent once.
   addMany(rows, op, fields) {
-    if (!rows.length) return;
-    rows.forEach((row) => {
+    this.addEach(rows.map((row) => [row, op, fields]));
+  },
+  // Many label changes, each its own [row, op, fields] (an Undo putting back
+  // what each photo had): stored and sent once.
+  addEach(list) {
+    if (!list.length) return;
+    list.forEach(([row, op, fields]) => {
       const e = this.event(row, op, fields);
       this.own.push(e);
       this.applyOne(e);
@@ -1954,7 +1976,7 @@ const UI = {
     $("#bag-count").textContent = rows.length
       ? rows.length + (rows.length === 1 ? " photo" : " photos") + (hid ? " (and " + marked + ", hidden; Empty bag drops them)" : "")
       : hid ? "Nothing to show: the " + marked + " are hidden. Empty bag drops them." : "The bag is empty.";
-    $$(".bag-actions [data-batch], [data-flag], #bag-del, #bag-gif").forEach((b) => (b.disabled = !rows.length));
+    $$(".bag-actions [data-batch], [data-bset], [data-flag], #bag-del, #bag-gif").forEach((b) => (b.disabled = !rows.length));
     // ♥ / 🕓? on all; once every photo has it, the same button takes it off all.
     $$("[data-flag]").forEach((b) => {
       const all = rows.length && rows.every((r) => (Labels.get(r.h) || EMPTY_LABELS)[b.dataset.flag]);
@@ -1973,12 +1995,15 @@ const UI = {
       tag: { set: "tags", add: "Tag all ", dl: "dl-tags", ph: "e.g. beach, family" },
       album: { set: "albums", add: "Add all to an album: ", dl: "dl-albums", ph: "e.g. Lisbon 2024" },
       event: { add: "Add all to an event: ", dl: "dl-events", ph: "e.g. Rio New Year 2006" },
+      person: { add: "Tag a person on all ", dl: "dl-people", ph: "Name" },
     }[op];
     const noun = op;
+    if (op === "person") $("#dl-people").innerHTML = People.names().map((n) => '<option value="' + esc(n) + '">').join("");
     const sheet = $("#sheet");
     sheet.innerHTML = '<form><h3>' + esc((on ? K.add : "Remove " + noun + " from all ") + rows.length + " photos") + "</h3>" +
       '<input name="v" list="' + K.dl + '" placeholder="' + K.ph + '" autocomplete="off">' +
-      '<p class="muted small">One label change per photo; “Undo” in the bag reverses it.</p>' +
+      '<p class="muted small">One label change per photo; “Undo” in the bag reverses it.' +
+      (op === "person" ? " Hand tags only (the whole photo, no spot): faces named in Label → People stay." : "") + "</p>" +
       '<div class="row"><button type="submit" class="primary">' + (on ? "Add" : "Remove") + "</button>" +
       '<button type="button" data-cancel>Cancel</button></div></form>';
     this.datalists();
@@ -1991,6 +2016,9 @@ const UI = {
       let v = $("input", f).value.trim();
       if (!v) return;
       if (op === "tag") v = v.toLowerCase();
+      // A person: the name as shown may be a merge target, so names reading as it count.
+      const names = (r) => Array.from((Labels.get(r.h) || EMPTY_LABELS).people).filter((n) => People.canon(n) === People.canon(v));
+      if (op === "person") return this.batchPerson(rows, v, on, names);
       const has = (r) => {
         const s = Labels.get(r.h);
         return !!(s && (op === "event" ? s.event === v : s[K.set].has(v)));
@@ -2027,6 +2055,123 @@ const UI = {
       this.toast(what + " photos" + (rows.length > change.length ? " (" + (rows.length - change.length) + " already " + (on ? "had it)" : "did not)") : ""));
       this.tagOptions();
       this.renderBag();
+    };
+  },
+  // A hand person tag on (or off) every photo in the bag. Off takes every name
+  // reading as it (merged names); Undo puts each back, with its spot.
+  batchPerson(rows, v, on, names) {
+    const change = rows.filter((r) => !!names(r).length !== on);
+    let list, back;
+    if (on) {
+      list = change.map((r) => [r, "person", { name: v, on: true }]);
+      back = change.map((r) => [r, "person", { name: v, on: false }]);
+    } else {
+      list = [];
+      back = [];
+      change.forEach((r) => names(r).forEach((n) => {
+        const sp = Labels.get(r.h).spots.get(n);
+        list.push([r, "person", { name: n, on: false }]);
+        back.push([r, "person", Object.assign({ name: n, on: true }, sp ? { x: sp.x, y: sp.y } : {})]);
+      }));
+    }
+    Labels.addEach(list);
+    $("#sheet").hidden = true;
+    const what = (on ? "tagged " : "removed ") + "“" + v + "” " + (on ? "on " : "from ") + change.length;
+    this.undoBatch = change.length ? { op: "person", rows: change, what, restore: () => Labels.addEach(back) } : null;
+    this.toast(what + " photos" + (rows.length > change.length ? " (" + (rows.length - change.length) + " already " + (on ? "had it)" : "did not)") : ""));
+    this.renderBag();
+  },
+  // A date or a place set on (or cleared from) every photo in the bag. The photos
+  // had their own, so Undo puts back what each one had. A date also answers 🕓?
+  // (Undo flags it again). Checked first: one date for photos from different days
+  // (their days are lost), and events that would overlap in time.
+  batchSet(kind) {
+    const rows = Bag.rows();
+    const sheet = $("#sheet");
+    const days = Array.from(new Set(rows.map((r) => (dateOf(r) || "").slice(0, 10)).filter(Boolean))).sort();
+    const places = new Set(rows.map((r) => ((Labels.get(r.h) || EMPTY_LABELS).place || {}).place || ""));
+    const one = (arr) => (arr.length === 1 ? arr[0] : "");
+    const html = kind === "date"
+      ? '<input name="v" placeholder="YYYY, YYYY-MM or YYYY-MM-DD" inputmode="numeric" value="' + esc(one(days)) + '">' +
+        '<label class="small">Until, optional (a range) <input name="to" placeholder="YYYY, YYYY-MM or YYYY-MM-DD" inputmode="numeric"></label>' +
+        '<label class="small"><input type="checkbox" name="approx" style="width:auto"> About (not sure)</label>' +
+        '<p class="muted small">' + (days.length > 1 ? "Now from " + days[0] + " to " + days[days.length - 1] + ". " : "") +
+        "Shown instead of each photo's own date; the photos are not changed. Give only what you know (a year is fine).</p>"
+      : '<input name="v" list="dl-places" placeholder="Country > City > Place, or any text" autocomplete="off" value="' + esc(places.size === 1 ? Array.from(places)[0] : "") + '">' +
+        '<input name="coords" placeholder="Coordinates, optional: 38.71, -9.13">';
+    sheet.innerHTML = "<form><h3>" + esc((kind === "date" ? "Date of all " : "Place of all ") + rows.length + " photos") + "</h3>" + html +
+      '<p class="muted small">“Undo” in the bag puts back what each photo had.</p>' +
+      '<div class="row"><button type="submit" class="primary">Set</button><button type="button" data-clear>Clear on all</button>' +
+      '<button type="button" data-cancel>Cancel</button></div></form>';
+    this.datalists();
+    sheet.hidden = false;
+    const f = $("form", sheet);
+    $("input", f).focus();
+    $("[data-cancel]", f).onclick = () => (sheet.hidden = true);
+    const ok = /^(19|20)\d\d(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?)?$/;
+    const warn = (text, button) => {
+      ($(".warn", f) || $(".row", f).insertAdjacentElement("beforebegin", document.createElement("p"))).className = "warn";
+      $(".warn", f).textContent = text;
+      $("button[type=submit]", f).textContent = button;
+    };
+    const apply = (fields, label) => {
+      const list = [], back = [];
+      for (const r of rows) {
+        const s = Labels.get(r.h) || EMPTY_LABELS;
+        if (kind === "date") {
+          list.push([r, "date", fields]);
+          back.push([r, "date", s.date ? Object.assign({ d: s.date }, s.dateTo ? { to: s.dateTo } : {}, s.approx ? { approx: true } : {}) : { d: "" }]);
+          if (fields.d && s.baddate) {
+            list.push([r, "baddate", { on: false }]);
+            back.push([r, "baddate", { on: true }]);
+          }
+        } else {
+          list.push([r, "place", fields]);
+          back.push([r, "place", s.place ? Object.assign({ place: s.place.place }, s.place.lat != null ? { lat: s.place.lat, lon: s.place.lon } : {}) : { place: "" }]);
+        }
+      }
+      Labels.addEach(list);
+      sheet.hidden = true;
+      const what = label + " on " + rows.length;
+      this.undoBatch = { op: kind, rows, what, restore: () => Labels.addEach(back) };
+      this.toast(what + " photos");
+      this.renderBag();
+    };
+    $("[data-clear]", f).onclick = () => apply(kind === "date" ? { d: "" } : { place: "" }, kind === "date" ? "cleared the date" : "cleared the place");
+    f.onsubmit = (ev) => {
+      ev.preventDefault();
+      const v = f.v.value.trim();
+      if (!v) return;
+      if (kind === "place") {
+        let lat, lon;
+        const c = f.coords.value.trim();
+        if (c) {
+          const m = c.match(/^\s*(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)\s*$/);
+          if (!m) return this.toast("Coordinates as: latitude, longitude");
+          lat = parseFloat(m[1]);
+          lon = parseFloat(m[2]);
+        }
+        const place = v.split(">").map((x) => x.trim()).filter(Boolean).join(" > ");
+        return apply(lat == null ? { place } : { place, lat, lon }, "set the place “" + place + "”");
+      }
+      const to = f.to.value.trim();
+      if (!ok.test(v) || (to && !ok.test(to))) return this.toast("Use YYYY, YYYY-MM or YYYY-MM-DD");
+      if (to && to < v) return this.toast("“Until” comes before the date");
+      const fields = Object.assign({ d: v }, to ? { to } : {}, f.approx.checked ? { approx: true } : {});
+      const key = JSON.stringify(fields);
+      if (f.dataset.force !== key) {
+        const notes = [];
+        // A day (or finer) given to photos from several days: each loses its own.
+        const full = days.filter((d) => d.length === 10);
+        if (full.length > 1 && v.length >= 10) notes.push("These photos are from " + full.length + " different days (" + full[0] + " to " + full[full.length - 1] + "); all will show " + v + ".");
+        const cl = Events.clashWith(new Map(rows.map((r) => [r.h, v])));
+        if (cl.length) notes.push("Events would overlap in time: " + cl.map(([a, b]) => "“" + a + "” and “" + b + "”").join(", ") + ". Events do not overlap: check the dates, or set anyway if one is wrong.");
+        if (notes.length) {
+          f.dataset.force = key;
+          return warn(notes.join(" "), "Set anyway");
+        }
+      }
+      apply(fields, "set the date " + v + (to ? " – " + to : "") + (fields.approx ? " (about)" : ""));
     };
   },
   // ♥ or 🕓? on every photo in the bag (off when all have it). No question
@@ -3960,6 +4105,7 @@ function wire() {
   $("#v-bag").onclick = () => UI.toggleBag();
   $$("[data-batch]").forEach((b) => (b.onclick = () => UI.batch(b.dataset.batch, b.dataset.on === "1")));
   $("#bag-undo").onclick = () => UI.undoLast();
+  $$("[data-bset]").forEach((b) => (b.onclick = () => UI.batchSet(b.dataset.bset)));
   $("#bag-del").onclick = () => UI.batchDel();
   $$("[data-flag]").forEach((b) => (b.onclick = () => UI.batchFlag(b.dataset.flag)));
   $("#bag-gif").onclick = () => Gif.sheet();
