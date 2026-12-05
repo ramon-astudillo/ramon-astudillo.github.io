@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "80";
+const APP_JS_VERSION = "81";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -1617,6 +1617,7 @@ const Stats = {
     if (!Index.rows.length) { box.innerHTML = '<p class="muted">Loading the library…</p>'; return; }
     if (this.person) return this.renderPerson();
     if (this.tab() === "people") return this.renderPeople();
+    if (this.tab() === "tags") return this.renderTags();
     if (lsGet("photos_stats_evonly") === "1") return this.renderEvents();
     this.build();
     const ys = this.years();
@@ -1721,7 +1722,7 @@ const Stats = {
     this.wireTabs(box);
   },
 
-  tab() { return lsGet("photos_stats_tab") === "people" ? "people" : "calendar"; },
+  tab() { const v = lsGet("photos_stats_tab"); return v === "people" || v === "tags" ? v : "calendar"; },
   // Each event's colour, the same on the calendar and in the list: by order of first day.
   evColours() {
     const evs = Array.from(Events.members(), ([name, rs]) => [name, (Events.span(rs) || [dateOf(byDate(rs)[0]) || "9"])[0]]);
@@ -1770,7 +1771,7 @@ const Stats = {
   },
   tabsHtml() {
     const b = (k, text) => '<button data-sttab="' + k + '"' + (this.tab() === k ? ' class="on"' : "") + ">" + text + "</button>";
-    return '<div class="st-tabs">' + b("calendar", "Calendar") + b("people", "People") + "</div>";
+    return '<div class="st-tabs">' + b("calendar", "Calendar") + b("people", "People") + b("tags", "Tags") + "</div>";
   },
   wireTabs(box) {
     if ($("#st-evonly", box)) $("#st-evonly", box).onchange = (ev) => {
@@ -1783,6 +1784,34 @@ const Stats = {
       this.render();
       $("main").scrollTop = 0;
     }));
+  },
+  // Tags: each with its number of photos (a bar against the most used), the years it
+  // spans, most used first; tap one for its photos. Photos marked to delete do not count.
+  renderTags() {
+    const box = $("#stats-body");
+    const m = new Map();
+    let tagged = 0;
+    for (const [h, s] of Labels.state) {
+      if (!s.tags.size || s.del) continue;
+      const r = Index.byHash.get(h);
+      if (!r) continue;
+      tagged++;
+      for (const tg of s.tags) { if (!m.has(tg)) m.set(tg, []); m.get(tg).push(r); }
+    }
+    const all = Array.from(m).sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
+    const top = all.length ? all[0][1].length : 1;
+    const years = (rs) => {
+      const ys = rs.map((r) => (dateOf(r) || "").slice(0, 4)).filter(Boolean).sort();
+      return !ys.length ? "no date" : ys[0] === ys[ys.length - 1] ? ys[0] : ys[0] + "–" + ys[ys.length - 1];
+    };
+    box.innerHTML = this.tabsHtml() + (all.length
+      ? '<p class="muted small">' + all.length + (all.length === 1 ? " tag" : " tags") + " on " + tagged.toLocaleString() + " photos · most used first · tap one for its photos</p>" +
+        '<div class="st-tags">' + all.map(([tg, rs], i) => '<button class="st-tag" data-tag="' + i + '"><span class="st-tagn">' + esc(tg) +
+          '</span><span class="st-bar"><span style="width:' + Math.max(2, Math.round(100 * rs.length / top)) + '%"></span></span>' +
+          '<span class="st-tagc">' + rs.length.toLocaleString() + '</span><span class="st-tagy muted small">' + esc(years(rs)) + "</span></button>").join("") + "</div>"
+      : '<p class="muted">No tags yet. Add them from a photo\'s Details or from the bag.</p>');
+    $$("[data-tag]", box).forEach((b) => (b.onclick = () => UI.open(0, byDate(all[parseInt(b.dataset.tag, 10)][1]))));
+    this.wireTabs(box);
   },
   renderPeople() {
     const box = $("#stats-body");
