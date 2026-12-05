@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "86";
+const APP_JS_VERSION = "87";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -1013,8 +1013,9 @@ const Search = {
     let re = null;
     if (f.regex) re = new RegExp(f.regex, "i"); // a bad pattern throws; caller shows it
     // From/To are days; one left empty means the first or last photo. With
-    // neither, photos of unknown date are included too. A date known only to
-    // the year or month is in range when that year or month overlaps it.
+    // neither, photos of unknown date are included too. A photo matches when all
+    // the days it may be from are in range: a date known only to the year or month
+    // needs that whole year or month asked for, a hand range both its ends (D29).
     const from = f.from || "";
     const to = f.to || "";
     const place = f.place.toLowerCase();
@@ -1038,10 +1039,10 @@ const Search = {
         if (d) return false;
       } else if (from || to) {
         if (!d) return false;
-        const day = d.slice(0, 10);
-        const end = ((s && s.date && s.dateTo) || d).slice(0, 10); // a hand range ends at "to"
-        if (from && (end + "-99-99").slice(0, 10) < from) return false;
-        if (to && (day + "-00-00").slice(0, 10) > to) return false;
+        const first = (d.slice(0, 10) + "-01-01").slice(0, 10);
+        const last = lastDay(((s && s.date && s.dateTo) || d).slice(0, 10)); // a hand range ends at "to"
+        if (from && first < from) return false;
+        if (to && last > to) return false;
       }
       if (f.album === "dated" && r.al) return false;
       if (f.album && f.album !== "dated" && r.al !== f.album) return false;
@@ -1594,12 +1595,21 @@ const Stats = {
   undo: null, // the last event marked here: {what, restore}
   shownFaces: 60,
 
+  // One exact day per photo: dates known only to the month or year, and hand ranges
+  // ("between"), are not put on a day (a search of that day would not find them, D29).
+  exactDay(r) {
+    const s = Labels.get(r.h);
+    const d = dateOf(r);
+    if (!d || d.length < 10) return "";
+    if (s && s.date && s.dateTo && s.dateTo.slice(0, 10) !== d.slice(0, 10)) return "";
+    return d.slice(0, 10);
+  },
   build() {
     const by = new Map();
     for (const r of Index.rows) {
       if ((Labels.get(r.h) || {}).del) continue;
-      const d = dateOf(r);
-      if (!d || d.length < 10) continue;
+      const d = this.exactDay(r);
+      if (!d) continue;
       const k = d.slice(0, 10);
       if (!by.has(k)) by.set(k, []);
       by.get(k).push(r);
@@ -1648,7 +1658,7 @@ const Stats = {
     let partial = 0;
     for (const r of Index.rows) {
       const d = dateOf(r);
-      if (d && d.length < 10 && d.startsWith(this.year) && !(Labels.get(r.h) || {}).del) partial++;
+      if (d && d.startsWith(this.year) && !this.exactDay(r) && !(Labels.get(r.h) || {}).del) partial++;
     }
 
     // Events (hand labels): every day from the first photo to the last gets the event's
@@ -1715,7 +1725,7 @@ const Stats = {
         : '<button id="st-mark">＋ Mark an event</button>' + (this.undo ? '<button id="st-undo">↶ Undo: ' + esc(this.undo.what) + "</button>" : "")) + "</div>" +
       '<p class="muted small">' + total.toLocaleString() + " photos on " + days + " days" +
       (best ? " · busiest " + esc(best[0].slice(5)) + " (" + best[1].toLocaleString() + ")" : "") +
-      (partial ? " · " + partial.toLocaleString() + " more with only a month or year" : "") + "</p>" +
+      (partial ? " · " + partial.toLocaleString() + " more without an exact day (a month, a year or a range)" : "") + "</p>" +
       '<div class="heat' + (evs.length ? " with-ev" : "") + '"><div class="hw hh"><span class="hm"></span>' +
       ["M", "T", "W", "T", "F", "S", "S"].map((d) => '<span class="hd">' + d + "</span>").join("") + (evs.length ? "<span></span>" : "") + "</div>" + rows + "</div>" +
       '<p class="hkey muted small">0 ' + key + " " + (c[2] + 1) + "+ · shades: 1–" + c[0] + ", –" + c[1] + ", –" + c[2] + ", more. Tap a day to search it." +
@@ -2060,6 +2070,13 @@ const Stats = {
     if ($("#st-hand")) $("#st-hand").onclick = () => UI.open(0, handOnly);
   },
 };
+
+// The last day a date may be: "2012" -> 2012-12-31, "2012-02" -> 2012-02-29, a day itself.
+function lastDay(d) {
+  if (d.length >= 10) return d.slice(0, 10);
+  if (d.length === 7) return d + "-" + String(new Date(Date.UTC(+d.slice(0, 4), +d.slice(5, 7), 0)).getUTCDate()).padStart(2, "0");
+  return d.slice(0, 4) + "-12-31";
+}
 
 // Rows by date (no date last), then path.
 function byDate(rows) {
