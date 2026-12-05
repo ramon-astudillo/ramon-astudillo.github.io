@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="79">
+<html lang="en" data-v="80">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -66,6 +66,14 @@
   /* People on Stats: each person's largest face, photo count on it, name under. */
   .st-tabs { display: flex; gap: 6px; margin: 0 0 10px; }
   .st-tabs button.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  .st-evonly { margin: 0 0 8px; }
+  .st-evy { margin: 16px 0 6px; font-size: 16px; }
+  .st-ev { display: flex; align-items: center; gap: 10px; width: 100%; max-width: 640px; text-align: left; padding: 6px; margin-bottom: 6px;
+    border-left: 5px solid var(--ev); }
+  .st-ev .tile { width: 64px; height: 64px; flex: none; border-radius: 8px; overflow: hidden; }
+  .st-ev .tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .st-evt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .st-evt b { overflow-wrap: anywhere; }
   .st-people { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; max-width: 640px; }
   .st-person { position: relative; padding: 0; border: 0; background: none; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
   .st-person canvas, .st-initial { width: 100%; aspect-ratio: 1; border-radius: 10px; background: var(--tile); display: block; }

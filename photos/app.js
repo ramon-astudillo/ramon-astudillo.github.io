@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "79";
+const APP_JS_VERSION = "80";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -1617,6 +1617,7 @@ const Stats = {
     if (!Index.rows.length) { box.innerHTML = '<p class="muted">Loading the library…</p>'; return; }
     if (this.person) return this.renderPerson();
     if (this.tab() === "people") return this.renderPeople();
+    if (lsGet("photos_stats_evonly") === "1") return this.renderEvents();
     this.build();
     const ys = this.years();
     if (!ys.length) { box.innerHTML = '<p class="muted">No dated photos.</p>'; return; }
@@ -1653,8 +1654,9 @@ const Stats = {
       evMembers.set(name, rs);
     }
     evs.sort((a, b) => a[1].localeCompare(b[1]));
-    evs.forEach(([name, a, b], i) => {
-      const col = EVENT_COLOURS[i % EVENT_COLOURS.length];
+    const cols = this.evColours();
+    evs.forEach(([name, a, b]) => {
+      const col = cols.get(name);
       for (const d = new Date(+a.slice(0, 4), +a.slice(5, 7) - 1, +a.slice(8, 10)); iso(d) <= b; d.setDate(d.getDate() + 1)) {
         const k = iso(d);
         if (!k.startsWith(this.year)) continue;
@@ -1662,7 +1664,7 @@ const Stats = {
         if (!evDay.has(k)) evDay.set(k, [name, col]);
       }
     });
-    const colourOf = new Map(evs.map(([name], i) => [name, EVENT_COLOURS[i % EVENT_COLOURS.length]]));
+    const colourOf = cols;
     // Weeks from the Monday on or before 1 January to the one holding 31 December.
     const first = new Date(y, 0, 1);
     const monday = new Date(y, 0, 1 - ((first.getDay() + 6) % 7));
@@ -1696,7 +1698,7 @@ const Stats = {
 
     const key = [0, 1, 2, 3, 4].map((l) => '<span class="hd l' + l + '"></span>').join("");
     const c = this.cuts;
-    box.innerHTML = this.tabsHtml() + '<div class="st-head"><button id="st-prev" aria-label="Earlier year"' + (at > 0 ? "" : " disabled") + ">‹</button>" +
+    box.innerHTML = this.tabsHtml() + this.evSwitch() + '<div class="st-head"><button id="st-prev" aria-label="Earlier year"' + (at > 0 ? "" : " disabled") + ">‹</button>" +
       '<select id="st-year" aria-label="Year">' + ys.slice().reverse().map((v) => '<option' + (v === this.year ? " selected" : "") + ">" + v + "</option>").join("") + "</select>" +
       '<button id="st-next" aria-label="Later year"' + (at < ys.length - 1 ? "" : " disabled") + ">›</button></div>" +
       '<p class="muted small">' + total.toLocaleString() + " photos on " + days + " days" +
@@ -1720,11 +1722,62 @@ const Stats = {
   },
 
   tab() { return lsGet("photos_stats_tab") === "people" ? "people" : "calendar"; },
+  // Each event's colour, the same on the calendar and in the list: by order of first day.
+  evColours() {
+    const evs = Array.from(Events.members(), ([name, rs]) => [name, (Events.span(rs) || [dateOf(byDate(rs)[0]) || "9"])[0]]);
+    evs.sort((a, b) => a[1].localeCompare(b[1]) || a[0].localeCompare(b[0]));
+    return new Map(evs.map(([name], i) => [name, EVENT_COLOURS[i % EVENT_COLOURS.length]]));
+  },
+  // Calendar tab: "Events only" swaps the year grid for every event in time order.
+  evSwitch() {
+    return '<label class="switch small st-evonly"><input type="checkbox" id="st-evonly"' + (lsGet("photos_stats_evonly") === "1" ? " checked" : "") +
+      '><span class="track"></span>Events only</label>';
+  },
+  renderEvents() {
+    const box = $("#stats-body");
+    const evs = [];
+    for (const [name, rs] of Events.members()) {
+      const sp = Events.span(rs);
+      const rows = byDate(rs);
+      // Events whose photos have only a month or year sort by that.
+      const start = sp ? sp[0].slice(0, 10) : (dateOf(rows[0]) || "");
+      evs.push({ name, rows, start, end: sp ? sp[1].slice(0, 10) : start });
+    }
+    evs.sort((a, b) => (a.start || "9").localeCompare(b.start || "9") || a.name.localeCompare(b.name));
+    const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const day = (d) => (d.length >= 10 ? +d.slice(8, 10) + " " : "") + (d.length >= 7 ? MON[+d.slice(5, 7) - 1] : "");
+    const when = (e) => !e.start ? "no date" : e.end === e.start ? day(e.start) :
+      e.start.slice(0, 7) === e.end.slice(0, 7) && e.start.length >= 10 ? +e.start.slice(8, 10) + "–" + day(e.end) :
+      day(e.start) + " – " + day(e.end) + (e.end.slice(0, 4) !== e.start.slice(0, 4) ? " " + e.end.slice(0, 4) : "");
+    let html = "", year = "";
+    const cols = this.evColours();
+    evs.forEach((e, i) => {
+      const y = e.start.slice(0, 4) || "No date";
+      if (y !== year) { html += '<h3 class="st-evy">' + esc(y) + "</h3>"; year = y; }
+      html += '<button class="st-ev" data-evi="' + i + '" style="--ev:' + cols.get(e.name) + '"><span class="tile"><img alt=""></span>' +
+        '<span class="st-evt"><b>' + esc(e.name) + '</b><span class="muted small">' + esc(when(e)) + " · " + e.rows.length.toLocaleString() +
+        (e.rows.length === 1 ? " photo" : " photos") + "</span></span></button>";
+    });
+    box.innerHTML = this.tabsHtml() + this.evSwitch() +
+      (evs.length ? '<p class="muted small">' + evs.length + (evs.length === 1 ? " event" : " events") + ", oldest first · tap one for its photos</p>" + html
+        : '<p class="muted">No events yet. Add one from a photo\'s Details or from the bag.</p>');
+    $$("[data-evi]", box).forEach((b) => {
+      const e = evs[parseInt(b.dataset.evi, 10)];
+      Thumbs.want($("img", b), e.rows[Math.floor(e.rows.length / 2)]);
+      b.onclick = () => UI.open(0, e.rows);
+    });
+    this.wireTabs(box);
+  },
   tabsHtml() {
     const b = (k, text) => '<button data-sttab="' + k + '"' + (this.tab() === k ? ' class="on"' : "") + ">" + text + "</button>";
     return '<div class="st-tabs">' + b("calendar", "Calendar") + b("people", "People") + "</div>";
   },
   wireTabs(box) {
+    if ($("#st-evonly", box)) $("#st-evonly", box).onchange = (ev) => {
+      lsSet("photos_stats_evonly", ev.target.checked ? "1" : "0");
+      this.render();
+      $("main").scrollTop = 0;
+    };
     $$("[data-sttab]", box).forEach((b) => (b.onclick = () => {
       lsSet("photos_stats_tab", b.dataset.sttab);
       this.render();
