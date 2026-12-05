@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "77";
+const APP_JS_VERSION = "78";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -1579,9 +1579,14 @@ const Gif = {
 // enough to read and the year is a scroll away. The shades are set from the
 // whole library (quartiles of the busy days), so one year reads against another.
 // Counted: photos and videos with a full date, not marked to delete.
+// Event colours on the Stats calendar: neighbours in time take different ones.
+const EVENT_COLOURS = ["#e8590c", "#1c7ed6", "#2f9e44", "#ae3ec9", "#f59f00", "#d6336c", "#0c8599", "#7048e8"];
+
 const Stats = {
   year: null,
   byDay: null, // "YYYY-MM-DD" -> rows
+  person: null, // a person's faces shown instead of the calendar
+  shownFaces: 60,
 
   build() {
     const by = new Map();
@@ -1610,6 +1615,7 @@ const Stats = {
   render() {
     const box = $("#stats-body");
     if (!Index.rows.length) { box.innerHTML = '<p class="muted">Loading the library…</p>'; return; }
+    if (this.person) return this.renderPerson();
     this.build();
     const ys = this.years();
     if (!ys.length) { box.innerHTML = '<p class="muted">No dated photos.</p>'; return; }
@@ -1635,6 +1641,27 @@ const Stats = {
       if (d && d.length < 10 && d.startsWith(this.year) && !(Labels.get(r.h) || {}).del) partial++;
     }
 
+    // Events (hand labels): every day from the first photo to the last gets the event's
+    // colour; the name goes beside the week of its first day in this year.
+    const evDay = new Map(), evStart = new Map(), evMembers = new Map();
+    const evs = [];
+    for (const [name, rs] of Events.members()) {
+      const sp = Events.span(rs);
+      if (!sp || sp[1].slice(0, 4) < this.year || sp[0].slice(0, 4) > this.year) continue;
+      evs.push([name, sp[0].slice(0, 10), sp[1].slice(0, 10)]);
+      evMembers.set(name, rs);
+    }
+    evs.sort((a, b) => a[1].localeCompare(b[1]));
+    evs.forEach(([name, a, b], i) => {
+      const col = EVENT_COLOURS[i % EVENT_COLOURS.length];
+      for (const d = new Date(+a.slice(0, 4), +a.slice(5, 7) - 1, +a.slice(8, 10)); iso(d) <= b; d.setDate(d.getDate() + 1)) {
+        const k = iso(d);
+        if (!k.startsWith(this.year)) continue;
+        if (!evStart.has(name)) evStart.set(name, k);
+        if (!evDay.has(k)) evDay.set(k, [name, col]);
+      }
+    });
+    const colourOf = new Map(evs.map(([name], i) => [name, EVENT_COLOURS[i % EVENT_COLOURS.length]]));
     // Weeks from the Monday on or before 1 January to the one holding 31 December.
     const first = new Date(y, 0, 1);
     const monday = new Date(y, 0, 1 - ((first.getDay() + 6) % 7));
@@ -1645,16 +1672,24 @@ const Stats = {
       const m = thu.getFullYear() < y ? 0 : thu.getFullYear() > y ? 11 : thu.getMonth();
       const newMonth = m !== prevMonth;
       let cells = "";
+      const starts = [];
       for (let i = 0; i < 7; i++) {
         const d = new Date(w); d.setDate(d.getDate() + i);
         const k = iso(d);
         if (d.getFullYear() !== y) { cells += '<span class="hd out"></span>'; continue; }
         const n = (this.byDay.get(k) || []).length;
-        cells += '<button class="hd l' + this.level(n) + (k === today ? " now" : "") + '"' + (n ? ' data-day="' + k + '"' : " disabled") +
-          ' aria-label="' + k + ": " + n + '">' + (n ? '<span>' + (n > 999 ? Math.round(n / 1000) + "k" : n) + "</span>" : "") + "</button>";
+        const ev = evDay.get(k);
+        if (ev && evStart.get(ev[0]) === k) starts.push(ev[0]);
+        cells += '<button class="hd l' + this.level(n) + (k === today ? " now" : "") + (ev ? " ev" : "") + '"' + (ev ? ' style="--ev:' + ev[1] + '"' : "") +
+          (n ? ' data-day="' + k + '"' : " disabled") +
+          ' aria-label="' + k + ": " + n + (ev ? ", " + esc(ev[0]) : "") + '">' + (n ? '<span>' + (n > 999 ? Math.round(n / 1000) + "k" : n) + "</span>" : "") + "</button>";
       }
+      // Events starting on a day hidden by another event's colour still get their name.
+      for (const [name, a] of evs) if (!starts.includes(name) && evStart.get(name) && evStart.get(name) >= iso(w) &&
+        evStart.get(name) <= iso(new Date(w.getFullYear(), w.getMonth(), w.getDate() + 6))) starts.push(name);
+      const names = evs.length ? '<span class="he">' + starts.map((n) => '<button data-event="' + esc(n) + '" style="color:' + colourOf.get(n) + '">' + esc(n) + "</button>").join("") + "</span>" : "";
       rows += '<div class="hw' + (newMonth && prevMonth !== -1 ? " gap" : "") + '"><span class="hm">' +
-        (newMonth ? "<b>" + MON[m] + "</b>" : "") + ' <span class="muted">' + (w.getFullYear() === y && w.getMonth() === m ? w.getDate() : "") + "</span></span>" + cells + "</div>";
+        (newMonth ? "<b>" + MON[m] + "</b>" : "") + ' <span class="muted">' + (w.getFullYear() === y && w.getMonth() === m ? w.getDate() : "") + "</span></span>" + cells + names + "</div>";
       prevMonth = m;
     }
 
@@ -1666,9 +1701,11 @@ const Stats = {
       '<p class="muted small">' + total.toLocaleString() + " photos on " + days + " days" +
       (best ? " · busiest " + esc(best[0].slice(5)) + " (" + best[1].toLocaleString() + ")" : "") +
       (partial ? " · " + partial.toLocaleString() + " more with only a month or year" : "") + "</p>" +
-      '<div class="heat"><div class="hw hh"><span class="hm"></span>' +
-      ["M", "T", "W", "T", "F", "S", "S"].map((d) => '<span class="hd">' + d + "</span>").join("") + "</div>" + rows + "</div>" +
-      '<p class="hkey muted small">0 ' + key + " " + (c[2] + 1) + "+ · shades: 1–" + c[0] + ", –" + c[1] + ", –" + c[2] + ", more. Tap a day to see it.</p>";
+      '<div class="heat' + (evs.length ? " with-ev" : "") + '"><div class="hw hh"><span class="hm"></span>' +
+      ["M", "T", "W", "T", "F", "S", "S"].map((d) => '<span class="hd">' + d + "</span>").join("") + (evs.length ? "<span></span>" : "") + "</div>" + rows + "</div>" +
+      '<p class="hkey muted small">0 ' + key + " " + (c[2] + 1) + "+ · shades: 1–" + c[0] + ", –" + c[1] + ", –" + c[2] + ", more. Tap a day to see it." +
+      (evs.length ? " Coloured rings: event days (tap a name for its photos)." : "") + "</p>" +
+      this.peopleHtml();
 
     const go = (v) => { this.year = v; lsSet("photos_stats_year", v); this.render(); $("main").scrollTop = 0; window.scrollTo(0, 0); };
     $("#st-year").onchange = (ev) => go(ev.target.value);
@@ -1678,8 +1715,69 @@ const Stats = {
       const rs = (this.byDay.get(b.dataset.day) || []).slice().sort((a, b2) => dateOf(a).localeCompare(dateOf(b2)) || a.p.localeCompare(b2.p));
       UI.open(0, rs);
     }));
+    $$("[data-event]", box).forEach((b) => (b.onclick = () => UI.open(0, byDate(evMembers.get(b.dataset.event) || []))));
+    this.wirePeople(box);
+  },
+
+  // Everyone named (faces, a face's own name, hand tags): their largest face with the
+  // number of photos on it, most photos first. Tap one: all their faces.
+  peopleHtml() {
+    const all = Array.from(People.everyone()).filter(([, p]) => p.photos.size).sort((a, b) => b[1].photos.size - a[1].photos.size || a[0].localeCompare(b[0]));
+    if (!all.length) return "";
+    this.people = all;
+    return '<h3 class="st-h">People <span class="muted small">' + all.length + " named · tap one for their faces</span></h3>" +
+      '<div class="st-people">' + all.map(([n, p], i) => '<button class="st-person" data-person="' + i + '" aria-label="' + esc(n) + '">' +
+        (p.faces.length ? '<canvas width="160" height="160"></canvas>' : '<span class="st-initial">' + esc(n.slice(0, 1).toUpperCase()) + "</span>") +
+        '<span class="st-n">' + p.photos.size.toLocaleString() + '</span><span class="st-name">' + esc(n) + "</span></button>").join("") + "</div>";
+  },
+  wirePeople(box) {
+    $$("[data-person]", box).forEach((b) => {
+      const [n, p] = this.people[parseInt(b.dataset.person, 10)];
+      // The largest face: the clearest picture of them.
+      if (p.faces.length) People.drawFace($("canvas", b), p.faces.reduce((a, f) => (f[4] * f[5] > a[4] * a[5] ? f : a)));
+      b.onclick = () => {
+        this.person = n;
+        this.shownFaces = 60;
+        this.scrollBack = $("main").scrollTop; // where the list was, for Back
+        UI.push({ view: "stats", person: n });
+        this.renderPerson();
+        $("main").scrollTop = 0;
+      };
+    });
+  },
+  // One person: all their faces, oldest first; tap a face for its photo. Photos tagged by
+  // hand (no face) open from the button under them.
+  renderPerson() {
+    const box = $("#stats-body");
+    const p = People.everyone().get(this.person);
+    if (!p) { this.person = null; return this.render(); }
+    const fs = p.faces.slice().sort((a, b) => (dateOf(Index.byHash.get(a[0])) || "").localeCompare(dateOf(Index.byHash.get(b[0])) || ""));
+    const shown = fs.slice(0, this.shownFaces);
+    const withFace = new Set(fs.map((f) => f[0]));
+    const handOnly = byDate(Array.from(p.photos).filter((h) => !withFace.has(h)).map((h) => Index.byHash.get(h)).filter(Boolean));
+    const rows = [];
+    const seen = new Set();
+    for (const f of fs) if (!seen.has(f[0])) { seen.add(f[0]); rows.push(Index.byHash.get(f[0])); }
+    box.innerHTML = '<button class="rv-back" id="st-back">‹ Stats</button><h2 style="margin:4px 0">' + esc(this.person) + "</h2>" +
+      '<p class="muted small">' + p.photos.size.toLocaleString() + " photos · " + fs.length.toLocaleString() + " faces, oldest first · tap a face for its photo</p>" +
+      '<div class="faces" style="grid-template-columns:repeat(4,1fr)">' + shown.map((f, i) => '<button class="face" data-sf="' + i + '" aria-label="Face"><canvas width="200" height="200"></canvas></button>').join("") + "</div>" +
+      (shown.length < fs.length ? '<p><button id="st-more">Show ' + Math.min(60, fs.length - shown.length) + " more (" + (fs.length - shown.length).toLocaleString() + " left)</button></p>" : "") +
+      (handOnly.length ? '<p><button id="st-hand">' + handOnly.length.toLocaleString() + " more tagged by hand (no face)</button></p>" : "");
+    $$("[data-sf]", box).forEach((b) => {
+      const f = shown[parseInt(b.dataset.sf, 10)];
+      People.drawFace($("canvas", b), f);
+      b.onclick = () => UI.open(rows.findIndex((r) => r.h === f[0]), rows);
+    });
+    $("#st-back").onclick = () => history.back();
+    if ($("#st-more")) $("#st-more").onclick = () => { this.shownFaces += 60; this.renderPerson(); };
+    if ($("#st-hand")) $("#st-hand").onclick = () => UI.open(0, handOnly);
   },
 };
+
+// Rows by date (no date last), then path.
+function byDate(rows) {
+  return rows.slice().sort((a, b) => (dateOf(a) || "9").localeCompare(dateOf(b) || "9") || a.p.localeCompare(b.p));
+}
 
 // -- thumbnails ----------------------------------------------------------------
 
@@ -1774,7 +1872,11 @@ const UI = {
     if (view === "review") Review.render();
     if (view === "faces") People.render();
     if (view === "dates") Dates.render();
-    if (view === "stats") Stats.render();
+    if (view === "stats") {
+      // A person's faces come back only by Back (their history entry); the menu shows the calendar.
+      Stats.person = how === "back" && this.top ? this.top.person || null : null;
+      Stats.render();
+    }
   },
 
   // Nothing in the header while labels save normally; ⚠ only when saving
@@ -2320,6 +2422,12 @@ const UI = {
     }
     if (!$("#viewer").hidden && !st.viewer) return this.closeNow();
     if (st.view && st.view !== this.current) this.show(st.view, "back");
+    // Stats: back from a person's faces to the calendar (or to another person).
+    else if (st.view === "stats" && (st.person || null) !== Stats.person) {
+      Stats.person = st.person || null;
+      Stats.render();
+      if (!Stats.person && Stats.scrollBack != null) $("main").scrollTop = Stats.scrollBack;
+    }
   },
 
   // ✕ or Escape: the same as back, so the history stays in step.
@@ -3609,18 +3717,51 @@ const People = {
   drawFaces() {
     const c = this.queue[this.at];
     const fs = this.faces(c).slice(0, this.shown);
-    $$("#faces-body .face").forEach((b) => {
-      const f = fs[parseInt(b.dataset.face, 10)];
-      const cv = $("canvas", b);
-      const img = new Image();
-      img.onload = () => {
-        const W = img.naturalWidth, H = img.naturalHeight;
-        const side = Math.max(f[4] * W, f[5] * H) * 1.5;
-        const cx = (f[2] + f[4] / 2) * W, cy = (f[3] + f[5] / 2) * H;
-        cv.getContext("2d").drawImage(img, cx - side / 2, cy - side / 2, side, side, 0, 0, cv.width, cv.height);
-      };
-      Thumbs.want(img, Index.byHash.get(f[0]), "w640h480");
-    });
+    $$("#faces-body .face").forEach((b) => this.drawFace($("canvas", b), fs[parseInt(b.dataset.face, 10)]));
+  },
+  // One face (a row [hash, n, x, y, w, h, ...]) onto a canvas: a square around its box.
+  drawFace(cv, f) {
+    const img = new Image();
+    img.onload = () => {
+      const W = img.naturalWidth, H = img.naturalHeight;
+      const side = Math.max(f[4] * W, f[5] * H) * 1.5;
+      const cx = (f[2] + f[4] / 2) * W, cy = (f[3] + f[5] / 2) * H;
+      cv.getContext("2d").drawImage(img, cx - side / 2, cy - side / 2, side, side, 0, 0, cv.width, cv.height);
+    };
+    Thumbs.want(img, Index.byHash.get(f[0]), "w640h480");
+  },
+  // Every named person at once (Stats): canonical name -> {photos: Set of hashes, faces: [face rows]}.
+  // The same rules as photosOf (group answers less the faces marked wrong, a face's own name,
+  // hand tags without a face); photos marked to delete left out. Kept until labels or faces change.
+  everyone() {
+    if (this._ev && this._evList === this.list && this._evN === Labels.applied) return this._ev;
+    const m = new Map();
+    const get = (n) => { const k = this.canon(n); if (!m.has(k)) m.set(k, { photos: new Set(), faces: [] }); return m.get(k); };
+    const ok = (h) => Index.byHash.has(h) && !(Labels.get(h) || {}).del;
+    this.anchors = null;
+    for (const c of this.list) {
+      const rv = this.answer(c);
+      const wrong = new Set(rv && rv.verdict === "person" ? rv.wrong || [] : []);
+      for (const f of c.faces) {
+        if (!ok(f[0])) continue;
+        const own = this.faceName(f);
+        const name = own || (rv && rv.verdict === "person" && rv.name && !wrong.has(this.key(f)) ? rv.name : "");
+        if (!name) continue;
+        const p = get(name);
+        p.photos.add(f[0]);
+        p.faces.push(f);
+      }
+    }
+    for (const f of this.loose || []) {
+      const own = ok(f[0]) && this.faceName(f);
+      if (own) { const p = get(own); p.photos.add(f[0]); p.faces.push(f); }
+    }
+    for (const [h, s] of Labels.state) {
+      if (!s.people.size || !ok(h)) continue;
+      for (const n of s.people) get(n).photos.add(h);
+    }
+    this._ev = m; this._evList = this.list; this._evN = Labels.applied;
+    return m;
   },
 
   // Names…: merge one name into another (pedro_baby into Pedro), or rename
