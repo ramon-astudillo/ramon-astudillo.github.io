@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "85";
+const APP_JS_VERSION = "86";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -1653,13 +1653,12 @@ const Stats = {
 
     // Events (hand labels): every day from the first photo to the last gets the event's
     // colour; the name goes beside the week of its first day in this year.
-    const evDay = new Map(), evStart = new Map(), evMembers = new Map();
+    const evDay = new Map(), evStart = new Map();
     const evs = [];
     for (const [name, rs] of Events.members()) {
       const sp = Events.span(rs);
       if (!sp || sp[1].slice(0, 4) < this.year || sp[0].slice(0, 4) > this.year) continue;
       evs.push([name, sp[0].slice(0, 10), sp[1].slice(0, 10)]);
-      evMembers.set(name, rs);
     }
     evs.sort((a, b) => a[1].localeCompare(b[1]));
     const cols = this.evColours();
@@ -1720,7 +1719,7 @@ const Stats = {
       '<div class="heat' + (evs.length ? " with-ev" : "") + '"><div class="hw hh"><span class="hm"></span>' +
       ["M", "T", "W", "T", "F", "S", "S"].map((d) => '<span class="hd">' + d + "</span>").join("") + (evs.length ? "<span></span>" : "") + "</div>" + rows + "</div>" +
       '<p class="hkey muted small">0 ' + key + " " + (c[2] + 1) + "+ · shades: 1–" + c[0] + ", –" + c[1] + ", –" + c[2] + ", more. Tap a day to search it." +
-      (evs.length ? " Coloured rings: event days (tap a name for its photos)." : "") + "</p>";
+      (evs.length ? " Coloured rings: event days (tap a name to search the event)." : "") + "</p>";
 
     const go = (v) => { this.year = v; lsSet("photos_stats_year", v); this.render(); $("main").scrollTop = 0; window.scrollTo(0, 0); };
     $("#st-year").onchange = (ev) => go(ev.target.value);
@@ -1730,18 +1729,7 @@ const Stats = {
       const k = b.dataset.day;
       if (this.sel) return this.pick(k);
       if (!(this.byDay.get(k) || []).length) return;
-      // The day in Search (all its photos, in time order); Back returns here, where the calendar was.
-      this.calScroll = $("main").scrollTop;
-      const form = $("#filters");
-      form.from.value = k;
-      form.to.value = k;
-      form.place.value = "";
-      Search.extra = [];
-      $("#random").checked = false;
-      Search.drawChips();
-      UI.show("search");
-      Search.run();
-      $("main").scrollTop = 0;
+      this.search(k, []);
     }));
     // Marking an event: first day, last day, then a name.
     const keep = (f) => { const top = $("main").scrollTop; f(); this.render(); $("main").scrollTop = top; };
@@ -1752,10 +1740,25 @@ const Stats = {
       UI.toast("Undone: " + this.undo.what);
       this.undo = null;
     });
-    $$("[data-event]", box).forEach((b) => (b.onclick = () => UI.open(0, byDate(evMembers.get(b.dataset.event) || []))));
+    $$("[data-event]", box).forEach((b) => (b.onclick = () => this.search("", [{ key: "event", value: b.dataset.event }])));
     this.wireTabs(box);
   },
 
+  // Search from Stats: a day (From = To = day) or filter rows (an event), nothing else
+  // (place cleared, Random off: all the photos in time order). Back returns to Stats where it was.
+  search(day, extra) {
+    this.calScroll = $("main").scrollTop;
+    const form = $("#filters");
+    form.from.value = day;
+    form.to.value = day;
+    form.place.value = "";
+    Search.extra = extra;
+    $("#random").checked = false;
+    Search.drawChips();
+    UI.show("search");
+    Search.run();
+    $("main").scrollTop = 0;
+  },
   // A day tapped while marking an event: the first, then the last (either order).
   pick(k) {
     const top = $("main").scrollTop;
@@ -1868,12 +1871,12 @@ const Stats = {
         (e.rows.length === 1 ? " photo" : " photos") + "</span></span></button>";
     });
     box.innerHTML = this.tabsHtml() + this.evSwitch() +
-      (evs.length ? '<p class="muted small">' + evs.length + (evs.length === 1 ? " event" : " events") + ", oldest first · tap one for its photos</p>" + html
+      (evs.length ? '<p class="muted small">' + evs.length + (evs.length === 1 ? " event" : " events") + ", oldest first · tap one to search it</p>" + html
         : '<p class="muted">No events yet. Add one from a photo\'s Details or from the bag.</p>');
     $$("[data-evi]", box).forEach((b) => {
       const e = evs[parseInt(b.dataset.evi, 10)];
       Thumbs.want($("img", b), e.rows[Math.floor(e.rows.length / 2)]);
-      b.onclick = () => UI.open(0, e.rows);
+      b.onclick = () => this.search("", [{ key: "event", value: e.name }]);
     });
     this.wireTabs(box);
   },
