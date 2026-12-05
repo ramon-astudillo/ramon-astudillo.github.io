@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "83";
+const APP_JS_VERSION = "84";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -1718,7 +1718,7 @@ const Stats = {
       (partial ? " · " + partial.toLocaleString() + " more with only a month or year" : "") + "</p>" +
       '<div class="heat' + (evs.length ? " with-ev" : "") + '"><div class="hw hh"><span class="hm"></span>' +
       ["M", "T", "W", "T", "F", "S", "S"].map((d) => '<span class="hd">' + d + "</span>").join("") + (evs.length ? "<span></span>" : "") + "</div>" + rows + "</div>" +
-      '<p class="hkey muted small">0 ' + key + " " + (c[2] + 1) + "+ · shades: 1–" + c[0] + ", –" + c[1] + ", –" + c[2] + ", more. Tap a day to see it." +
+      '<p class="hkey muted small">0 ' + key + " " + (c[2] + 1) + "+ · shades: 1–" + c[0] + ", –" + c[1] + ", –" + c[2] + ", more. Tap a day to search it." +
       (evs.length ? " Coloured rings: event days (tap a name for its photos)." : "") + "</p>";
 
     const go = (v) => { this.year = v; lsSet("photos_stats_year", v); this.render(); $("main").scrollTop = 0; window.scrollTo(0, 0); };
@@ -1728,8 +1728,19 @@ const Stats = {
     $$("[data-day]", box).forEach((b) => (b.onclick = () => {
       const k = b.dataset.day;
       if (this.sel) return this.pick(k);
-      const rs = (this.byDay.get(k) || []).slice().sort((a, b2) => dateOf(a).localeCompare(dateOf(b2)) || a.p.localeCompare(b2.p));
-      if (rs.length) UI.open(0, rs);
+      if (!(this.byDay.get(k) || []).length) return;
+      // The day in Search (all its photos, in time order); Back returns here, where the calendar was.
+      this.calScroll = $("main").scrollTop;
+      const form = $("#filters");
+      form.from.value = k;
+      form.to.value = k;
+      form.place.value = "";
+      Search.extra = [];
+      $("#random").checked = false;
+      Search.drawChips();
+      UI.show("search");
+      Search.run();
+      $("main").scrollTop = 0;
     }));
     // Marking an event: first day, last day, then a name.
     const keep = (f) => { const top = $("main").scrollTop; f(); this.render(); $("main").scrollTop = top; };
@@ -2074,6 +2085,8 @@ const UI = {
       // A person's faces come back only by Back (their history entry); the menu shows the calendar.
       Stats.person = how === "back" && this.top ? this.top.person || null : null;
       Stats.render();
+      // Back from a day opened in Search: the calendar where it was.
+      if (how === "back" && !Stats.person && Stats.calScroll != null) $("main").scrollTop = Stats.calScroll;
     }
   },
 
