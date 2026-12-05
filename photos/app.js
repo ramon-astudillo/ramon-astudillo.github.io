@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "82";
+const APP_JS_VERSION = "83";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -220,11 +220,15 @@ const Events = {
 
 // Events do not overlap in time either. A photo counts by its date (a day with no
 // time spans the whole day; one known only to the month or year is not counted).
+// A photo marked 🕓? (date looks wrong) is in its event but does not count: its date
+// says nothing about when the event was (D27).
 // clash(name, rows): the other events whose span would overlap name's once rows
 // are in it (rows leave their old events): [[other, from, to]].
-Events.span = function (rows, dOf) {
+// keep(r): count it even if marked 🕓? (a new date about to be set clears the mark).
+Events.span = function (rows, dOf, keep) {
   let lo = "", hi = "";
   for (const r of rows) {
+    if ((Labels.get(r.h) || EMPTY_LABELS).baddate && !(keep && keep(r))) continue;
     const d = (dOf || dateOf)(r);
     if (!d || d.length < 10) continue;
     const a = d.length === 10 ? d + " 00:00" : d.slice(0, 16), b = d.length === 10 ? d + " 23:59" : d.slice(0, 16);
@@ -262,7 +266,7 @@ Events.clashWith = function (dates) {
   const dOf = (r) => (dates.has(r.h) ? dates.get(r.h) : dateOf(r));
   const spans = [], out = [];
   for (const [name, rs] of this.members()) {
-    const sp = this.span(rs, dOf);
+    const sp = this.span(rs, dOf, (r) => dates.has(r.h));
     if (sp) spans.push([name, sp, rs.some((r) => dates.has(r.h)), this.span(rs)]);
   }
   const meet = (x, y) => !!(x && y && x[0] <= y[1] && y[0] <= x[1]);
