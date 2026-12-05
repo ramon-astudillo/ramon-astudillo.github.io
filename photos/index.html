@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="88">
+<html lang="en" data-v="89">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -54,12 +54,15 @@
   .hd.l2 { background: color-mix(in srgb, var(--accent) 45%, var(--card)); }
   .hd.l3 { background: color-mix(in srgb, var(--accent) 72%, var(--card)); color: var(--accent-fg); }
   .hd.l4 { background: var(--accent); color: var(--accent-fg); }
+  .hd.l5 { background: #f08c00; color: #fff; }
+  .hd.l6 { background: #e03131; color: #fff; }
+  .hk { display: inline-flex; align-items: center; gap: 3px; margin-right: 6px; }
   .hd.now { outline: 2px solid var(--fg); outline-offset: 1px; }
   .hkey { display: flex; align-items: center; flex-wrap: wrap; gap: 3px; }
   /* Events on the calendar: a ring in the event's colour, its name beside the week it starts. */
   .heat.with-ev { max-width: 640px; }
   .heat.with-ev .hw { grid-template-columns: 54px repeat(5, 1fr) 6px repeat(2, 1fr) minmax(64px, 1.7fr); }
-  .hd.ev { box-shadow: inset 0 0 0 3px var(--ev); }
+  .hd.ev { box-shadow: inset 0 0 0 3px var(--ev), inset 0 0 0 4.5px var(--card); }
   .hd.sel { outline: 3px solid var(--fg); outline-offset: -1px; z-index: 1; }
   .st-mark { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0; }
   .st-mark-hint { font-size: 14px; font-weight: 600; }

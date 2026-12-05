@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "88";
+const APP_JS_VERSION = "89";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -1618,10 +1618,18 @@ const Stats = {
       by.get(k).push(r);
     }
     this.byDay = by;
-    // Shade thresholds: the quartiles of the days that have photos.
-    const ns = Array.from(by.values(), (rs) => rs.length).sort((a, b) => a - b);
-    const q = (f) => ns.length ? ns[Math.min(ns.length - 1, Math.floor(f * ns.length))] : 1;
-    this.cuts = [q(0.25), q(0.5), q(0.75)];
+  },
+  // Shades are the year's own (D30): six, cut at the 50th, 75th, 90th, 95th and 98th
+  // percentile of its days with photos, so the busiest days (likely events) get the most
+  // shades: amber for the top 5%, red for the top 2%. Each cut above the last.
+  yearCuts(year) {
+    const ns = [];
+    for (const [k, rs] of this.byDay) if (k.startsWith(year)) ns.push(rs.length);
+    ns.sort((a, b) => a - b);
+    const q = (f) => (ns.length ? ns[Math.min(ns.length - 1, Math.floor(f * ns.length))] : 1);
+    const cuts = [];
+    for (const f of [0.5, 0.75, 0.9, 0.95, 0.98]) cuts.push(Math.max(q(f), cuts.length ? cuts[cuts.length - 1] + 1 : 1));
+    this.cuts = cuts;
   },
   level(n) {
     if (!n) return 0;
@@ -1648,6 +1656,7 @@ const Stats = {
     }
     const y = parseInt(this.year, 10);
     const at = ys.indexOf(this.year);
+    this.yearCuts(this.year);
     const today = todayString();
     const iso = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
     const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -1717,8 +1726,12 @@ const Stats = {
       prevMonth = m;
     }
 
-    const key = [0, 1, 2, 3, 4].map((l) => '<span class="hd l' + l + '"></span>').join("");
     const c = this.cuts;
+    // Each shade with its numbers of photos: 1–c0, c0+1–c1, … c4+1 and more.
+    const key = c.concat([Infinity]).map((hi, i) => {
+      const lo = i ? c[i - 1] + 1 : 1;
+      return '<span class="hk"><span class="hd l' + (i + 1) + '"></span>' + (hi === Infinity ? lo + "+" : lo === hi ? lo : lo + "–" + hi) + "</span>";
+    }).join("");
     box.innerHTML = this.tabsHtml() + this.evSwitch() + '<div class="st-head"><button id="st-prev" aria-label="Earlier year"' + (at > 0 ? "" : " disabled") + ">‹</button>" +
       '<select id="st-year" aria-label="Year">' + ys.slice().reverse().map((v) => '<option' + (v === this.year ? " selected" : "") + ">" + v + "</option>").join("") + "</select>" +
       '<button id="st-next" aria-label="Later year"' + (at < ys.length - 1 ? "" : " disabled") + ">›</button></div>" +
@@ -1731,7 +1744,7 @@ const Stats = {
       (partial ? " · " + partial.toLocaleString() + " more without an exact day (a month, a year or a range)" : "") + "</p>" +
       '<div class="heat' + (evs.length ? " with-ev" : "") + '"><div class="hw hh"><span class="hm"></span>' +
       ["M", "T", "W", "T", "F", "S", "S"].map((d) => '<span class="hd">' + d + "</span>").join("") + (evs.length ? "<span></span>" : "") + "</div>" + rows + "</div>" +
-      '<p class="hkey muted small">0 ' + key + " " + (c[2] + 1) + "+ · shades: 1–" + c[0] + ", –" + c[1] + ", –" + c[2] + ", more. Tap a day to search it." +
+      '<p class="hkey muted small">' + key + '</p><p class="muted small">Photos a day, shades of this year: amber the busiest 5% of its days, red the busiest 2%. Tap a day to search it.' +
       (evs.length ? " Coloured rings: event days (tap a name to search the event)." : "") + "</p>";
 
     const go = (v) => { this.year = v; lsSet("photos_stats_year", v); this.render(); $("main").scrollTop = 0; window.scrollTo(0, 0); };
