@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "89";
+const APP_JS_VERSION = "90";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -218,13 +218,11 @@ const Events = {
   },
 };
 
-// Events do not overlap in time either. A photo counts by its date (a day with no
-// time spans the whole day; one known only to the month or year is not counted).
+// An event's span: its photos' dates (a day with no time spans the whole day; one known
+// only to the month or year is not counted). Events may overlap in time, and photos of
+// other events or of none may sit inside a span (D31; until v89 events could not overlap).
 // A photo marked 🕓? (date looks wrong) is in its event but does not count: its date
-// says nothing about when the event was (D27).
-// clash(name, rows): the other events whose span would overlap name's once rows
-// are in it (rows leave their old events): [[other, from, to]].
-// keep(r): count it even if marked 🕓? (a new date about to be set clears the mark).
+// says nothing about when the event was (D27). keep(r): count it even if marked 🕓?.
 Events.span = function (rows, dOf, keep) {
   let lo = "", hi = "";
   for (const r of rows) {
@@ -247,41 +245,6 @@ Events.members = function () {
   }
   return m;
 };
-Events.clash = function (name, rows) {
-  const moving = new Set(rows.map((r) => r.h));
-  const m = this.members();
-  const mine = this.span((m.get(name) || []).concat(rows));
-  if (!mine) return [];
-  const out = [];
-  for (const [other, rs] of m) {
-    if (other === name) continue;
-    const sp = this.span(rs.filter((r) => !moving.has(r.h)));
-    if (sp && sp[0] <= mine[1] && mine[0] <= sp[1]) out.push([other, sp[0], sp[1]]);
-  }
-  return out;
-};
-// clashWith(dates: hash -> new date): pairs of events that would overlap once
-// those photos have those dates and did not before (pairs with an event holding one of them).
-Events.clashWith = function (dates) {
-  const dOf = (r) => (dates.has(r.h) ? dates.get(r.h) : dateOf(r));
-  const spans = [], out = [];
-  for (const [name, rs] of this.members()) {
-    const sp = this.span(rs, dOf, (r) => dates.has(r.h));
-    if (sp) spans.push([name, sp, rs.some((r) => dates.has(r.h)), this.span(rs)]);
-  }
-  const meet = (x, y) => !!(x && y && x[0] <= y[1] && y[0] <= x[1]);
-  for (let i = 0; i < spans.length; i++) for (let j = i + 1; j < spans.length; j++) {
-    const [a, x, ca, x0] = spans[i], [b, y, cb, y0] = spans[j];
-    // New overlaps only (two that overlapped already are not this change's doing).
-    if ((ca || cb) && meet(x, y) && !meet(x0, y0)) out.push([a, b]);
-  }
-  return out;
-};
-Events.clashText = function (name, cl) {
-  return "“" + name + "” would overlap in time with " + cl.map(([o, a, b]) => "“" + o + "” (" + a.slice(0, 10) + (a.slice(0, 10) === b.slice(0, 10) ? "" : " – " + b.slice(0, 10)) + ")").join(", ") +
-    ". Events do not overlap: check the dates, or add anyway if a date is wrong.";
-};
-
 // Random results with variety: none alike (dHash bits), or one per event.
 function varied(rows, n, variety) {
   if (variety === "event") return Events.varied(rows, n);
@@ -684,7 +647,7 @@ const Labels = {
     else if (e.op === "tag") e.on ? s.tags.add(e.tag) : s.tags.delete(e.tag);
     // An album is a tag of its own kind: same rules, kept apart from tags.
     else if (e.op === "album") e.on ? s.albums.add(e.album) : s.albums.delete(e.album);
-    // Events do not overlap: a photo is in one event at most (adding it to one takes it out of the other).
+    // A photo is in one event at most (adding it to one takes it out of the other).
     else if (e.op === "event") { if (e.on) s.event = e.event; else if (s.event === e.event) s.event = ""; }
     // A person in the photo, tagged by hand: the whole photo, no face box. Kept
     // apart from the names given to face groups (People), which say which face.
@@ -1690,7 +1653,8 @@ const Stats = {
         const k = iso(d);
         if (!k.startsWith(this.year)) continue;
         if (!evStart.has(name)) evStart.set(name, k);
-        if (!evDay.has(k)) evDay.set(k, [name, col]);
+        if (!evDay.has(k)) evDay.set(k, []);
+        evDay.get(k).push([name, col]);
       }
     });
     const colourOf = cols;
@@ -1710,12 +1674,14 @@ const Stats = {
         const k = iso(d);
         if (d.getFullYear() !== y) { cells += '<span class="hd out"></span>'; continue; }
         const n = (this.byDay.get(k) || []).length;
-        const ev = evDay.get(k);
-        if (ev && evStart.get(ev[0]) === k) starts.push(ev[0]);
+        // Events may share days (D31): the first two get a ring each, all are in the label.
+        const evl = evDay.get(k) || [];
+        const ev = evl[0], ev2 = evl[1];
+        for (const [nm] of evl) if (evStart.get(nm) === k) starts.push(nm);
         const inSel = this.sel && this.sel.a && (k === this.sel.a || (this.sel.b && k >= this.sel.a && k <= this.sel.b));
-        cells += '<button class="hd l' + this.level(n) + (k === today ? " now" : "") + (ev ? " ev" : "") + (inSel ? " sel" : "") + '"' + (ev ? ' style="--ev:' + ev[1] + '"' : "") +
+        cells += '<button class="hd l' + this.level(n) + (k === today ? " now" : "") + (ev ? " ev" : "") + (ev2 ? " ev2" : "") + (inSel ? " sel" : "") + '"' + (ev ? ' style="--ev:' + ev[1] + (ev2 ? ";--ev2:" + ev2[1] : "") + '"' : "") +
           ' data-day="' + k + '"' + (n || this.sel ? "" : " disabled") +
-          ' aria-label="' + k + ": " + n + (ev ? ", " + esc(ev[0]) : "") + '">' + (n ? '<span>' + (n > 999 ? Math.round(n / 1000) + "k" : n) + "</span>" : "") + "</button>";
+          ' aria-label="' + k + ": " + n + (evl.length ? ", " + esc(evl.map((e) => e[0]).join(", ")) : "") + '">' + (n ? '<span>' + (n > 999 ? Math.round(n / 1000) + "k" : n) + "</span>" : "") + "</button>";
       }
       // Events starting on a day hidden by another event's colour still get their name.
       for (const [name, a] of evs) if (!starts.includes(name) && evStart.get(name) && evStart.get(name) >= iso(w) &&
@@ -1800,7 +1766,7 @@ const Stats = {
   },
   // The photos of the chosen days (a date with a day: month- or year-only dates cannot be
   // placed) go into one event, named here. The same checks as the bag: photos leaving
-  // another event, and events that would overlap. Undo puts each photo back where it was.
+  // another event (events may overlap in time, D31). Undo puts each photo back where it was.
   markSheet() {
     const { a, b } = this.sel;
     const rows = byDate(Index.rows.filter((r) => {
@@ -1835,15 +1801,14 @@ const Stats = {
       const before = new Map(change.map((r) => [r.h, (Labels.get(r.h) || EMPTY_LABELS).event]));
       if (f.dataset.force !== v) {
         const moved = change.filter((r) => before.get(r.h));
-        const cl = Events.clash(v, change);
-        if (cl.length || moved.length) {
+        if (moved.length) {
           f.dataset.force = v;
           const from = new Map();
           moved.forEach((r) => from.set(before.get(r.h), (from.get(before.get(r.h)) || 0) + 1));
           ($(".warn", f) || $(".row", f).insertAdjacentElement("beforebegin", document.createElement("p"))).className = "warn";
           $(".warn", f).textContent = (moved.length ? moved.length + " of these photos move out of their event (" +
-            Array.from(from).map(([n, c]) => "“" + n + "”: " + c).join(", ") + "). " : "") + (cl.length ? Events.clashText(v, cl) : "");
-          $("button[type=submit]", f).textContent = cl.length ? "Add anyway" : "Move them";
+            Array.from(from).map(([n, c]) => "“" + n + "”: " + c).join(", ") + "). " : "");
+          $("button[type=submit]", f).textContent = "Move them";
           return;
         }
       }
@@ -2465,19 +2430,18 @@ const UI = {
       // Only photos whose label changes get an event (and an undo).
       const change = rows.filter((r) => has(r) !== on);
       const fields = { [op]: v, on };
-      // Events: a photo is in one at most (it moves), and events do not overlap in time.
+      // Events: a photo is in one at most (it moves). Events may overlap in time (D31).
       const before = new Map(change.map((r) => [r.h, (Labels.get(r.h) || EMPTY_LABELS).event]));
       if (op === "event" && on && f.dataset.force !== v) {
         const moved = change.filter((r) => before.get(r.h));
-        const cl = Events.clash(v, change);
-        if (cl.length || moved.length) {
+        if (moved.length) {
           f.dataset.force = v;
           const from = new Map();
           moved.forEach((r) => from.set(before.get(r.h), (from.get(before.get(r.h)) || 0) + 1));
           ($(".warn", f) || $(".row", f).insertAdjacentElement("beforebegin", document.createElement("p"))).className = "warn";
           $(".warn", f).textContent = (moved.length ? moved.length + " of these photos move out of their event (" +
-            Array.from(from).map(([n, c]) => "“" + n + "”: " + c).join(", ") + "). " : "") + (cl.length ? Events.clashText(v, cl) : "");
-          $("button[type=submit]", f).textContent = cl.length ? "Add anyway" : "Move them";
+            Array.from(from).map(([n, c]) => "“" + n + "”: " + c).join(", ") + "). " : "");
+          $("button[type=submit]", f).textContent = "Move them";
           return;
         }
       }
@@ -2523,7 +2487,7 @@ const UI = {
   // A date or a place set on (or cleared from) every photo in the bag. The photos
   // had their own, so Undo puts back what each one had. A date also answers 🕓?
   // (Undo flags it again). Checked first: one date for photos from different days
-  // (their days are lost), and events that would overlap in time.
+  // (their days are lost) (events may overlap in time, D31).
   batchSet(kind) {
     const rows = Bag.rows();
     const sheet = $("#sheet");
@@ -2603,8 +2567,6 @@ const UI = {
         // A day (or finer) given to photos from several days: each loses its own.
         const full = days.filter((d) => d.length === 10);
         if (full.length > 1 && v.length >= 10) notes.push("These photos are from " + full.length + " different days (" + full[0] + " to " + full[full.length - 1] + "); all will show " + v + ".");
-        const cl = Events.clashWith(new Map(rows.map((r) => [r.h, v])));
-        if (cl.length) notes.push("Events would overlap in time: " + cl.map(([a, b]) => "“" + a + "” and “" + b + "”").join(", ") + ". Events do not overlap: check the dates, or set anyway if one is wrong.");
         if (notes.length) {
           f.dataset.force = key;
           return warn(notes.join(" "), "Set anyway");
@@ -3090,20 +3052,10 @@ const UI = {
       event: {
         title: s.event ? "Change the event" : "Add to an event",
         html: '<input name="v" list="dl-events" placeholder="e.g. Rio New Year 2006" autocomplete="off" value="' + esc(s.event || "") + '">' +
-          '<p class="muted small">An event: one occasion (a trip, a party). A photo is in one event at most, and events do not overlap in time. ' +
+          '<p class="muted small">An event: one occasion (a trip, a party). A photo is in one event at most; events may share days. ' +
           "Search → Event finds it; Random → One per event samples across events.</p>",
         ok: (f) => {
           if (!f.v || f.v === s.event) return;
-          const cl = Events.clash(f.v, [r]);
-          if (cl.length && this.forceEvent !== f.v) {
-            this.forceEvent = f.v;
-            const form = $("#sheet form");
-            ($(".warn", form) || $(".row", form).insertAdjacentElement("beforebegin", document.createElement("p"))).className = "warn";
-            $(".warn", form).textContent = Events.clashText(f.v, cl);
-            $("button[type=submit]", form).textContent = "Add anyway";
-            return false;
-          }
-          this.forceEvent = null;
           this.label("event", { event: f.v, on: true });
         },
         clear: s.event ? () => this.label("event", { event: s.event, on: false }) : null,
