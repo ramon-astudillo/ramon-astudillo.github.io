@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "92";
+const APP_JS_VERSION = "93";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -1976,7 +1976,8 @@ const Stats = {
     const rows = [];
     const seen = new Set();
     for (const f of fs) if (!seen.has(f[0])) { seen.add(f[0]); rows.push(Index.byHash.get(f[0])); }
-    box.innerHTML = '<button class="rv-back" id="st-back">‹ People</button><h2 style="margin:4px 0">' + esc(this.person) + "</h2>" +
+    box.innerHTML = '<button class="rv-back" id="st-back">‹ People</button>' +
+      '<div class="row" style="align-items:center"><h2 style="margin:4px 0;flex:1">' + esc(this.person) + '</h2><button id="st-rename">✎ Rename</button></div>' +
       '<p class="muted small">' + p.photos.size.toLocaleString() + " photos · " + fs.length.toLocaleString() + " faces, oldest first · tap a face for its photo</p>" +
       '<div class="faces" style="grid-template-columns:repeat(4,1fr)">' + shown.map((f, i) => '<button class="face" data-sf="' + i + '" aria-label="Face"><canvas width="200" height="200"></canvas></button>').join("") + "</div>" +
       (shown.length < fs.length ? '<p><button id="st-more">Show ' + Math.min(60, fs.length - shown.length) + " more (" + (fs.length - shown.length).toLocaleString() + " left)</button></p>" : "") +
@@ -1987,6 +1988,12 @@ const Stats = {
       b.onclick = () => UI.open(rows.findIndex((r) => r.h === f[0]), rows);
     });
     $("#st-back").onclick = () => history.back();
+    // Rename here = the Names sheet of the People task, this name chosen (a merge, with Undo).
+    $("#st-rename").onclick = () => People.namesSheet(this.person, (to) => {
+      this.person = to;
+      if (history.state && history.state.person) history.replaceState(Object.assign({}, history.state, { person: to }), "");
+      this.renderPerson();
+    });
     if ($("#st-more")) $("#st-more").onclick = () => { this.shownFaces += 60; this.renderPerson(); };
     if ($("#st-hand")) $("#st-hand").onclick = () => UI.open(0, handOnly);
   },
@@ -3997,7 +4004,8 @@ const People = {
 
   // Names…: merge one name into another (pedro_baby into Pedro), or rename
   // by merging into a new name; the merges so far, each with Undo.
-  namesSheet() {
+  // From Stats (pick = a name): that name is chosen, and done(new name) runs after the merge.
+  namesSheet(pick, done) {
     const sheet = $("#sheet");
     const names = this.names();
     const count = (n) => this.photosOf(n).size.toLocaleString();
@@ -4006,8 +4014,8 @@ const People = {
       '<p class="muted small">Merge a name into another: its groups then count as that person everywhere (People, Search). ' +
       "Type a new name to rename. Nothing is lost: Undo takes a merge back.</p>" +
       '<select name="from" aria-label="Name to merge"><option value="">Merge this name…</option>' +
-      names.map((n) => '<option value="' + esc(n) + '">' + esc(n) + " (" + count(n) + ")</option>").join("") + "</select>" +
-      '<input name="to" list="dl-people" placeholder="…into this one" autocomplete="off">' +
+      names.map((n) => '<option value="' + esc(n) + '"' + (n === pick ? " selected" : "") + ">" + esc(n) + " (" + count(n) + ")</option>").join("") + "</select>" +
+      '<input name="to" list="dl-people" placeholder="' + (pick ? "New name, or a person to merge into" : "…into this one") + '" autocomplete="off">' +
       '<div class="row"><button type="submit" class="primary">Merge</button><button type="button" data-cancel>Close</button></div>' +
       (ms.length ? "<h4>Merged</h4>" + ms.map(([from, to]) => '<div class="row" style="align-items:center"><span style="flex:1">' +
         esc(from) + " → <b>" + esc(to) + '</b></span><button type="button" data-unmerge="' + esc(from) + '">↶ Undo</button></div>').join("") : "") +
@@ -4017,11 +4025,16 @@ const People = {
     sheet.hidden = false;
     const f = $("form", sheet);
     $("[data-cancel]", f).onclick = () => (sheet.hidden = true);
+    // The People task redraws only when it is open (the sheet may come from Stats).
+    const redraw = () => { if (UI.current === "faces") this.render(); };
     $$("[data-unmerge]", f).forEach((b) => (b.onclick = () => {
       this.unmerge(b.dataset.unmerge);
-      this.namesSheet();
-      this.render();
+      this.namesSheet(pick, done);
+      redraw();
+      // Back on the name taken back when the one shown is gone (renamed and undone).
+      if (done && pick) done(this.everyone().has(this.canon(pick)) ? this.canon(pick) : this.canon(b.dataset.unmerge));
     }));
+    if (pick) f.to.focus();
     f.onsubmit = (ev) => {
       ev.preventDefault();
       const from = f.from.value, to = f.to.value.trim();
@@ -4031,8 +4044,12 @@ const People = {
       if (this.canon(to) === from) return UI.toast(to + " is already merged into " + from);
       this.merge(from, to);
       UI.toast(from + " merged into " + this.canon(to));
+      if (done) {
+        sheet.hidden = true;
+        return done(this.canon(from));
+      }
       this.namesSheet();
-      this.render();
+      redraw();
     };
   },
 
