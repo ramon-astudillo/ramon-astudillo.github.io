@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "94";
+const APP_JS_VERSION = "95";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -799,24 +799,80 @@ const FIELDS = [
 ];
 const FIELD = new Map(FIELDS.map((x) => [x.key, x]));
 
+// Label filter values: test on a photo's labels (s, may be undefined).
+const LABEL_TEST = {
+  fav: (s) => !!(s && s.fav),
+  del: (s) => !!(s && s.del),
+  baddate: (s) => !!(s && s.baddate),
+  date: (s) => !!(s && s.date),
+  place: (s) => !!(s && s.place),
+  tagged: (s) => !!(s && s.tags.size),
+  albumed: (s) => !!(s && s.albums.size),
+  none: (s) => !(s && (s.fav || s.del || s.baddate || s.tags.size || s.albums.size || s.event || s.people.size || s.date || s.place || s.move)),
+};
+
+// Date evidence filter values: test on an index row.
+const EV_TEST = {
+  conflict: (r) => {
+    const fd = folderDate(r.p);
+    return !!(fd && ((r.ex && !agrees(r.ex, fd)) || (r.nd && !agrees(r.nd, fd))));
+  },
+  distrusted: (r) => r.exs === "suspicious",
+  folderonly: (r) => r.ds === "folder",
+};
+
 const Search = {
   extra: [], // the added filters: {key, value}
-  opts: {}, // counts from the index, filled once it loads
+  // The photos a filter row's list is counted over: those matching every
+  // other part of the search (skip = that row's index in extra; -1 = none
+  // skipped, for "+ Add filter"). The Label row also counts 🗑 photos.
+  base(skip) {
+    const f = this.filters(skip);
+    if (skip >= 0 && this.extra[skip].key === "label") f.showdel = true;
+    if (f.regex && !validRegex(f.regex)) return Index.rows;
+    return this.match(f);
+  },
 
-  // [value, text] choices for a field.
-  choices(key) {
-    const counted = (pairs, pre) => (pairs || []).map(([v, n]) => [v, (pre || "") + v + " (" + n.toLocaleString() + ")"]);
-    if (key === "lab") return [[NO_ALBUM, "No album"]].concat(Labels.allAlbums().filter((t) => t !== NO_ALBUM).map((t) => [t, t]));
-    if (key === "tags") return Labels.allTags().map((t) => [t, t]);
+  // [value, text] choices for a field, counted over rows (default: all
+  // photos); values no photo in rows has are left out.
+  choices(key, rows) {
+    rows = rows || Index.rows;
+    const tally = (get) => {
+      const n = new Map();
+      for (const r of rows) for (const v of get(r)) if (v) n.set(v, (n.get(v) || 0) + 1);
+      return n;
+    };
+    const most = (n) => Array.from(n).sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])));
+    const counted = (pairs, pre) => pairs.map(([v, n]) => [v, (pre || "") + v + " (" + n.toLocaleString() + ")"]);
+    // Fixed values [value, text, test(row)]: those with photos, with their counts.
+    const fixed = (list) => list.map(([v, t, test]) => [v, t, rows.reduce((c, r) => c + (test(r) ? 1 : 0), 0)])
+      .filter(([, , n]) => n).map(([v, t, n]) => [v, t + " (" + n.toLocaleString() + ")"]);
+    const lab = (r) => Labels.get(r.h);
+    if (key === "lab") {
+      const n = tally((r) => { const s = lab(r); return s && s.albums.size ? s.albums : [NO_ALBUM]; });
+      const none = n.get(NO_ALBUM);
+      n.delete(NO_ALBUM);
+      return (none ? [[NO_ALBUM, "No album (" + none.toLocaleString() + ")"]] : [])
+        .concat(counted(Array.from(n).sort((a, b) => a[0].localeCompare(b[0]))));
+    }
+    if (key === "tags") return counted(most(tally((r) => { const s = lab(r); return s ? s.tags : []; })));
     // Most photos first.
-    if (key === "people") return People.names().map((n) => [n, People.photosOf(n).size])
-      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([n, c]) => [n, n + " (" + c.toLocaleString() + ")"]);
-    if (key === "label") return [["fav", "♥ Favourites"], ["del", "🗑 Marked to delete"], ["baddate", "🕓? Date looks wrong"],
-      ["date", "Date set by hand"], ["place", "With a place"], ["tagged", "Tagged"], ["albumed", "In an album"], ["none", "No labels"]];
-    if (key === "album") return [["dated", "Dated folders only"]].concat(counted(this.opts.al, "Undated folder: "));
-    if (key === "kind") return [["photo", "Photos"], ["video", "Videos"]];
-    if (key === "ev") return [["conflict", "Camera or name date disagrees with folder"], ["distrusted", "Camera date not trusted"],
-      ["folderonly", "Date from the folder only"]];
+    if (key === "people") {
+      const all = rows === Index.rows, here = all ? null : new Set(rows.map((r) => r.h));
+      const inRows = (set) => { if (all) return set.size; let c = 0; for (const h of set) if (here.has(h)) c++; return c; };
+      return counted(most(new Map(People.names().map((n) => [n, inRows(People.photosOf(n))]).filter(([, c]) => c))));
+    }
+    if (key === "label") {
+      // 🗑 photos count only for 🗑 (the search hides them otherwise).
+      const t = (v) => (r) => { const s = lab(r); return (v === "del" || !(s && s.del)) && LABEL_TEST[v](s); };
+      return fixed([["fav", "♥ Favourites"], ["del", "🗑 Marked to delete"], ["baddate", "🕓? Date looks wrong"],
+        ["date", "Date set by hand"], ["place", "With a place"], ["tagged", "Tagged"], ["albumed", "In an album"], ["none", "No labels"]]
+        .map(([v, tx]) => [v, tx, t(v)]));
+    }
+    if (key === "album") return fixed([["dated", "Dated folders only", (r) => !r.al]]).concat(counted(most(tally((r) => [r.al])), "Undated folder: "));
+    if (key === "kind") return fixed([["photo", "Photos", (r) => r.k === "photo"], ["video", "Videos", (r) => r.k === "video"]]);
+    if (key === "ev") return fixed([["conflict", "Camera or name date disagrees with folder", EV_TEST.conflict],
+      ["distrusted", "Camera date not trusted", EV_TEST.distrusted], ["folderonly", "Date from the folder only", EV_TEST.folderonly]]);
     // Each similar-to filter offers its photo in the three bands.
     if (key === "sim") return this.extra.filter((x) => x.key === "sim").flatMap((x) => {
       const h = x.value.split(":")[0], r = Index.byHash.get(h);
@@ -824,19 +880,19 @@ const Search = {
         .concat(Clip.ready ? [[h + ":subject", (r ? r.name : h.slice(0, 8)) + " · same subject (by meaning)"]] : []);
     });
     if (key === "con") return Clip.concepts.map((c) => [c.text, c.text]);
-    if (key === "event") return Labels.allEvents().map(([v, n]) => [v, v + " (" + n.toLocaleString() + ")"]);
+    if (key === "event") return counted(most(tally((r) => { const s = lab(r); return s && !s.del ? [s.event] : []; })));
     if (key === "fg") {
-      const n = { close: 0, fore: 0, any: 0 };
-      for (const v of People.faceSize().values()) { n.any++; if (v >= FACE_FORE) n.fore++; if (v >= FACE_CLOSE) n.close++; }
-      return [["close", "Close-up (" + n.close.toLocaleString() + ")"], ["fore", "Person in the foreground (" + n.fore.toLocaleString() + ")"],
-        ["any", "Any face found (" + n.any.toLocaleString() + ")"], ["none", "No face found"]];
+      const fs = People.faceSize(), size = (r) => fs.get(r.h) || 0;
+      return fixed([["close", "Close-up", (r) => size(r) >= FACE_CLOSE], ["fore", "Person in the foreground", (r) => size(r) >= FACE_FORE],
+        ["any", "Any face found", (r) => size(r) > 0], ["none", "No face found", (r) => !size(r)]]);
     }
-    if (key === "pat") return counted(this.opts.pat);
-    if (key === "dev") return counted(this.opts.dev);
+    if (key === "pat") return counted(most(tally((r) => [r.pat])));
+    if (key === "dev") return counted(most(tally((r) => [r.dev])));
     return [];
   },
 
-  filters() {
+  // The search as an object; skip = index of an added filter to leave out.
+  filters(skip) {
     const form = $("#filters");
     // Typed dates: shown back in full (2024 -> 2024-01-01); one that cannot be read is marked and left out.
     const from = isoBound(form.from.value, false), to = isoBound(form.to.value, true);
@@ -846,7 +902,8 @@ const Search = {
     if (to) form.to.value = to;
     const f = { from: from || "", to: to || "", place: form.place.value.trim(),
       sort: $("#sort").value, random: $("#random").checked, variety: $("#variety").value, close: $("#closeness").value || "1" };
-    this.extra.forEach((x) => {
+    this.extra.forEach((x, i) => {
+      if (i === skip) return;
       const fd = FIELD.get(x.key);
       if (x.not) (f.not = f.not || []).push([x.key, x.value]);
       else if (fd.multi) (f[x.key] = f[x.key] || []).push(x.value);
@@ -858,7 +915,7 @@ const Search = {
   },
 
   // Value control for a field: a list or a text box. onPick(value).
-  valueControl(fd, value, onPick) {
+  valueControl(fd, value, onPick, rows) {
     let el;
     if (fd.text) {
       el = document.createElement("input");
@@ -868,7 +925,7 @@ const Search = {
       el.onchange = () => el.value.trim() && onPick(el.value.trim());
     } else {
       el = document.createElement("select");
-      const list = this.choices(fd.key);
+      const list = this.choices(fd.key, rows);
       if (value && !list.some(([v]) => v === value)) list.unshift([value, value]);
       el.innerHTML = (value ? "" : '<option value="">Choose…</option>') +
         list.map(([v, t]) => '<option value="' + esc(v) + '">' + esc(t) + "</option>").join("");
@@ -888,7 +945,7 @@ const Search = {
       row.className = "frow" + (x.not ? " not" : "");
       row.innerHTML = '<span class="fname">' + (x.not ? "not " : "") + esc(fd.name) + "</span>";
       if (fd.flag) row.insertAdjacentHTML("beforeend", '<span style="flex:1">Yes</span>');
-      else row.appendChild(this.valueControl(fd, x.value, (v) => { x.value = v; this.run(); }));
+      else row.appendChild(this.valueControl(fd, x.value, (v) => { x.value = v; this.drawChips(); this.run(); }, this.base(i)));
       if (fd.neg) {
         const neg = document.createElement("button");
         neg.type = "button";
@@ -942,7 +999,7 @@ const Search = {
     if (!fd) return;
     const add = (value) => { this.extra.push({ key, value }); this.drawChips(); this.run(); };
     if (fd.flag) return add(true);
-    const el = this.valueControl(fd, "", add);
+    const el = this.valueControl(fd, "", add, this.base(-1));
     slot.appendChild(el);
     el.focus();
     if (!fd.text && el.showPicker) {
@@ -1017,23 +1074,9 @@ const Search = {
       if (sims.length && !sims.every((set) => set.has(r.h))) return false;
       // The "No album" option: photos in no album.
       if (f.lab === NO_ALBUM ? s && s.albums.size : f.lab && !(s && s.albums.has(f.lab))) return false;
-      if (f.ev) {
-        const fd = folderDate(r.p);
-        if (f.ev === "conflict" && !(fd && ((r.ex && !agrees(r.ex, fd)) || (r.nd && !agrees(r.nd, fd))))) return false;
-        if (f.ev === "distrusted" && r.exs !== "suspicious") return false;
-        if (f.ev === "folderonly" && r.ds !== "folder") return false;
-      }
+      if (f.ev && EV_TEST[f.ev] && !EV_TEST[f.ev](r)) return false;
       if (place && !(s && s.place && s.place.place.toLowerCase().includes(place))) return false;
-      if (f.label) {
-        if (f.label === "none" && s && (s.fav || s.del || s.baddate || s.tags.size || s.albums.size || s.event || s.people.size || s.date || s.place || s.move)) return false;
-        if (f.label === "albumed" && !(s && s.albums.size)) return false;
-        if (f.label === "fav" && !(s && s.fav)) return false;
-        if (f.label === "del" && !(s && s.del)) return false;
-        if (f.label === "baddate" && !(s && s.baddate)) return false;
-        if (f.label === "date" && !(s && s.date)) return false;
-        if (f.label === "place" && !(s && s.place)) return false;
-        if (f.label === "tagged" && !(s && s.tags.size)) return false;
-      }
+      if (f.label && LABEL_TEST[f.label] && !LABEL_TEST[f.label](s)) return false;
       // Marked to delete: hidden everywhere unless the box is ticked.
       if (s && s.del && !f.showdel) return false;
       if (re && !re.test(r.p)) return false;
@@ -1329,6 +1372,16 @@ const Daily = {
 // A typed From/To date as YYYY-MM-DD: "2024", "2024-5", "2024/05/03" are
 // accepted; a year or month alone means its first day (from) or last (to).
 // null when it cannot be read.
+// A typed file-name pattern that can be read (a bad one makes RegExp throw).
+function validRegex(src) {
+  try {
+    new RegExp(src, "i");
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
 function isoBound(text, end) {
   const m = (text || "").trim().match(/^(\d{4})(?:[-/.](\d{1,2})(?:[-/.](\d{1,2}))?)?$/);
   if (!m) return (text || "").trim() ? null : "";
@@ -3102,11 +3155,6 @@ const UI = {
 
   // Fills the search form's fixed lists from the index.
   filterOptions() {
-    const count = (key) => {
-      const n = new Map();
-      Index.rows.forEach((r) => r[key] && n.set(r[key], (n.get(r[key]) || 0) + 1));
-      return Array.from(n.entries()).sort((a, b) => b[1] - a[1]);
-    };
     // The date pickers run from the first photo to the last.
     // A date known only to the year or month counts from its first day to its last.
     const days = Index.rows.map((r) => r.d).filter(Boolean).map((d) => d.slice(0, 10)).sort();
@@ -3120,7 +3168,6 @@ const UI = {
         el.max = last;
       });
     }
-    Search.opts = { pat: count("pat"), dev: count("dev"), al: count("al") };
     this.tagOptions();
   },
 
@@ -4498,13 +4545,13 @@ function wire() {
   }, 0);
   // Any change searches again (the place box on Enter or leaving it).
   ["from", "to", "place"].forEach((n) => ($("#filters")[n].onchange = () => {
-    Search.drawClear();
+    Search.drawChips();
     Search.run();
   }));
   $("#clear-dates").onclick = () => {
     $("#filters").from.value = "";
     $("#filters").to.value = "";
-    Search.drawClear();
+    Search.drawChips();
     Search.run();
   };
   $("#sort").onchange = () => Search.run();
