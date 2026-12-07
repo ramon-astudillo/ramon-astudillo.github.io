@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "105";
+const APP_JS_VERSION = "106";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -2953,8 +2953,6 @@ const UI = {
     this.drawBagButton();
     $("#v-del").classList.toggle("on", s.del);
     $("#v-baddate").classList.toggle("on", s.baddate);
-    $("#v-rot").hidden = r.k === "video";
-    $("#v-rot").classList.toggle("on", !!s.rot);
     $("#v-info").innerHTML =
       '<div class="when">' + esc(dateText(s) || d || "Date unknown") + ' <span class="muted">(' + esc(src) + ")</span></div>" +
       '<div class="muted path">' + esc(r.p) + "</div>" +
@@ -3034,6 +3032,7 @@ const UI = {
       "<h4>Labels</h4><div class=\"edit\">" +
       ed("Date", esc(dateText(s) || d || "unknown") + (s.date ? ' <span class="muted">(set by hand)</span>' : ""), btn("date", "Edit")) +
       ed("Place", s.place ? esc(s.place.place) : none, btn("place", s.place ? "Edit" : "Add")) +
+      (r.k === "video" ? "" : ed("Turned", s.rot ? s.rot + "° clockwise" : none, '<button type="button" data-rot>↻ Turn</button>')) +
       ed("Tags", s.tags.size ? chips(Array.from(s.tags).sort(), "", "data-i-untag") : none, btn("tag", "+ Add")) +
       ed("Albums", s.albums.size ? chips(Array.from(s.albums).sort(), "album", "data-i-unalbum") : none, btn("album", "+ Add")) +
       ed("Event", s.event ? chips([s.event], "event", "data-i-unevent") : none, btn("event", s.event ? "Change" : "+ Add")) +
@@ -3073,11 +3072,12 @@ const UI = {
       }).join("; "))) +
       row("Move asked", esc(s.move)) +
       row("Last change", s.last ? esc(s.last.by + ", " + new Date(s.last.t).toLocaleString()) : "none") + "</dl>" +
-      '<div class="row"><button type="button" data-dl>⬇ Download</button><button type="submit" class="primary">Close</button></div></form>';
+      '<div class="row"><button type="submit" class="primary">Close</button></div></form>';
     sheet.hidden = false;
     const f = $("form", sheet);
     f.onsubmit = (ev) => { ev.preventDefault(); sheet.hidden = true; };
-    $("[data-dl]", f).onclick = () => this.download();
+    // A quarter turn clockwise per tap (D36); the sheet redraws with the photo turned.
+    if ($("[data-rot]", f)) $("[data-rot]", f).onclick = () => { this.label("rot", { deg: (Rot.of(r.h) + 90) % 360 }); this.info(); };
     Thumbs.want($("#ph-fig img", f), r, "w640h480");
     // + Person here: the next tap on the photo places the person (a dashed ring), then the name.
     $("#ph-add", f).onclick = () => {
@@ -4907,7 +4907,7 @@ function wire() {
     UI.label("del", { on: !(s && s.del) });
   };
   // A quarter turn clockwise per tap; four taps bring it back (D36).
-  $("#v-rot").onclick = () => UI.label("rot", { deg: (Rot.of(UI.list[UI.at].h) + 90) % 360 });
+  $("#v-download").onclick = () => UI.download();
   $$("[data-ask]").forEach((b) => (b.onclick = () => UI.ask(b.dataset.ask)));
   document.addEventListener("keydown", (ev) => {
     if ($("#viewer").hidden || !$("#sheet").hidden) return;
