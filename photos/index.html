@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="101">
+<html lang="en" data-v="102">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -286,6 +286,7 @@
   .fbox { pointer-events: auto; cursor: pointer; }
   .fbox::after { content: ""; position: absolute; inset: -10px; } /* a bigger target than a small face */
   .fbox.own { border-color: #7ee08a; }
+  .fbox.unknown { border-color: #9fb4c7; border-style: dashed; }
   .fbox.loose { border-style: dashed; }
   .fbox.small { border-width: 1px; }
   .ph-fig.picking .fbox { pointer-events: none; }

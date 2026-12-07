@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "101";
+const APP_JS_VERSION = "102";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -482,7 +482,7 @@ const Clip = {
 const NO_ALBUM = "(no album)";
 
 // The labels of a photo nobody has labelled.
-const EMPTY_LABELS = Object.freeze({ rot: 0, fav: false, del: false, baddate: false, dateTo: "", approx: false, tags: new Set(), albums: new Set(), event: "", people: new Set(), spots: new Map(), faces: new Map(), date: "", place: null, move: "", dup: "" });
+const EMPTY_LABELS = Object.freeze({ rot: 0, fav: false, del: false, baddate: false, dateTo: "", approx: false, tags: new Set(), albums: new Set(), event: "", people: new Set(), spots: new Map(), faces: new Map(), unknown: new Set(), date: "", place: null, move: "", dup: "" });
 
 // The bag: photos picked for one batch change, kept on this phone only.
 // Bag buttons for a flag: [text to set, text to clear, word for the toast].
@@ -690,7 +690,7 @@ const Labels = {
     }
     let s = this.state.get(e.h);
     if (!s) {
-      s = { rot: 0, fav: false, del: false, baddate: false, dateTo: "", approx: false, tags: new Set(), albums: new Set(), event: "", people: new Set(), spots: new Map(), faces: new Map(), date: "", place: null, move: "", dup: "", last: null };
+      s = { rot: 0, fav: false, del: false, baddate: false, dateTo: "", approx: false, tags: new Set(), albums: new Set(), event: "", people: new Set(), spots: new Map(), faces: new Map(), unknown: new Set(), date: "", place: null, move: "", dup: "", last: null };
       this.state.set(e.h, s);
     }
     if (e.op === "fav") s.fav = !!e.on;
@@ -711,8 +711,12 @@ const Labels = {
     }
     // A name for one face found in the photo (n = its number in the face file),
     // over whatever its group was answered: the face job's seed for the next run.
+    // unknown: a real face of someone not known (D37): no name, out of its group.
     else if (e.op === "face") {
-      if (e.on && e.name) s.faces.set(e.n, e.name); else s.faces.delete(e.n);
+      s.faces.delete(e.n);
+      s.unknown.delete(e.n);
+      if (e.on && e.unknown) s.unknown.add(e.n);
+      else if (e.on && e.name) s.faces.set(e.n, e.name);
     }
     // A date given by a person: as much as they know. d is YYYY, YYYY-MM, YYYY-MM-DD (or with a
     // time); "to" ends a range ("between d and to"); approx: "about". Each date event replaces the last.
@@ -3219,9 +3223,13 @@ const UI = {
         title: "Who is this face?",
         html: '<input name="v" placeholder="Name" autocomplete="off" enterkeyhint="done" value="' +
           esc(extra && s.faces ? s.faces.get(extra.n) || "" : "") + '"><div class="pp-sugg" id="ask-sugg"></div>' +
-          '<p class="muted small">Names this one face, over what its group says. The face job uses these names to sort faces next time.</p>',
+          '<p class="muted small">Names this one face, over what its group says. The face job uses these names to sort faces next time. ' +
+          "Unknown person: a real face of someone you do not know; it leaves its group and counts for no one.</p>",
         ok: (f) => f.v && this.label("face", { n: extra.n, name: f.v, on: true }),
-        clear: extra && s.faces && s.faces.has(extra.n) ? () => this.label("face", { n: extra.n, name: "", on: false }) : null,
+        clear: extra && ((s.faces && s.faces.has(extra.n)) || (s.unknown && s.unknown.has(extra.n)))
+          ? () => this.label("face", { n: extra.n, name: "", on: false }) : null,
+        // Someone real but not known: not named, and out of the group it was put in.
+        alt: ["Unknown person", () => this.label("face", { n: extra.n, name: "", unknown: true, on: true })],
       },
       album: {
         title: "Add to an album",
@@ -3279,6 +3287,7 @@ const UI = {
     this.datalists();
     sheet.innerHTML = '<form><h3>' + form.title + "</h3>" + form.html +
       '<div class="row"><button type="submit" class="primary">Save</button>' +
+      (form.alt ? '<button type="button" data-alt>' + esc(form.alt[0]) + "</button>" : "") +
       (form.clear ? '<button type="button" data-clear>Clear</button>' : "") +
       '<button type="button" data-cancel>Cancel</button></div></form>';
     sheet.hidden = false;
@@ -3302,6 +3311,7 @@ const UI = {
     };
     $("[data-cancel]", f).onclick = done;
     if (form.clear) $("[data-clear]", f).onclick = () => { form.clear(); done(); };
+    if (form.alt) $("[data-alt]", f).onclick = () => { form.alt[1](); done(); };
   },
 
   datalists() {
@@ -3925,11 +3935,16 @@ const People = {
   },
 
   key(f) { return f[0] + ":" + f[1]; },
+  // A face marked "unknown person" (D37).
+  isUnknown(f) {
+    const s = Labels.get(f[0]);
+    return !!(s && s.unknown && s.unknown.has(f[1]));
+  },
   // The faces still worth showing: photo in the list and not marked to delete.
   faces(c) {
     return c.faces.filter((f) => {
       const r = Index.byHash.get(f[0]);
-      return r && !(Labels.get(f[0]) || {}).del;
+      return r && !(Labels.get(f[0]) || {}).del && !this.isUnknown(f);
     });
   },
   answer(c) {
@@ -3984,7 +3999,7 @@ const People = {
       const rv = this.answer(c);
       if (!rv || rv.verdict !== "person" || this.canon(rv.name) !== name) continue;
       const wrong = new Set(rv.wrong || []);
-      for (const f of c.faces) if (!wrong.has(this.key(f)) && !this.faceName(f)) out.add(f[0]);
+      for (const f of c.faces) if (!wrong.has(this.key(f)) && !this.faceName(f) && !this.isUnknown(f)) out.add(f[0]);
     }
     for (const [h, s] of Labels.state) {
       for (const n of s.people) if (this.canon(n) === name) out.add(h);
@@ -4022,6 +4037,7 @@ const People = {
   // marked small under the grouping size.
   facesIn(h) {
     return (this.byPhoto().get(h) || []).map(([c, f]) => {
+      if (this.isUnknown(f)) return { f, state: "unknown", label: "unknown person" };
       const own = this.faceName(f);
       if (own) return { f, state: "named own", label: this.canon(own) };
       if (!c) return { f, state: "open loose" + (f[6] < 32 ? " small" : ""), label: "?" };
@@ -4204,7 +4220,7 @@ const People = {
       const rv = this.answer(c);
       const wrong = new Set(rv && rv.verdict === "person" ? rv.wrong || [] : []);
       for (const f of c.faces) {
-        if (!ok(f[0])) continue;
+        if (!ok(f[0]) || this.isUnknown(f)) continue;
         const own = this.faceName(f);
         const name = own || (rv && rv.verdict === "person" && rv.name && !wrong.has(this.key(f)) ? rv.name : "");
         if (!name) continue;
