@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "102";
+const APP_JS_VERSION = "103";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -1797,7 +1797,9 @@ const Stats = {
         const ev = evl[0], ev2 = evl[1];
         for (const [nm] of evl) if (evStart.get(nm) === k) starts.push(nm);
         const inSel = this.sel && this.sel.a && k === this.sel.a;
-        cells += '<button class="hd l' + this.level(n) + (k === today ? " now" : "") + (ev ? " ev" : "") + (ev2 ? " ev2" : "") + (inSel ? " sel" : "") + '"' + (ev ? ' style="--ev:' + ev[1] + (ev2 ? ";--ev2:" + ev2[1] : "") + '"' : "") +
+        // The day (or period) last opened in Search, to find one's place on coming back.
+        const last = this.lastDays && k >= this.lastDays[0] && k <= this.lastDays[1];
+        cells += '<button class="hd l' + this.level(n) + (k === today ? " now" : "") + (last ? " last" : "") + (ev ? " ev" : "") + (ev2 ? " ev2" : "") + (inSel ? " sel" : "") + '"' + (ev ? ' style="--ev:' + ev[1] + (ev2 ? ";--ev2:" + ev2[1] : "") + '"' : "") +
           ' data-day="' + k + '"' + (n || this.sel ? "" : " disabled") +
           ' aria-label="' + k + ": " + n + (evl.length ? ", " + esc(evl.map((e) => e[0]).join(", ")) : "") + '">' + (n ? '<span>' + (n > 999 ? Math.round(n / 1000) + "k" : n) + "</span>" : "") + "</button>";
       }
@@ -1826,7 +1828,7 @@ const Stats = {
       '<p class="muted small">' + total.toLocaleString() + " photos on " + days + " days" +
       (best ? " · busiest " + esc(best[0].slice(5)) + " (" + best[1].toLocaleString() + ")" : "") +
       (partial ? " · " + partial.toLocaleString() + " more without an exact day (a month, a year or a range)" : "") + "</p>" +
-      '<div class="heat' + (evs.length ? " with-ev" : "") + '"><div class="hw hh"><span class="hm"></span>' +
+      '<div class="heat' + (evs.length ? " with-ev" : "") + (this.flash ? " flash" : "") + '"><div class="hw hh"><span class="hm"></span>' +
       ["M", "T", "W", "T", "F", "S", "S"].map((d) => '<span class="hd">' + d + "</span>").join("") + (evs.length ? "<span></span>" : "") + "</div>" + rows + "</div>" +
       '<p class="hkey muted small">' + key + '</p><p class="muted small">Photos a day, shades of this year: amber the busiest 5% of its days, red the busiest 2%. Tap a day to search it.' +
       (evs.length ? " Coloured rings: event days (tap a name to search the event)." : "") + "</p>";
@@ -1853,6 +1855,7 @@ const Stats = {
   // (place cleared, Random off: all the photos in time order). Back returns to Stats where it was.
   search(day, extra, to) {
     this.calScroll = $("main").scrollTop;
+    this.lastDays = day ? [day, to || day] : null;
     const form = $("#filters");
     form.from.value = day;
     form.to.value = to || day;
@@ -2286,7 +2289,9 @@ const UI = {
     if (view === "stats") {
       // A person's faces come back only by Back (their history entry); the menu shows the calendar.
       Stats.person = how === "back" && this.top ? this.top.person || null : null;
+      Stats.flash = how === "back";
       Stats.render();
+      Stats.flash = false;
       // Back from a day opened in Search: the calendar where it was.
       if (how === "back" && !Stats.person && Stats.calScroll != null) $("main").scrollTop = Stats.calScroll;
     }
