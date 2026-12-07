@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "106";
+const APP_JS_VERSION = "107";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -3120,7 +3120,9 @@ const UI = {
     const d = (dateOf(r) || "").slice(0, 10);
     const people = Array.from(new Set(People.namesIn(r.h).concat(People.handIn(r.h)))).sort((a, b) => a.localeCompare(b));
     let from = "", to = "", what = "";
-    const handEv = (Labels.get(r.h) || EMPTY_LABELS).event ? [(Labels.get(r.h) || EMPTY_LABELS).event] : [];
+    const lab = Labels.get(r.h) || EMPTY_LABELS;
+    const handEv = lab.event ? [lab.event] : [];
+    const tags = Array.from(lab.tags).sort(), albums = Array.from(lab.albums).sort();
     if (d.length === 10) { from = to = d; what = "This day, " + d; }
     else if (d.length === 7) {
       from = d + "-01"; to = d + "-" + String(new Date(+d.slice(0, 4), +d.slice(5, 7), 0).getDate()).padStart(2, "0"); what = "This month, " + d;
@@ -3135,7 +3137,11 @@ const UI = {
         '<label><input type="radio" name="day" value=""> Any date</label>' : '<p class="muted small">No date known.</p>') +
       people.map((n) => '<label><input type="checkbox" data-person="' + esc(n) + '"> With ' + esc(n) + "</label>").join("") +
       (people.length ? "" : '<p class="muted small">No people named in this photo.</p>') +
-      handEv.map((n) => '<label><input type="checkbox" data-hevent="' + esc(n) + '"> In event ' + esc(n) + "</label>").join("") + "</div>" +
+      handEv.map((n) => '<label><input type="checkbox" data-hevent="' + esc(n) + '"> In event ' + esc(n) + "</label>").join("") +
+      tags.map((t) => '<label><input type="checkbox" data-stag="' + esc(t) + '"> Tagged ' + esc(t) + "</label>").join("") +
+      albums.map((t) => '<label><input type="checkbox" data-salbum="' + esc(t) + '"> In album ' + esc(t) + "</label>").join("") +
+      (lab.place ? '<label><input type="checkbox" data-splace> At ' + esc(lab.place.place) + "</label>" : "") +
+      (handEv.length || tags.length || albums.length || lab.place ? "" : '<p class="muted small">No event, tags, album or place on this photo.</p>') + "</div>" +
       (r.fi >= 0 ? (() => {
         const n = Sim.counts(r);
         return '<h4>Similar to this photo</h4><div class="sf-opts">' +
@@ -3157,6 +3163,8 @@ const UI = {
       if (b.value && pick) pick.checked = true;
     }));
     if (f.days) f.days.onchange = () => ($("input[name=day][value=around]", f).checked = true);
+    // Search takes one album: ticking one unticks the others.
+    $$("[data-salbum]", f).forEach((b) => (b.onchange = () => b.checked && $$("[data-salbum]", f).forEach((o) => o !== b && (o.checked = false))));
     f.onsubmit = (ev) => {
       ev.preventDefault();
       const sim = f.sim ? f.sim.value : "";
@@ -3164,13 +3172,19 @@ const UI = {
       const day = pick === "day", every = pick === "every";
       const who = $$("[data-person]", f).filter((b) => b.checked).map((b) => b.dataset.person);
       const evs = $$("[data-hevent]", f).filter((b) => b.checked).length;
-      if (!pick && !who.length && !sim && !evs) return UI.toast("Pick a date, a person, an event or similar");
+      const tg = $$("[data-stag]", f).filter((b) => b.checked).map((b) => b.dataset.stag);
+      const al = $$("[data-salbum]", f).filter((b) => b.checked).map((b) => b.dataset.salbum);
+      const atPlace = !!($("[data-splace]", f) && $("[data-splace]", f).checked);
+      if (!pick && !who.length && !sim && !evs && !tg.length && !al.length && !atPlace) return UI.toast("Pick a date, a person, a label or similar");
       const form = $("#filters");
       form.from.value = day ? from : "";
       form.to.value = day ? to : "";
       if (sim === "subject") $("#closeness").value = $("#closeness").value || "1";
-      form.place.value = "";
+      form.place.value = atPlace ? lab.place.place : "";
       Search.extra = who.map((n) => ({ key: "people", value: n }));
+      tg.forEach((t) => Search.extra.push({ key: "tags", value: t }));
+      // One album filter at a time in Search: the first one picked.
+      if (al.length) Search.extra.push({ key: "lab", value: al[0] });
       if (every) Search.extra.unshift({ key: "md", value: d.slice(5) });
       $$("[data-hevent]", f).filter((b) => b.checked).forEach((b) => Search.extra.push({ key: "event", value: b.dataset.hevent }));
       if (pick === "around") Search.setAround(d, parseInt(f.days.value, 10));
