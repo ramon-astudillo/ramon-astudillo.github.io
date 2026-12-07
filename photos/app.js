@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "96";
+const APP_JS_VERSION = "97";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -3300,7 +3300,7 @@ const UI = {
     cur.p = r.p;
     lsSet(key, JSON.stringify(cur));
     const pos = "photo " + (i + 1) + " of " + list.length + (rnd ? " in random order" : " (oldest first)") +
-      (list.length > 1 ? ", tap Today for the next" : "");
+      (list.length > 1 ? ", tap ↻ for the next" : "");
     const year = dateOf(r).slice(0, 4);
     this.dayPick.set(year, r);
     // Each other year shows the photo it last showed today, unless that one is gone.
@@ -3320,9 +3320,11 @@ const UI = {
       '<button class="daily-photo"><img alt=""></button>' +
       '<div class="muted">' + esc(d) + " · " + esc(byYear.get(year).length + " from this year") +
       " · " + esc(pos) +
-      '</div><label class="switch"><input type="checkbox" id="daily-random"' + (rnd ? " checked" : "") +
-      '><span class="track"></span>Random order</label>';
+      '</div><div class="daily-bar"><label class="switch"><input type="checkbox" id="daily-random"' + (rnd ? " checked" : "") +
+      '><span class="track"></span>Random order</label>' +
+      '<button id="daily-next" title="Next photo" aria-label="Next photo">↻</button></div>';
     $("#daily-random", box).onchange = (ev) => { lsSet("todayRandom", ev.target.checked ? "1" : "0"); this.today(false); };
+    $("#daily-next", box).onclick = () => this.today(true);
     const img = $("img", box);
     try {
       const url = (await Backend.thumbs([r.p], "w1024h768"))[r.p];
