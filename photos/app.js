@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "108";
+const APP_JS_VERSION = "109";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -571,12 +571,28 @@ const Labels = {
     return text.split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
   },
 
-  // Reads every phone's log. Our own file is merged by event id, so a phone
-  // whose storage was cleared gets its history back.
+  // The other phones' logs as last read, kept on this phone with each file's
+  // Dropbox revision: a start-up shows them at once, and a sync downloads only
+  // the logs that changed since (they are several MB in all).
+  revs: {},
+  async loadCache() {
+    const c = await Store.get("kv", "labelfiles");
+    if (!c) return false;
+    this.revs = c.revs || {};
+    this.others = c.others || {};
+    this.replay();
+    return true;
+  },
+
+  // Reads the phones' logs that changed (all at once). Our own file is merged by
+  // event id, so a phone whose storage was cleared gets its history back.
   async pull() {
     const files = await Backend.listEventFiles();
-    for (const f of files) {
-      const events = this.parse(await Backend.readEvents(f.name));
+    const changed = files.filter((f) => !f.rev || this.revs[f.name] !== f.rev);
+    const texts = await Promise.all(changed.map((f) => Backend.readEvents(f.name)));
+    let othersChanged = false;
+    changed.forEach((f, i) => {
+      const events = this.parse(texts[i]);
       if (f.name === this.file()) {
         const have = new Set(this.own.map((e) => e.id));
         const missing = events.filter((e) => !have.has(e.id));
@@ -586,10 +602,16 @@ const Labels = {
         }
       } else {
         this.others[f.name] = events;
+        othersChanged = true;
       }
-    }
+      if (f.rev) this.revs[f.name] = f.rev;
+    });
+    // A log gone from Dropbox goes here too.
+    const names = new Set(files.map((f) => f.name));
+    for (const k of Object.keys(this.others)) if (!names.has(k)) { delete this.others[k]; delete this.revs[k]; othersChanged = true; }
+    if (changed.length || othersChanged) await Store.put("kv", "labelfiles", { revs: this.revs, others: this.others });
     this.lastSync = new Date();
-    this.replay();
+    if (changed.length || othersChanged) this.replay();
   },
 
   // Saving has failed for over a minute (a passing drop does not count).
@@ -4768,7 +4790,16 @@ async function start() {
   UI.syncBadge();
   UI.bagBadge();
   UI.colPickers();
-  await syncNow(false);
+  // With the logs kept from last time the app opens on them and syncs behind;
+  // the first time on a phone it waits for them.
+  if (await Labels.loadCache()) {
+    UI.tagOptions();
+    syncNow(false).then(() => {
+      if ($("#viewer").hidden && !$("#view-stats").hidden) Stats.render();
+    });
+  } else {
+    await syncNow(false);
+  }
   Review.order = lsGet("photos_rv_order") || "big";
   Loader.step(3, STEPS, "Loading duplicate checks…");
   try {
