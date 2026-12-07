@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "109";
+const APP_JS_VERSION = "110";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -2462,12 +2462,15 @@ const UI = {
     this.selMode = id;
     this.sel = new Set();
     this.drawSelbar();
+    this.syncLayer();
   },
   endSelect() {
     const id = this.selMode;
     this.selMode = null;
     this.sel = new Set();
     if (!id) return;
+    // After the sheet watcher: a selection ending inside a page change keeps that change's entry.
+    queueMicrotask(() => this.syncLayer());
     $("#sel-" + id).hidden = true;
     document.body.classList.remove("selecting");
     $$("#" + id + " .tile.sel").forEach((t) => t.classList.remove("sel"));
@@ -2876,17 +2879,50 @@ const UI = {
   // before. Forms and selecting have no entry of their own: back dismisses
   // them and puts the consumed entry back.
   push(state) {
-    history.pushState(state, "");
+    // A page or photo opened from a sheet takes the sheet's entry: Back skips the sheet.
+    if (this.layer) {
+      this.layer = false;
+      history.replaceState(state, "");
+    } else {
+      history.pushState(state, "");
+    }
     this.top = state;
   },
+
+  // A sheet or selecting, over a page, has a history entry of its own, pushed
+  // when it opens from a tap: Back closes it, and closed by a button its entry is
+  // taken back. Entries are never added while handling Back: Chrome makes the
+  // back gesture skip entries added without a tap, and enough of them sent Back
+  // out of the app (a full reload) instead of closing a photo.
+  layer: false,
+  skipPop: false,
+  overlay() { return !$("#sheet").hidden || !!this.selMode; },
+  syncLayer() {
+    const open = this.overlay();
+    if (open && !this.layer) {
+      // Without a tap (a sheet at start, a long press) there is no entry: Back then leaves the page.
+      if (navigator.userActivation && !navigator.userActivation.isActive) return;
+      history.pushState(Object.assign({}, this.top, { layer: true }), "");
+      this.layer = true;
+    } else if (!open && this.layer) {
+      this.layer = false;
+      this.skipPop = true;
+      history.back();
+    }
+  },
   onBack(ev) {
+    if (this.skipPop) { this.skipPop = false; return; }
     const st = ev.state || { view: "today" };
-    if (!$("#sheet").hidden || this.selMode) {
+    // Back over a sheet or selecting closes that (the sheet first) and stays on the page.
+    if (this.layer) {
+      this.layer = false;
       if (!$("#sheet").hidden) $("#sheet").hidden = true;
       else this.endSelect();
-      history.pushState(this.top, "");
       return;
     }
+    // One opened without an entry closes too, and Back goes on.
+    if (!$("#sheet").hidden) $("#sheet").hidden = true;
+    if (this.selMode) this.endSelect();
     this.top = st;
     // Back from a search started on a photo: the photo again, as it was.
     if (st.viewer && $("#viewer").hidden && this.photoReturn) {
@@ -4887,6 +4923,8 @@ function wire() {
     $$("#grid .tile").forEach((tl) => UI.tileBadges(tl, $("#grid")._rows[tl.dataset.i]));
   };
   window.addEventListener("popstate", (ev) => UI.onBack(ev));
+  // Every sheet opening or closing, however it happens, keeps its history entry in step.
+  new MutationObserver(() => UI.syncLayer()).observe($("#sheet"), { attributes: true, attributeFilter: ["hidden"] });
   document.addEventListener("click", (ev) => {
     if (UI.swallowClick && Date.now() < UI.swallowClick) {
       UI.swallowClick = 0;
