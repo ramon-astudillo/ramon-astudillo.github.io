@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "98";
+const APP_JS_VERSION = "99";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -482,7 +482,7 @@ const Clip = {
 const NO_ALBUM = "(no album)";
 
 // The labels of a photo nobody has labelled.
-const EMPTY_LABELS = Object.freeze({ fav: false, del: false, baddate: false, dateTo: "", approx: false, tags: new Set(), albums: new Set(), event: "", people: new Set(), spots: new Map(), faces: new Map(), date: "", place: null, move: "", dup: "" });
+const EMPTY_LABELS = Object.freeze({ rot: 0, fav: false, del: false, baddate: false, dateTo: "", approx: false, tags: new Set(), albums: new Set(), event: "", people: new Set(), spots: new Map(), faces: new Map(), date: "", place: null, move: "", dup: "" });
 
 // The bag: photos picked for one batch change, kept on this phone only.
 // Bag buttons for a flag: [text to set, text to clear, word for the toast].
@@ -690,7 +690,7 @@ const Labels = {
     }
     let s = this.state.get(e.h);
     if (!s) {
-      s = { fav: false, del: false, baddate: false, dateTo: "", approx: false, tags: new Set(), albums: new Set(), event: "", people: new Set(), spots: new Map(), faces: new Map(), date: "", place: null, move: "", dup: "", last: null };
+      s = { rot: 0, fav: false, del: false, baddate: false, dateTo: "", approx: false, tags: new Set(), albums: new Set(), event: "", people: new Set(), spots: new Map(), faces: new Map(), date: "", place: null, move: "", dup: "", last: null };
       this.state.set(e.h, s);
     }
     if (e.op === "fav") s.fav = !!e.on;
@@ -725,6 +725,8 @@ const Labels = {
     else if (e.op === "move") s.move = e.to || "";
     // "This is a copy of the photo `of`" (set when a duplicate group is approved).
     else if (e.op === "dup") s.dup = e.on ? e.of : "";
+    // How to turn the photo to show it upright: 0, 90, 180 or 270 degrees clockwise (D36).
+    else if (e.op === "rot") s.rot = (((e.deg | 0) % 360) + 360) % 360;
     s.last = e;
   },
 
@@ -1567,7 +1569,7 @@ const Gif = {
       let got = {};
       try { got = await Backend.thumbs(chunk.map((r) => r.p), "w2048h1536"); } catch (e) { UI.toast("Photos: " + e.message); }
       for (const r of chunk) {
-        const url = got[r.p];
+        const url = await Rot.src(got[r.p], Rot.of(r.h), r.p + "@w2048h1536");
         imgs.push(!url ? null : await new Promise((ok) => {
           const img = new Image();
           img.onload = () => ok(img);
@@ -2125,25 +2127,81 @@ function byDate(rows) {
 
 // -- thumbnails ----------------------------------------------------------------
 
+// -- rotation (D36) -------------------------------------------------------------
+//
+// A label says how far to turn a photo (clockwise) to show it upright. The file
+// is never changed: each picture is turned on a canvas when shown (only photos
+// with the label pay for it). Face boxes and hand spots stay stored on the
+// unturned photo; pt/box turn them for showing, back() turns a tap back.
+const Rot = {
+  memo: new Map(), // key -> turned data URL (the last 120)
+
+  of(h) { return (Labels.get(h) || EMPTY_LABELS).rot || 0; },
+
+  // The picture at `url` turned `deg` (a JPEG data URL); `url` itself at 0.
+  async src(url, deg, key) {
+    if (!url || !deg) return url;
+    const k = deg + "|" + (key || url);
+    if (this.memo.has(k)) return this.memo.get(k);
+    const img = await new Promise((ok) => {
+      const im = new Image();
+      im.onload = () => ok(im);
+      im.onerror = () => ok(null);
+      im.src = url;
+    });
+    if (!img) return url;
+    const w = img.naturalWidth, h = img.naturalHeight, side = deg % 180 !== 0;
+    const cv = document.createElement("canvas");
+    cv.width = side ? h : w;
+    cv.height = side ? w : h;
+    const g = cv.getContext("2d");
+    g.translate(cv.width / 2, cv.height / 2);
+    g.rotate(deg * Math.PI / 180);
+    g.drawImage(img, -w / 2, -h / 2);
+    const out = cv.toDataURL("image/jpeg", 0.9);
+    this.memo.set(k, out);
+    if (this.memo.size > 120) this.memo.delete(this.memo.keys().next().value);
+    return out;
+  },
+
+  // A point (0-1 from the top left of the unturned photo) on the turned one.
+  pt(x, y, deg) {
+    if (deg === 90) return [1 - y, x];
+    if (deg === 180) return [1 - x, 1 - y];
+    if (deg === 270) return [y, 1 - x];
+    return [x, y];
+  },
+  // A tap on the turned photo, as a point on the unturned one.
+  back(x, y, deg) { return this.pt(x, y, (360 - deg) % 360); },
+  // A box [x, y, w, h] of the unturned photo on the turned one.
+  box(x, y, w, h, deg) {
+    if (deg === 90) return [1 - y - h, x, h, w];
+    if (deg === 180) return [1 - x - w, 1 - y - h, w, h];
+    if (deg === 270) return [y, 1 - x - w, h, w];
+    return [x, y, w, h];
+  },
+};
+
 const Thumbs = {
   queue: new Map(), // path -> [img elements]
   timer: null,
   memo: new Map(),
 
   // size: a Dropbox thumbnail size; the default one is cached under the bare
-  // hash (as before), others under hash@size.
-  async want(img, row, size) {
+  // hash (as before), others under hash@size. Shown turned by its rotation
+  // label (D36) unless raw (face crops cut by the unturned photo's boxes).
+  async want(img, row, size, raw) {
     size = size || "w256h256";
     const key = size === "w256h256" ? row.h : row.h + "@" + size;
     const mkey = row.p + "@" + size;
     const hit = this.memo.get(mkey) || (await Store.get("thumbs", key));
     if (hit) {
       this.memo.set(mkey, hit);
-      img.src = hit;
+      img.src = raw ? hit : await Rot.src(hit, Rot.of(row.h), mkey);
       return;
     }
     if (!this.queue.has(mkey)) this.queue.set(mkey, { size, key, p: row.p, waiters: [] });
-    this.queue.get(mkey).waiters.push({ img, row });
+    this.queue.get(mkey).waiters.push({ img, row, raw });
     clearTimeout(this.timer);
     this.timer = setTimeout(() => this.flush(), 60);
   },
@@ -2164,7 +2222,7 @@ const Thumbs = {
     for (const [mkey, q] of batch) {
       const url = got[q.p];
       for (const w of q.waiters) {
-        if (url) w.img.src = url;
+        if (url) w.img.src = w.raw ? url : await Rot.src(url, Rot.of(w.row.h), mkey);
         else w.img.closest(".tile").classList.add("nothumb");
       }
       if (url) {
@@ -2720,6 +2778,18 @@ const UI = {
     this.renderBag();
   },
 
+  // After a turn: the photo again in the viewer, its tiles, and Today if it shows it.
+  rotated(r) {
+    if (!$("#viewer").hidden && this.list[this.at] === r) this.drawViewer();
+    ["#grid", "#bag-grid", "#up-grid"].forEach((id) => {
+      const g = $(id);
+      $$(".tile", g).forEach((tile) => {
+        if (g._rows && g._rows[tile.dataset.i].h === r.h) Thumbs.want($("img", tile), r);
+      });
+    });
+    if ((this.todayRows || []).some((x) => x.h === r.h)) this.today(false);
+  },
+
   // Re-draws the badges of the search tiles showing this photo after a label
   // changes. A photo just marked to delete leaves the results (unless the
   // search shows them) when the viewer closes, so swiping is not disturbed.
@@ -2856,6 +2926,8 @@ const UI = {
       $("#v-orig").onclick = async () => window.open(await Backend.link(r.p), "_blank");
       return;
     }
+    url = await Rot.src(url, Rot.of(r.h), r.p + "@w2048h1536");
+    if (this.list[this.at] !== r) return;
     media.innerHTML = '<img alt="" draggable="false">';
     $("img", media).src = url;
     Zoom.reset();
@@ -2870,6 +2942,8 @@ const UI = {
     this.drawBagButton();
     $("#v-del").classList.toggle("on", s.del);
     $("#v-baddate").classList.toggle("on", s.baddate);
+    $("#v-rot").hidden = r.k === "video";
+    $("#v-rot").classList.toggle("on", !!s.rot);
     $("#v-info").innerHTML =
       '<div class="when">' + esc(dateText(s) || d || "Date unknown") + ' <span class="muted">(' + esc(src) + ")</span></div>" +
       '<div class="muted path">' + esc(r.p) + "</div>" +
@@ -2905,6 +2979,7 @@ const UI = {
     if (op === "date" && fields.d && (Labels.get(r.h) || EMPTY_LABELS).baddate) Labels.add(r, "baddate", { on: false });
     this.drawInfo();
     this.refreshTile(r);
+    if (op === "rot") this.rotated(r);
     if (op === "del") {
       this.delChanged = true;
       this.bagBadge();
@@ -2931,10 +3006,16 @@ const UI = {
       (attr ? ' <button type="button" ' + attr + '="' + esc(t) + '" aria-label="remove">×</button>' : "") + "</span>").join("") + "</span>";
     const none = '<span class="muted">none</span>';
     const faced = People.namesIn(r.h), hand = People.handIn(r.h);
-    const boxes = People.facesIn(r.h).map((x) => '<div class="fbox ' + x.state + '" data-face="' + x.f[1] + '" style="left:' + (x.f[2] * 100) + "%;top:" + (x.f[3] * 100) +
-      "%;width:" + (x.f[4] * 100) + "%;height:" + (x.f[5] * 100) + '%"><span>' + esc(x.label) + "</span></div>").join("");
-    const spots = Array.from(s.spots, ([n, p]) => '<div class="spot" style="left:' + (p.x * 100) + "%;top:" + (p.y * 100) + '%"><span>' +
-      esc(People.canon(n)) + "</span></div>").join("");
+    const deg = s.rot || 0;
+    const boxes = People.facesIn(r.h).map((x) => {
+      const [bx, by, bw, bh] = Rot.box(x.f[2], x.f[3], x.f[4], x.f[5], deg);
+      return '<div class="fbox ' + x.state + '" data-face="' + x.f[1] + '" style="left:' + (bx * 100) + "%;top:" + (by * 100) +
+        "%;width:" + (bw * 100) + "%;height:" + (bh * 100) + '%"><span>' + esc(x.label) + "</span></div>";
+    }).join("");
+    const spots = Array.from(s.spots, ([n, p]) => {
+      const [sx, sy] = Rot.pt(p.x, p.y, deg);
+      return '<div class="spot" style="left:' + (sx * 100) + "%;top:" + (sy * 100) + '%"><span>' + esc(People.canon(n)) + "</span></div>";
+    }).join("");
     sheet.innerHTML = '<form class="info"><h3>' + esc(r.name) + "</h3>" +
       '<div class="ph-fig" id="ph-fig"><img alt="">' + boxes + spots + "</div>" +
       '<div class="ph-tools"><span class="muted small" id="ph-hint">Boxes: faces found (yellow: not named yet). Tap a box to name that face. Dashed rings: people placed by hand.</span>' +
@@ -3002,8 +3083,10 @@ const UI = {
         return;
       }
       const b = $("img", fig).getBoundingClientRect();
-      const x = Math.round(Math.min(1, Math.max(0, (ev.clientX - b.left) / b.width)) * 1000) / 1000;
-      const y = Math.round(Math.min(1, Math.max(0, (ev.clientY - b.top) / b.height)) * 1000) / 1000;
+      // Stored on the unturned photo, so it stays right if the turn changes.
+      const [ux, uy] = Rot.back(Math.min(1, Math.max(0, (ev.clientX - b.left) / b.width)),
+        Math.min(1, Math.max(0, (ev.clientY - b.top) / b.height)), deg);
+      const x = Math.round(ux * 1000) / 1000, y = Math.round(uy * 1000) / 1000;
       this.ask("person", () => this.info(), { x, y });
     };
     // Editing from here comes back here.
@@ -3356,7 +3439,7 @@ const UI = {
     let failed = false;
     try {
       const url = (await Backend.thumbs([r.p], "w1024h768"))[r.p];
-      if (url) img.src = url;
+      if (url) img.src = await Rot.src(url, Rot.of(r.h), r.p + "@w1024h768");
       else $(".ldr-text", wait).textContent = "No preview for this file: tap to open it";
     } catch (e) {
       failed = true;
@@ -4096,9 +4179,13 @@ const People = {
       const W = img.naturalWidth, H = img.naturalHeight;
       const side = Math.max(f[4] * W, f[5] * H) * 1.5;
       const cx = (f[2] + f[4] / 2) * W, cy = (f[3] + f[5] / 2) * H;
-      cv.getContext("2d").drawImage(img, cx - side / 2, cy - side / 2, side, side, 0, 0, cv.width, cv.height);
+      const g = cv.getContext("2d"), deg = Rot.of(f[0]);
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.translate(cv.width / 2, cv.height / 2);
+      g.rotate(deg * Math.PI / 180);
+      g.drawImage(img, cx - side / 2, cy - side / 2, side, side, -cv.width / 2, -cv.height / 2, cv.width, cv.height);
     };
-    Thumbs.want(img, Index.byHash.get(f[0]), "w640h480");
+    Thumbs.want(img, Index.byHash.get(f[0]), "w640h480", true);
   },
   // Every named person at once (Stats): canonical name -> {photos: Set of hashes, faces: [face rows]}.
   // The same rules as photosOf (group answers less the faces marked wrong, a face's own name,
@@ -4792,6 +4879,8 @@ function wire() {
     const s = Labels.get(UI.list[UI.at].h);
     UI.label("del", { on: !(s && s.del) });
   };
+  // A quarter turn clockwise per tap; four taps bring it back (D36).
+  $("#v-rot").onclick = () => UI.label("rot", { deg: (Rot.of(UI.list[UI.at].h) + 90) % 360 });
   $$("[data-ask]").forEach((b) => (b.onclick = () => UI.ask(b.dataset.ask)));
   document.addEventListener("keydown", (ev) => {
     if ($("#viewer").hidden || !$("#sheet").hidden) return;
