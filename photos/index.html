@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="100">
+<html lang="en" data-v="101">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -79,7 +79,8 @@
   /* People on Stats: each person's largest face, photo count on it, name under. */
   .st-tabs { display: flex; gap: 6px; margin: 0 0 10px; }
   .st-tabs button.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
-  .st-evonly { margin: 0 0 8px; }
+  .st-tabs { overflow-x: auto; scrollbar-width: none; }
+  .st-tabs button { flex: none; }
   .st-map { position: relative; max-width: 900px; border-radius: 10px; overflow: hidden; border: 1px solid var(--line, #ddd); }
   .st-map svg { display: block; width: 100%; aspect-ratio: 360 / 142; touch-action: none; }
   .st-map .sea { fill: color-mix(in srgb, var(--accent) 8%, var(--card)); }
@@ -88,13 +89,15 @@
   .st-zoom { position: absolute; left: 6px; bottom: 6px; display: flex; gap: 4px; }
   .st-zoom button { width: 34px; height: 34px; padding: 0; font-size: 18px; }
   .st-tags { display: flex; flex-direction: column; gap: 4px; max-width: 640px; }
-  .st-tag { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 3.6em; grid-template-rows: auto auto; column-gap: 8px;
-    align-items: center; text-align: left; padding: 6px 10px; }
+  .st-tag { display: grid; grid-template-columns: 52px minmax(0, 1.2fr) minmax(0, 1fr) 3.6em; grid-template-rows: auto auto; column-gap: 8px;
+    align-items: center; text-align: left; padding: 6px 10px 6px 6px; }
+  .st-thumb { grid-row: 1 / 3; width: 52px; height: 52px; border-radius: 8px; overflow: hidden; background: var(--tile); }
+  .st-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .st-tagn { font-weight: 600; overflow-wrap: anywhere; }
   .st-bar { height: 10px; border-radius: 5px; background: var(--tile); overflow: hidden; }
   .st-bar span { display: block; height: 100%; background: var(--accent); border-radius: 5px; }
   .st-tagc { font-variant-numeric: tabular-nums; font-weight: 600; text-align: right; }
-  .st-tagy { grid-column: 1 / -1; }
+  .st-tagy { grid-column: 2 / -1; }
   .st-evy { margin: 16px 0 6px; font-size: 16px; }
   .st-ev { display: flex; align-items: center; gap: 10px; width: 100%; max-width: 640px; text-align: left; padding: 6px; margin-bottom: 6px;
     border-left: 5px solid var(--ev); }

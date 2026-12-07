@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "100";
+const APP_JS_VERSION = "101";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -1723,7 +1723,7 @@ const Stats = {
     if (this.tab() === "people") return this.renderPeople();
     if (this.tab() === "tags") return this.renderTags();
     if (this.tab() === "map") return this.renderMap();
-    if (lsGet("photos_stats_evonly") === "1") return this.renderEvents();
+    if (this.tab() === "events") return this.renderEvents();
     this.build();
     const ys = this.years();
     if (!ys.length) { box.innerHTML = '<p class="muted">No dated photos.</p>'; return; }
@@ -1812,7 +1812,7 @@ const Stats = {
       const lo = i ? c[i - 1] + 1 : 1;
       return '<span class="hk"><span class="hd l' + (i + 1) + '"></span>' + (hi === Infinity ? lo + "+" : lo === hi ? lo : lo + "–" + hi) + "</span>";
     }).join("");
-    box.innerHTML = this.tabsHtml() + this.evSwitch() + '<div class="st-head"><button id="st-prev" aria-label="Earlier year"' + (at > 0 ? "" : " disabled") + ">‹</button>" +
+    box.innerHTML = this.tabsHtml() + '<div class="st-head"><button id="st-prev" aria-label="Earlier year"' + (at > 0 ? "" : " disabled") + ">‹</button>" +
       '<select id="st-year" aria-label="Year">' + ys.slice().reverse().map((v) => '<option' + (v === this.year ? " selected" : "") + ">" + v + "</option>").join("") + "</select>" +
       '<button id="st-next" aria-label="Later year"' + (at < ys.length - 1 ? "" : " disabled") + ">›</button></div>" +
       '<div class="st-mark">' + (this.sel
@@ -1878,17 +1878,17 @@ const Stats = {
     this.search(a, [], b);
   },
 
-  tab() { const v = lsGet("photos_stats_tab"); return ["people", "tags", "map"].includes(v) ? v : "calendar"; },
+  tab() {
+    const v = lsGet("photos_stats_tab");
+    // Before v101 the event list was the calendar's "Events only" switch.
+    if ((!v || v === "calendar") && lsGet("photos_stats_evonly") === "1") return "events";
+    return ["events", "people", "tags", "map"].includes(v) ? v : "calendar";
+  },
   // Each event's colour, the same on the calendar and in the list: by order of first day.
   evColours() {
     const evs = Array.from(Events.members(), ([name, rs]) => [name, (Events.span(rs) || [dateOf(byDate(rs)[0]) || "9"])[0]]);
     evs.sort((a, b) => a[1].localeCompare(b[1]) || a[0].localeCompare(b[0]));
     return new Map(evs.map(([name], i) => [name, EVENT_COLOURS[i % EVENT_COLOURS.length]]));
-  },
-  // Calendar tab: "Events only" swaps the year grid for every event in time order.
-  evSwitch() {
-    return '<label class="switch small st-evonly"><input type="checkbox" id="st-evonly"' + (lsGet("photos_stats_evonly") === "1" ? " checked" : "") +
-      '><span class="track"></span>Events only</label>';
   },
   renderEvents() {
     const box = $("#stats-body");
@@ -1915,7 +1915,7 @@ const Stats = {
         '<span class="st-evt"><b>' + esc(e.name) + '</b><span class="muted small">' + esc(when(e)) + " · " + e.rows.length.toLocaleString() +
         (e.rows.length === 1 ? " photo" : " photos") + "</span></span></button>";
     });
-    box.innerHTML = this.tabsHtml() + this.evSwitch() +
+    box.innerHTML = this.tabsHtml() +
       (evs.length ? '<p class="muted small">' + evs.length + (evs.length === 1 ? " event" : " events") + ", oldest first · tap one to search it</p>" + html
         : '<p class="muted">No events yet. Add one from a photo\'s Details or from the bag.</p>');
     $$("[data-evi]", box).forEach((b) => {
@@ -1927,16 +1927,12 @@ const Stats = {
   },
   tabsHtml() {
     const b = (k, text) => '<button data-sttab="' + k + '"' + (this.tab() === k ? ' class="on"' : "") + ">" + text + "</button>";
-    return '<div class="st-tabs">' + b("calendar", "Calendar") + b("people", "People") + b("tags", "Tags") + b("map", "Map") + "</div>";
+    return '<div class="st-tabs">' + b("calendar", "Calendar") + b("events", "Events") + b("people", "People") + b("tags", "Tags") + b("map", "Map") + "</div>";
   },
   wireTabs(box) {
-    if ($("#st-evonly", box)) $("#st-evonly", box).onchange = (ev) => {
-      lsSet("photos_stats_evonly", ev.target.checked ? "1" : "0");
-      this.render();
-      $("main").scrollTop = 0;
-    };
     $$("[data-sttab]", box).forEach((b) => (b.onclick = () => {
       lsSet("photos_stats_tab", b.dataset.sttab);
+      lsSet("photos_stats_evonly", "0");
       this.render();
       $("main").scrollTop = 0;
     }));
@@ -1962,11 +1958,15 @@ const Stats = {
     };
     box.innerHTML = this.tabsHtml() + (all.length
       ? '<p class="muted small">' + all.length + (all.length === 1 ? " tag" : " tags") + " on " + tagged.toLocaleString() + " photos · most used first · tap one for its photos</p>" +
-        '<div class="st-tags">' + all.map(([tg, rs], i) => '<button class="st-tag" data-tag="' + i + '"><span class="st-tagn">' + esc(tg) +
+        '<div class="st-tags">' + all.map(([tg, rs], i) => '<button class="st-tag" data-tag="' + i + '"><span class="tile st-thumb"><img alt=""></span><span class="st-tagn">' + esc(tg) +
           '</span><span class="st-bar"><span style="width:' + Math.max(2, Math.round(100 * rs.length / top)) + '%"></span></span>' +
           '<span class="st-tagc">' + rs.length.toLocaleString() + '</span><span class="st-tagy muted small">' + esc(years(rs)) + "</span></button>").join("") + "</div>"
       : '<p class="muted">No tags yet. Add them from a photo\'s Details or from the bag.</p>');
-    $$("[data-tag]", box).forEach((b) => (b.onclick = () => UI.open(0, byDate(all[parseInt(b.dataset.tag, 10)][1]))));
+    $$("[data-tag]", box).forEach((b) => {
+      const rs = all[parseInt(b.dataset.tag, 10)][1];
+      Thumbs.want($("img", b), rs[Math.floor(Math.random() * rs.length)]);
+      b.onclick = () => UI.open(0, byDate(rs));
+    });
     this.wireTabs(box);
   },
   // Map (D28): a dot for each place with coordinates, sized by its photos; tap one for them.
@@ -2001,7 +2001,7 @@ const Stats = {
         esc(d.k + ": " + d.n) + "</title></circle>").join("") + "</g></svg>" +
       '<div class="st-zoom"><button id="st-zin" aria-label="Zoom in">＋</button><button id="st-zout" aria-label="Zoom out">−</button>' +
       '<button id="st-zfit" aria-label="Whole world">⟲</button></div></div>' +
-      (all.length ? '<h3 class="st-evy">Places</h3><div class="st-tags">' + all.map(([k, p], i) => '<button class="st-tag" data-place="' + i + '"><span class="st-tagn">' +
+      (all.length ? '<h3 class="st-evy">Places</h3><div class="st-tags">' + all.map(([k, p], i) => '<button class="st-tag" data-place="' + i + '"><span class="tile st-thumb"><img alt=""></span><span class="st-tagn">' +
         esc(k) + '</span><span class="st-bar"><span style="width:' + Math.max(2, Math.round(100 * p.rows.length / all[0][1].rows.length)) + '%"></span></span>' +
         '<span class="st-tagc">' + p.rows.length.toLocaleString() + '</span><span class="st-tagy muted small">' + (p.lat.length ? "📍 on the map" : "no coordinates") +
         "</span></button>").join("") + "</div>" : "");
@@ -2040,7 +2040,11 @@ const Stats = {
       const c = document.elementFromPoint(ev.clientX, ev.clientY);
       if (c && c.dataset && c.dataset.dot != null) UI.open(0, byDate(dots[c.dataset.dot].rows));
     };
-    $$("[data-place]", box).forEach((b) => (b.onclick = () => UI.open(0, byDate(all[parseInt(b.dataset.place, 10)][1].rows))));
+    $$("[data-place]", box).forEach((b) => {
+      const rs = all[parseInt(b.dataset.place, 10)][1].rows;
+      Thumbs.want($("img", b), rs[Math.floor(Math.random() * rs.length)]);
+      b.onclick = () => UI.open(0, byDate(rs));
+    });
     this.wireTabs(box);
   },
   renderPeople() {
