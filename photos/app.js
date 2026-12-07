@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "99";
+const APP_JS_VERSION = "100";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -4616,16 +4616,21 @@ const Loader = {
     [33.3, 32.5, 0.6, "#ddd2bc"], [32.1, 30.4, -1.4, "#efe7d6"], [33.4, 28.3, 1.6, "#d8cdb5"],
     [31.8, 26.2, -0.8, "#f1ebde"], [33.1, 24.1, 1.2, "#e6dcc7"], [32.5, 22, -1, "#f8f5ee"]],
 
+  // A picture on every print: [sky, sun or moon, hills], mirrored every other
+  // print; the top one is the icon's own.
+  SCENES: [["#f7c59f", "#fff3c4", "#7a4e3a"], ["#2c3e66", "#f4f1de", "#14213d"], ["#bfe3c0", "#ffe066", "#2f7d32"],
+    ["#ffd6e0", "#ff8fab", "#6d597a"], ["#a2d2ff", "#ffffff", "#3d5a80"], ["#e9c46a", "#f4a261", "#264653"],
+    ["#cdeac0", "#f9c74f", "#577590"], ["#f4a259", "#ffe8a3", "#5b3a29"], ["#9fd0e0", "#f2b84b", "#1f5a55"]],
+
   // The picture with `done` prints landed (of 9) and the next one dropping.
   svg(done) {
-    const n = this.CARDS.length;
     const cards = this.CARDS.map(([x, y, a, c], i) => {
       const cx = x + 21.5, cy = y + 21.5;
-      const scene = i === n - 1
-        ? '<svg x="' + (x + 3.87) + '" y="' + (y + 3.87) + '" width="35.26" height="32.94" viewBox="0 0 40 30" preserveAspectRatio="xMidYMid slice">' +
-          '<rect width="40" height="30" fill="#9fd0e0"/><circle cx="29" cy="9" r="4.5" fill="#f2b84b"/>' +
-          '<path d="M0 30V21L11 12L20 20L27 15L40 25V30Z" fill="#1f5a55"/></svg>'
-        : "";
+      const [sky, sun, hill] = this.SCENES[i];
+      const flip = i % 2 ? ' transform="translate(40 0) scale(-1 1)"' : "";
+      const scene = '<svg x="' + (x + 3.87) + '" y="' + (y + 3.87) + '" width="35.26" height="32.94" viewBox="0 0 40 30" preserveAspectRatio="xMidYMid slice">' +
+        '<g' + flip + '><rect width="40" height="30" fill="' + sky + '"/><circle cx="29" cy="9" r="4.5" fill="' + sun + '"/>' +
+        '<path d="M0 30V21L11 12L20 20L27 15L40 25V30Z" fill="' + hill + '"/></g></svg>';
       return '<g class="card' + (i < done ? " in" : i === done ? " next" : "") + '"><g transform="rotate(' + a + " " + cx + " " + cy + ')">' +
         '<rect x="' + (x + 0.5) + '" y="' + (y + 1.3) + '" width="43" height="43" rx="1.6" fill="#0c2a27" opacity="0.32"/>' +
         '<rect x="' + x + '" y="' + y + '" width="43" height="43" rx="1.6" fill="' + c + '"/>' + scene + "</g></g>";
@@ -4870,7 +4875,6 @@ function wire() {
   };
   $("#v-infobtn").onclick = () => UI.info();
   $("#v-search").onclick = () => UI.searchFrom();
-  $("#v-download").onclick = () => UI.download();
   $("#v-baddate").onclick = () => {
     const s = Labels.get(UI.list[UI.at].h);
     UI.label("baddate", { on: !(s && s.baddate) });

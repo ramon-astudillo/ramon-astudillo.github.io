@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="99">
+<html lang="en" data-v="100">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -529,7 +529,6 @@
     <button id="v-prev" aria-label="Previous">‹</button>
     <button id="v-next" aria-label="Next">›</button>
     <button id="v-bag" title="Put this photo in the bag">👜 <span id="v-bagcount">0</span></button>
-    <button id="v-close" aria-label="Close">✕</button>
   </div>
   <div id="v-media"></div>
   <div class="panel">
@@ -540,7 +539,7 @@
       <button id="v-rot" class="icon" aria-label="Turn" title="Turn a quarter clockwise (how it is shown; the file is not changed)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 1-2.6-5.9"/><path d="M20 3v5h-5"/></svg></button>
       <button id="v-infobtn">Details</button>
       <button id="v-search">Search</button>
-      <button id="v-download" class="icon" aria-label="Download" title="Download the original"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></button>
+      <button id="v-close" class="icon" aria-label="Close" title="Close (Download is under Details)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </div>
     <div id="v-info"></div>
   </div>
