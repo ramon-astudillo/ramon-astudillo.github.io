@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "97";
+const APP_JS_VERSION = "98";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -3317,7 +3317,8 @@ const UI = {
     const ago = parseInt(t, 10) - parseInt(year, 10);
     const box = $("#daily");
     box.innerHTML = "<h2>" + esc("On this day, " + year + " (" + ago + (ago === 1 ? " year" : " years") + " ago)") + "</h2>" +
-      '<button class="daily-photo"><img alt=""></button>' +
+      '<button class="daily-photo"><img alt=""><span class="photo-wait">' + Loader.svg(Loader.CARDS.length - 1) +
+      '<span class="ldr-text">Loading the photo…</span></span></button>' +
       '<div class="muted">' + esc(d) + " · " + esc(byYear.get(year).length + " from this year") +
       " · " + esc(pos) +
       '</div><div class="daily-bar"><label class="switch"><input type="checkbox" id="daily-random"' + (rnd ? " checked" : "") +
@@ -3325,14 +3326,7 @@ const UI = {
       '<button id="daily-next" title="Next photo" aria-label="Next photo">↻</button></div>';
     $("#daily-random", box).onchange = (ev) => { lsSet("todayRandom", ev.target.checked ? "1" : "0"); this.today(false); };
     $("#daily-next", box).onclick = () => this.today(true);
-    const img = $("img", box);
-    try {
-      const url = (await Backend.thumbs([r.p], "w1024h768"))[r.p];
-      if (url) img.src = url;
-    } catch (e) {
-      UI.toast(e.message);
-    }
-    $(".daily-photo", box).onclick = () => this.open(0, [r]);
+    await this.dailyPhoto(box, r);
     // One photo from every year on this day, oldest first; the one above is marked.
     const strip = $("#daily-more");
     strip.innerHTML = "";
@@ -3353,6 +3347,25 @@ const UI = {
     strip.appendChild(g);
   },
 
+  // Today's photo into its button: the loading stack until it is in; on a
+  // failure, the reason, and a tap tries again (else a tap opens the photo).
+  async dailyPhoto(box, r) {
+    const img = $("img", box);
+    const wait = $(".photo-wait", box);
+    img.onload = () => { wait.hidden = true; };
+    let failed = false;
+    try {
+      const url = (await Backend.thumbs([r.p], "w1024h768"))[r.p];
+      if (url) img.src = url;
+      else $(".ldr-text", wait).textContent = "No preview for this file: tap to open it";
+    } catch (e) {
+      failed = true;
+      $(".ldr", wait).style.display = "none";
+      $(".ldr-text", wait).textContent = "Could not load the photo (" + friendlyError(e) + "). Tap to try again.";
+    }
+    $(".daily-photo", box).onclick = () => (failed ? this.today(false) : this.open(0, [r]));
+  },
+
   // No photo on this day in any year: a favourite, a place or a year instead.
   async todayFallback(t) {
     const pick = Daily.pick(t);
@@ -3370,16 +3383,10 @@ const UI = {
       const ago = parseInt(t, 10) - parseInt(d, 10);
       caption = "On this day, " + d.slice(0, 4) + " (" + ago + (ago === 1 ? " year" : " years") + " ago)";
     }
-    box.innerHTML = '<h2>' + esc(caption) + '</h2><button class="daily-photo"><img alt=""></button>' +
+    box.innerHTML = '<h2>' + esc(caption) + '</h2>' + '<button class="daily-photo"><img alt=""><span class="photo-wait">' + Loader.svg(Loader.CARDS.length - 1) +
+      '<span class="ldr-text">Loading the photo…</span></span></button>' +
       '<div class="muted">' + esc(d || "Date unknown") + "</div>";
-    const img = $("img", box);
-    try {
-      const url = (await Backend.thumbs([r.p], "w1024h768"))[r.p];
-      if (url) img.src = url;
-    } catch (e) {
-      UI.toast(e.message);
-    }
-    $(".daily-photo", box).onclick = () => this.open(0, [r]);
+    await this.dailyPhoto(box, r);
   },
 
   settings() {
@@ -4511,6 +4518,53 @@ async function syncNow(loud) {
   }
 }
 
+// -- loading picture ---------------------------------------------------------
+//
+// The app icon's stack of prints, filling up: one print lands per step done,
+// and the next one keeps dropping onto the stack while its step runs. The last
+// print (with the picture) lands when everything is ready.
+const Loader = {
+  // [x, y, angle, colour] of each print, bottom first (icon-source.svg).
+  CARDS: [[32.2, 38.8, -0.5, "#f8f5ee"], [33, 36.7, 1, "#d3c7ad"], [31.5, 34.6, -1.8, "#f4efe4"],
+    [33.3, 32.5, 0.6, "#ddd2bc"], [32.1, 30.4, -1.4, "#efe7d6"], [33.4, 28.3, 1.6, "#d8cdb5"],
+    [31.8, 26.2, -0.8, "#f1ebde"], [33.1, 24.1, 1.2, "#e6dcc7"], [32.5, 22, -1, "#f8f5ee"]],
+
+  // The picture with `done` prints landed (of 9) and the next one dropping.
+  svg(done) {
+    const n = this.CARDS.length;
+    const cards = this.CARDS.map(([x, y, a, c], i) => {
+      const cx = x + 21.5, cy = y + 21.5;
+      const scene = i === n - 1
+        ? '<svg x="' + (x + 3.87) + '" y="' + (y + 3.87) + '" width="35.26" height="32.94" viewBox="0 0 40 30" preserveAspectRatio="xMidYMid slice">' +
+          '<rect width="40" height="30" fill="#9fd0e0"/><circle cx="29" cy="9" r="4.5" fill="#f2b84b"/>' +
+          '<path d="M0 30V21L11 12L20 20L27 15L40 25V30Z" fill="#1f5a55"/></svg>'
+        : "";
+      return '<g class="card' + (i < done ? " in" : i === done ? " next" : "") + '"><g transform="rotate(' + a + " " + cx + " " + cy + ')">' +
+        '<rect x="' + (x + 0.5) + '" y="' + (y + 1.3) + '" width="43" height="43" rx="1.6" fill="#0c2a27" opacity="0.32"/>' +
+        '<rect x="' + x + '" y="' + y + '" width="43" height="43" rx="1.6" fill="' + c + '"/>' + scene + "</g></g>";
+    }).join("");
+    return '<svg class="ldr" viewBox="18 12 72 80" aria-hidden="true"><rect x="18" y="12" width="72" height="80" rx="12" fill="#2b6f6a"/>' +
+      cards + "</svg>";
+  },
+
+  // Start-up screen: step i of `steps` (0-based), with what is happening below.
+  step(i, steps, text) {
+    const box = $("#status");
+    const done = Math.min(this.CARDS.length - 1, Math.round(i * (this.CARDS.length - 1) / steps));
+    if (!$(".ldr", box)) box.innerHTML = this.svg(done) + '<div class="ldr-text"></div><div class="ldr-sub muted"></div>';
+    else $$(".ldr .card", box).forEach((g, k) => { g.classList.toggle("in", k < done); g.classList.toggle("next", k === done); });
+    $(".ldr-text", box).textContent = text;
+    $(".ldr-sub", box).textContent = "Step " + Math.min(i + 1, steps) + " of " + steps;
+  },
+
+  // Start-up failed: the message and a button to start again.
+  fail(text) {
+    const box = $("#status");
+    box.innerHTML = '<p class="warn">' + esc(text) + '</p><button class="primary" id="ldr-retry">Try again</button>';
+    $("#ldr-retry").onclick = () => location.reload();
+  },
+};
+
 // -- start ---------------------------------------------------------------------
 
 function connectScreen() {
@@ -4564,19 +4618,21 @@ async function start() {
     }
   }
   askName(false);
+  const STEPS = 7;
+  Loader.step(0, STEPS, "Checking the photo list…");
   try {
-    await Index.load((msg) => ($("#status").textContent = msg));
+    await Index.load((msg) => Loader.step(msg.startsWith("Offline") ? 1 : 0, STEPS, msg));
   } catch (e) {
-    $("#status").textContent = "Could not load the photo list: " + e.message;
+    Loader.fail("Could not load the photo list: " + friendlyError(e));
     return;
   }
+  Loader.step(1, STEPS, "Looking for photos waiting to be filed…");
   try {
     await Uploads.load();
   } catch (e) {
-    UI.toast("Photos waiting to be filed: " + e.message);
+    UI.toast("Photos waiting to be filed: " + friendlyError(e));
   }
-  $("#status").hidden = true;
-  $("#app").hidden = false;
+  Loader.step(2, STEPS, "Syncing labels…");
   UI.filterOptions();
   UI.restoreFilters();
   UI.syncBadge();
@@ -4584,16 +4640,19 @@ async function start() {
   UI.colPickers();
   await syncNow(false);
   Review.order = lsGet("photos_rv_order") || "big";
+  Loader.step(3, STEPS, "Loading duplicate checks…");
   try {
     await Claims.load();
   } catch (e) {
-    UI.toast("Machine claims: " + e.message);
+    UI.toast("Machine claims: " + friendlyError(e));
   }
+  Loader.step(4, STEPS, "Loading face groups…");
   try {
     await People.load();
   } catch (e) {
-    UI.toast("Face groups: " + e.message);
+    UI.toast("Face groups: " + friendlyError(e));
   }
+  Loader.step(5, STEPS, "Getting today's photo…");
   // CLIP vectors (about 20 MB the first time): in the background, then the
   // search offers Shows / Describe, and a search that needs them runs again.
   Clip.load().then(() => {
@@ -4605,7 +4664,11 @@ async function start() {
   Review.badge();
   UI.tagOptions();
   UI.restoreFilters();
-  UI.today();
+  // The start-up screen stays until today's photo is in (or its failure is shown there).
+  await UI.today();
+  Loader.step(6, STEPS, "Ready");
+  $("#status").hidden = true;
+  $("#app").hidden = false;
   Search.run();
   UI.show(lsGet("photos_view") === "search" ? "search" : "today", "start");
 }

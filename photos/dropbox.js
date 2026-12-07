@@ -73,7 +73,7 @@ function makeAuth(name, appKey) {
     if (token && Date.now() < expiresAt - 60000) return token;
     const refresh = localStorage.getItem(LS_REFRESH);
     if (!refresh) throw new Error("Not connected to Dropbox (" + name + ")");
-    const resp = await fetch("https://api.dropboxapi.com/oauth2/token", {
+    const resp = await readFetch("https://api.dropboxapi.com/oauth2/token", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: refresh, client_id: appKey }),
@@ -113,8 +113,24 @@ const Auth = {
 
 // -- Dropbox calls -------------------------------------------------------------
 
+// A fetch that tries again (after 0.8 s, then 2.5 s) when the network drops the
+// request before any answer ("Failed to fetch" on a phone). Only for calls that
+// change nothing on Dropbox, so a repeat is harmless.
+async function readFetch(url, opts) {
+  const waits = [800, 2500];
+  for (let i = 0; ; i++) {
+    try {
+      return await fetch(url, opts);
+    } catch (e) {
+      if (!(e instanceof TypeError) || i >= waits.length) throw e;
+      await new Promise((ok) => setTimeout(ok, waits[i]));
+    }
+  }
+}
+const READ_ONLY = /^files\/(get_metadata|list_folder|list_folder\/continue|get_temporary_link|download|get_thumbnail_batch)$/;
+
 async function rpc(auth, endpoint, args) {
-  const resp = await fetch("https://api.dropboxapi.com/2/" + endpoint, {
+  const resp = await (READ_ONLY.test(endpoint) ? readFetch : fetch)("https://api.dropboxapi.com/2/" + endpoint, {
     method: "POST",
     headers: { Authorization: "Bearer " + (await auth.getToken()), "Content-Type": "application/json" },
     body: JSON.stringify(args),
@@ -132,7 +148,7 @@ async function contentCall(auth, endpoint, args, body) {
       (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0")),
   };
   if (body !== undefined) headers["Content-Type"] = "application/octet-stream";
-  const resp = await fetch("https://content.dropboxapi.com/2/" + endpoint, { method: "POST", headers, body });
+  const resp = await (READ_ONLY.test(endpoint) ? readFetch : fetch)("https://content.dropboxapi.com/2/" + endpoint, { method: "POST", headers, body });
   if (resp.status === 409) return null;
   if (!resp.ok) throw new Error(endpoint + " failed: " + (await resp.text()));
   return resp;
@@ -207,7 +223,7 @@ const DropboxBackend = {
   // paths -> { path: dataURL or null }, up to 25 per call.
   async thumbs(paths, size) {
     const out = {};
-    const resp = await fetch("https://content.dropboxapi.com/2/files/get_thumbnail_batch", {
+    const resp = await readFetch("https://content.dropboxapi.com/2/files/get_thumbnail_batch", {
       method: "POST",
       headers: { Authorization: "Bearer " + (await Auth.viewer.getToken()), "Content-Type": "application/json" },
       body: JSON.stringify({

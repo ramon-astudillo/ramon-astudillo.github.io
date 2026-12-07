@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="97">
+<html lang="en" data-v="98">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -129,6 +129,21 @@
   .strip .tile.current { outline: 3px solid var(--accent); outline-offset: -3px; }
   #desktop-mode { background: var(--fav); color: #000; padding: 10px 16px; font-size: 15px; }
   #status, #connect { padding: 40px 16px; max-width: 480px; margin: 0 auto; text-align: center; }
+  /* Loading picture: the icon's stack of prints filling up (Loader in app.js). */
+  .ldr { width: 126px; height: 140px; display: block; margin: 0 auto 14px; overflow: visible; }
+  .ldr .card { opacity: 0; transform: translateY(-18px); transition: opacity .35s, transform .45s cubic-bezier(.25,.9,.35,1.15); }
+  .ldr .card.in { opacity: 1; transform: none; }
+  .ldr .card.next { animation: ldr-drop 1.2s ease-in infinite; }
+  @keyframes ldr-drop { 0% { opacity: 0; transform: translateY(-22px); } 45% { opacity: .9; }
+    80% { opacity: .9; transform: none; } 100% { opacity: 0; transform: none; } }
+  @media (prefers-reduced-motion: reduce) { .ldr .card.next { animation: none; opacity: .5; transform: none; } }
+  #status .ldr-text { font-size: 16px; }
+  #status .ldr-sub { font-size: 13px; margin-top: 4px; }
+  .daily-photo { position: relative; }
+  .photo-wait { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 8px; padding: 16px; color: var(--muted); font-size: 14px; }
+  .photo-wait[hidden] { display: none; }
+  .photo-wait .ldr { width: 72px; height: 80px; margin: 0; }
   #daily h2 { font-size: 18px; margin: 0; flex: none; }
   #daily > .muted { flex: none; }
   .daily-bar { flex: none; display: flex; align-items: center; justify-content: space-between; }
