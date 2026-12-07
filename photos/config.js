@@ -40,10 +40,16 @@ const CONFIG = {
   // In the labels app folder: one append-only log per phone.
   EVENTS_DIR: "/events",
 
+  // Photos added from a phone (D35): uploaded with the labels token into its own
+  // folder; the nightly job (imgrepo/uploads.py) files them into the library.
+  // Until then the app shows them from these folders (viewer token, Full Dropbox).
+  UPLOADS_DIR: "/uploads",
+  WAITING_FOLDERS: ["/Apps/photo-labeler/uploads", "/Pictures/_staging/manual_add"],
+
   // Search shows every match up to this many, a random sample above it.
   EXHAUSTIVE_LIMIT: 500,
   SAMPLE_SIZE: 120,
 
   // Bump with sw.js CACHE_NAME on every deploy that changes these files.
-  APP_VERSION: "95",
+  APP_VERSION: "96",
 };

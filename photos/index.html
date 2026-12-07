@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="95">
+<html lang="en" data-v="96">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -460,6 +460,23 @@
       <div class="resultbar"><span id="bag-count" class="muted"></span></div>
       <div class="selbar" id="sel-bag-grid" hidden></div>
       <div id="bag-grid" class="grid"></div>
+      <div class="bottombar"><span class="colpick"></span></div>
+    </section>
+
+    <section id="view-uploads" class="view" hidden>
+      <h2>Add photos</h2>
+      <p class="muted small">Straight to the library: tonight each photo is filed under the month of the date
+        you give it here (else its camera or file-name date). WhatsApp strips the date from photos, so give one.
+        Uploading only adds files; nothing is replaced.</p>
+      <div class="bag-actions">
+        <button id="up-pick">⬆ Choose photos</button>
+        <button id="up-bag">👜 Put all waiting in the bag</button>
+      </div>
+      <input type="file" id="up-file" accept="image/*,video/*" multiple hidden>
+      <p id="up-status" class="muted"></p>
+      <div class="resultbar"><span id="up-count" class="muted"></span></div>
+      <div class="selbar" id="sel-up-grid" hidden></div>
+      <div id="up-grid" class="grid"></div>
       <div class="bottombar"><span class="colpick"></span></div>
     </section>
 

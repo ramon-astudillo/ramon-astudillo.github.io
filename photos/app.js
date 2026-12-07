@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "95";
+const APP_JS_VERSION = "96";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -137,6 +137,59 @@ const Index = {
         this.rows[i].fi = -1;
       }
     });
+  },
+};
+
+// -- photos added from a phone (D35) -------------------------------------------
+//
+// Uploaded with the labels token into its own app folder; the nightly job
+// (imgrepo/uploads.py) files them into the library: the month of their hand
+// date, else their camera or file-name date, else unknown_date. Until then they
+// are rows of the photo list like any other (up: true), so they can be labelled
+// at once; labels are keyed by content hash and follow the file when it moves.
+const VIDEO_EXT = /\.(mp4|mov|m4v|3gp|avi|mkv)$/i;
+const Uploads = {
+  rows: [],
+
+  async load() {
+    const entries = await Backend.listWaiting();
+    const old = new Set(this.rows);
+    Index.rows = Index.rows.filter((r) => !old.has(r));
+    this.rows = entries.filter((e) => !Index.byHash.has(e.content_hash) || old.has(Index.byHash.get(e.content_hash)))
+      .map((e) => this.row(e));
+    old.forEach((r) => { if (Index.byHash.get(r.h) === r) Index.byHash.delete(r.h); });
+    this.rows.forEach((r) => { Index.rows.push(r); Index.byHash.set(r.h, r); });
+  },
+
+  row(e) {
+    const p = e.path_display;
+    return { p, h: e.content_hash, s: e.size, d: "", ds: "", k: VIDEO_EXT.test(e.name) ? "video" : "photo",
+      pat: "", dev: "", al: "", ex: "", exs: "", exr: "", cam: "", nd: "", cm: (e.client_modified || "").slice(0, 10),
+      op: "", osrc: "", name: e.name, folder: p.slice(0, p.lastIndexOf("/")), fi: -1, up: true };
+  },
+
+  // Files picked on the phone, one at a time; each becomes a waiting row at once.
+  async add(files, onStatus) {
+    const done = [];
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      const what = (files.length > 1 ? (i + 1) + "/" + files.length + " " : "") + f.name;
+      onStatus("Uploading " + what + "…");
+      const md = await Backend.upload(f, (x) => onStatus("Uploading " + what + " (" + Math.round(x * 100) + "%)…"));
+      const known = Index.byHash.get(md.content_hash);
+      if (known && !known.up) {
+        onStatus(f.name + " is already in the library (" + known.p + "); tonight it is parked as a copy.");
+        done.push(known);
+        continue;
+      }
+      if (known) { done.push(known); continue; }
+      const r = this.row({ ...md, name: md.name || md.path_display.split("/").pop() });
+      this.rows.push(r);
+      Index.rows.push(r);
+      Index.byHash.set(r.h, r);
+      done.push(r);
+    }
+    return done;
   },
 };
 
@@ -728,6 +781,12 @@ const agrees = (date, fd) => !!(date && fd && date.slice(0, 4) === fd[0] && (!fd
 function dateWhy(r, s) {
   const out = [];
   if (s && s.date) out.push("Set by hand to " + dateText(s) + ": it overrides everything below.");
+  if (r.up) {
+    out.push("Added by hand, waiting to be filed: tonight it goes into the library under " +
+      (s && s.date && /^\d{4}-\d\d/.test(s.date) && !s.dateTo ? s.date.slice(0, 7).replace("-", "/") + " (its date set by hand)" :
+        "its camera or file-name date, else in unknown_date") + ".");
+    return out;
+  }
   const fd = folderDate(r.p);
   if (!fd) {
     out.push(r.al ? "It is in the undated folder “" + r.al + "”, so it has no date." : "It is not in a dated folder.");
@@ -2144,7 +2203,7 @@ const UI = {
     this.current = view;
     $$(".view").forEach((v) => (v.hidden = v.id !== "view-" + view));
     // A task (Duplicates) is part of Label.
-    const tab = view === "review" || view === "faces" || view === "dates" ? "label" : view;
+    const tab = view === "review" || view === "faces" || view === "dates" || view === "uploads" ? "label" : view;
     $$("nav button").forEach((b) => b.classList.toggle("on", b.dataset.view === tab));
     lsSet("photos_view", view);
     // The bag is for Search: its button shows there and on the bag itself.
@@ -2154,6 +2213,7 @@ const UI = {
     if (view === "settings") this.settings();
     if (view === "label") this.labelTasks();
     if (view === "bag") this.renderBag();
+    if (view === "uploads") this.renderUploads();
     if (view === "review") Review.render();
     if (view === "faces") People.render();
     if (view === "dates") Dates.render();
@@ -2190,9 +2250,13 @@ const UI = {
       '<button class="srow" data-task="dates"><span class="k">Dates<small>Photos marked 🕓? (date looks wrong): give what you know, ' +
       "a year, a month, a range or “about”.</small></span><span class=\"v\">" +
       (datesOpen ? '<span class="count">' + datesOpen.toLocaleString() + "</span>" : "done") + "</span></button>" +
+      '<button class="srow" data-task="uploads"><span class="k">Add photos<small>Upload photos from this phone straight to the library. ' +
+      "Give their date, people and event now; they are filed tonight.</small></span><span class=\"v\">" +
+      (Uploads.rows.length ? '<span class="count">' + Uploads.rows.length.toLocaleString() + "</span> waiting" : "⬆") + "</span></button>" +
       "</div></div>";
     $$("[data-task]", $("#label-body")).forEach((b) => (b.onclick = () => {
       const k = b.dataset.task;
+      if (k === "uploads") return this.show("uploads");
       const key = { review: "photos_rv_seed", faces: "photos_pp_seed", dates: "photos_dt_seed" }[k];
       taskSeed(key, true);
       const task = { review: Review, faces: People, dates: Dates }[k];
@@ -2332,13 +2396,14 @@ const UI = {
     const bar = $("#sel-" + id);
     const n = this.sel.size;
     const found = (Search.found || []).length;
-    const inBag = id === "grid" ? this.selectedRows(id).filter((r) => Bag.has(r.h)).length : 0;
+    const pickGrid = id !== "bag-grid"; // Search's grid or Add photos': selections go into the bag
+    const inBag = pickGrid ? this.selectedRows(id).filter((r) => Bag.has(r.h)).length : 0;
     bar.innerHTML = '<span class="muted">' + n + " selected</span>" +
       '<button type="button" data-s="all">All shown</button>' +
-      (id === "grid"
+      (pickGrid
         ? '<button type="button" data-s="add" class="primary"' + (n ? "" : " disabled") + ">👜 Add " + n + " to bag</button>" +
           (inBag ? '<button type="button" data-s="unbag">Take ' + inBag + " out of the bag</button>" : "") +
-          (found > $("#grid")._rows.length ? '<button type="button" data-s="every">👜 Add all ' + found.toLocaleString() + " results</button>" : "")
+          (id === "grid" && found > $("#grid")._rows.length ? '<button type="button" data-s="every">👜 Add all ' + found.toLocaleString() + " results</button>" : "")
         : '<button type="button" data-s="out"' + (n ? "" : " disabled") + ">Take " + n + " out of the bag</button>") +
       '<button type="button" data-s="done">Done</button>';
     bar.hidden = false;
@@ -2349,9 +2414,9 @@ const UI = {
       const k = Bag.add(rows);
       this.toast(k + " added to the bag (" + Bag.count() + " in it)");
       this.endSelect();
-      $$("#grid .tile").forEach((t) => this.tileBadges(t, $("#grid")._rows[t.dataset.i]));
+      $$("#" + id + " .tile").forEach((t) => this.tileBadges(t, $("#" + id)._rows[t.dataset.i]));
     };
-    if (id === "grid") {
+    if (pickGrid) {
       $('[data-s="add"]', bar).onclick = () => add(this.selectedRows(id));
       const every = $('[data-s="every"]', bar);
       if (every) every.onclick = () => add(Search.found);
@@ -2361,7 +2426,7 @@ const UI = {
         Bag.remove(rs);
         this.toast(rs.length + " taken out of the bag (" + Bag.count() + " in it)");
         this.endSelect();
-        $$("#grid .tile").forEach((t) => this.tileBadges(t, $("#grid")._rows[t.dataset.i]));
+        $$("#" + id + " .tile").forEach((t) => this.tileBadges(t, $("#" + id)._rows[t.dataset.i]));
       };
     } else {
       $('[data-s="out"]', bar).onclick = () => {
@@ -2389,6 +2454,17 @@ const UI = {
     this.bagChanged = true;
     this.refreshTile(r);
   },
+  // Label → Add photos: pick files, then label them here (or all at once from the bag).
+  renderUploads(msg) {
+    const rows = Uploads.rows.filter((r) => !(Labels.get(r.h) || {}).del);
+    sortRows(rows, "old");
+    if (msg !== undefined) $("#up-status").textContent = msg;
+    $("#up-count").textContent = rows.length ? rows.length + (rows.length === 1 ? " photo" : " photos") +
+      " waiting to be filed tonight. Tap one to give its date, people, event; or put them all in the bag." : "Nothing waiting.";
+    $("#up-bag").disabled = !rows.length;
+    this.renderGrid($("#up-grid"), rows);
+  },
+
   renderBag() {
     const rows = Bag.rows();
     $("#bag-title").textContent = "Bag (" + rows.length + ")";
@@ -2648,7 +2724,7 @@ const UI = {
   // changes. A photo just marked to delete leaves the results (unless the
   // search shows them) when the viewer closes, so swiping is not disturbed.
   refreshTile(r) {
-    ["#grid", "#bag-grid"].forEach((id) => {
+    ["#grid", "#bag-grid", "#up-grid"].forEach((id) => {
       const g = $(id);
       $$(".tile", g).forEach((tile) => {
         if (g._rows && g._rows[tile.dataset.i].h === r.h) this.tileBadges(tile, r);
@@ -4492,6 +4568,11 @@ async function start() {
     $("#status").textContent = "Could not load the photo list: " + e.message;
     return;
   }
+  try {
+    await Uploads.load();
+  } catch (e) {
+    UI.toast("Photos waiting to be filed: " + e.message);
+  }
   $("#status").hidden = true;
   $("#app").hidden = false;
   UI.filterOptions();
@@ -4594,6 +4675,26 @@ function wire() {
   $("#bag-del").onclick = () => UI.batchDel();
   $$("[data-flag]").forEach((b) => (b.onclick = () => UI.batchFlag(b.dataset.flag)));
   $("#bag-gif").onclick = () => Gif.sheet();
+  $("#up-pick").onclick = () => $("#up-file").click();
+  $("#up-file").onchange = async () => {
+    const files = Array.from($("#up-file").files);
+    $("#up-file").value = "";
+    if (!files.length) return;
+    $("#up-pick").disabled = true;
+    try {
+      const rows = await Uploads.add(files, (m) => ($("#up-status").textContent = m));
+      UI.renderUploads(rows.length + (rows.length === 1 ? " file" : " files") + " uploaded.");
+    } catch (e) {
+      UI.renderUploads("Upload stopped: " + friendlyError(e));
+    }
+    $("#up-pick").disabled = false;
+  };
+  $("#up-bag").onclick = () => {
+    const rows = Uploads.rows.filter((r) => !(Labels.get(r.h) || {}).del);
+    const n = Bag.add(rows);
+    UI.toast(n + " put in the bag: set the date, people or event on all from there.");
+    UI.show("bag");
+  };
   $("#bag-empty").onclick = () => {
     const b = $("#bag-empty");
     if (!b.classList.contains("on")) {

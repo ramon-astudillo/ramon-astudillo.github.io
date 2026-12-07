@@ -258,6 +258,49 @@ const DropboxBackend = {
     await contentCall(Auth.labels, "files/upload",
       { path: CONFIG.EVENTS_DIR + "/" + name, mode: "overwrite", mute: true }, text);
   },
+
+  // A photo from this phone into the labels app folder (D35): never overwrites
+  // (a same name gets " (1)"). Big files go in 8 MB parts. Returns Dropbox's
+  // metadata (path_display, content_hash, size).
+  async upload(file, onPart) {
+    const path = CONFIG.UPLOADS_DIR + "/" + file.name;
+    const commit = { path, mode: "add", autorename: true, mute: true,
+      client_modified: new Date(file.lastModified).toISOString().replace(/\.\d+Z$/, "Z") };
+    const PART = 8 * 1024 * 1024;
+    let resp;
+    if (file.size <= PART) {
+      resp = await contentCall(Auth.labels, "files/upload", commit, file);
+    } else {
+      const start = await contentCall(Auth.labels, "files/upload_session/start", { close: false }, file.slice(0, PART));
+      const id = (await start.json()).session_id;
+      let off = PART;
+      for (; off + PART < file.size; off += PART) {
+        if (onPart) onPart(off / file.size);
+        await contentCall(Auth.labels, "files/upload_session/append_v2",
+          { cursor: { session_id: id, offset: off }, close: false }, file.slice(off, off + PART));
+      }
+      resp = await contentCall(Auth.labels, "files/upload_session/finish",
+        { cursor: { session_id: id, offset: off }, commit }, file.slice(off));
+    }
+    if (!resp) throw new Error("Dropbox refused " + file.name);
+    return resp.json();
+  },
+
+  // Photos waiting to be filed tonight (app uploads, _staging/manual_add), read
+  // with the viewer token (Full Dropbox, read only).
+  async listWaiting() {
+    const out = [];
+    for (const folder of CONFIG.WAITING_FOLDERS) {
+      let page = await rpc(Auth.viewer, "files/list_folder", { path: folder, recursive: true });
+      if (page.error) continue; // not made yet
+      for (;;) {
+        page.entries.filter((e) => e[".tag"] === "file").forEach((e) => out.push(e));
+        if (!page.has_more) break;
+        page = await rpc(Auth.viewer, "files/list_folder/continue", { cursor: page.cursor });
+      }
+    }
+    return out;
+  },
 };
 
 // Same interface, served by webapp/dev_server.py (?mock in the URL).
@@ -307,5 +350,11 @@ const MockBackend = {
   async writeEvents(name, text) {
     const r = await fetch("mock/events/" + encodeURIComponent(name), { method: "PUT", body: text });
     if (!r.ok) throw new Error("mock write failed");
+  },
+  async upload(file) {
+    throw new Error("No uploads in the mock");
+  },
+  async listWaiting() {
+    return [];
   },
 };
