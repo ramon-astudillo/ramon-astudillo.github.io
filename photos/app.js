@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "107";
+const APP_JS_VERSION = "108";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -1917,11 +1917,12 @@ const Stats = {
     const cols = this.evColours();
     evs.forEach((e, i) => {
       const y = e.start.slice(0, 4) || "No date";
-      if (y !== year) { html += '<h3 class="st-evy">' + esc(y) + "</h3>"; year = y; }
+      if (y !== year) { html += (year ? "</div>" : "") + '<h3 class="st-evy">' + esc(y) + '</h3><div class="st-evs">'; year = y; }
       html += '<button class="st-ev" data-evi="' + i + '" style="--ev:' + cols.get(e.name) + '"><span class="tile"><img alt=""></span>' +
         '<span class="st-evt"><b>' + esc(e.name) + '</b><span class="muted small">' + esc(when(e)) + " · " + e.rows.length.toLocaleString() +
         (e.rows.length === 1 ? " photo" : " photos") + "</span></span></button>";
     });
+    if (year) html += "</div>";
     box.innerHTML = this.tabsHtml() +
       (evs.length ? '<p class="muted small">' + evs.length + (evs.length === 1 ? " event" : " events") + ", oldest first · tap one to search it</p>" + html
         : '<p class="muted">No events yet. Add one from a photo\'s Details or from the bag.</p>');
