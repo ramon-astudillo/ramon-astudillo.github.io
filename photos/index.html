@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="103">
+<html lang="en" data-v="104">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -58,11 +58,8 @@
   .hd.l6 { background: #e03131; color: #fff; }
   .hk { display: inline-flex; align-items: center; gap: 3px; margin-right: 6px; }
   .hd.now { outline: 2px solid var(--fg); outline-offset: 1px; }
-  /* The day last opened in Search: a blue frame, pulsing a few times on coming back. */
+  /* The day last opened in Search: a blue frame (no animation: the user asked for none). */
   .hd.last { outline: 3px solid #1c7ed6; outline-offset: 1px; position: relative; z-index: 1; }
-  .heat.flash .hd.last { animation: last-pulse .7s ease-in-out 4; }
-  @keyframes last-pulse { 50% { outline-color: transparent; transform: scale(1.25); } }
-  @media (prefers-reduced-motion: reduce) { .heat.flash .hd.last { animation: none; } }
   .hkey { display: flex; align-items: center; flex-wrap: wrap; gap: 3px; }
   /* Events on the calendar: a ring in the event's colour, its name beside the week it starts. */
   .heat.with-ev { max-width: 640px; }

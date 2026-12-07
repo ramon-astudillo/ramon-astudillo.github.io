@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "103";
+const APP_JS_VERSION = "104";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -1828,7 +1828,7 @@ const Stats = {
       '<p class="muted small">' + total.toLocaleString() + " photos on " + days + " days" +
       (best ? " · busiest " + esc(best[0].slice(5)) + " (" + best[1].toLocaleString() + ")" : "") +
       (partial ? " · " + partial.toLocaleString() + " more without an exact day (a month, a year or a range)" : "") + "</p>" +
-      '<div class="heat' + (evs.length ? " with-ev" : "") + (this.flash ? " flash" : "") + '"><div class="hw hh"><span class="hm"></span>' +
+      '<div class="heat' + (evs.length ? " with-ev" : "") + '"><div class="hw hh"><span class="hm"></span>' +
       ["M", "T", "W", "T", "F", "S", "S"].map((d) => '<span class="hd">' + d + "</span>").join("") + (evs.length ? "<span></span>" : "") + "</div>" + rows + "</div>" +
       '<p class="hkey muted small">' + key + '</p><p class="muted small">Photos a day, shades of this year: amber the busiest 5% of its days, red the busiest 2%. Tap a day to search it.' +
       (evs.length ? " Coloured rings: event days (tap a name to search the event)." : "") + "</p>";
@@ -2289,9 +2289,7 @@ const UI = {
     if (view === "stats") {
       // A person's faces come back only by Back (their history entry); the menu shows the calendar.
       Stats.person = how === "back" && this.top ? this.top.person || null : null;
-      Stats.flash = how === "back";
       Stats.render();
-      Stats.flash = false;
       // Back from a day opened in Search: the calendar where it was.
       if (how === "back" && !Stats.person && Stats.calScroll != null) $("main").scrollTop = Stats.calScroll;
     }
