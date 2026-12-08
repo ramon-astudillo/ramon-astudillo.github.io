@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "118";
+const APP_JS_VERSION = "119";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -5353,6 +5353,13 @@ function wire() {
     $$("#grid .tile").forEach((tl) => UI.tileBadges(tl, $("#grid")._rows[tl.dataset.i]));
   };
   window.addEventListener("popstate", (ev) => UI.onBack(ev));
+  // The page never scrolls (only <main> does): whatever moved it (the keyboard closing,
+  // a field brought into view) is put back once no field is being typed in.
+  const typing = () => { const el = document.activeElement; return !!el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName); };
+  const unshift = () => { if (!typing() && (window.scrollY || window.scrollX)) window.scrollTo(0, 0); };
+  window.addEventListener("scroll", unshift);
+  document.addEventListener("focusout", () => setTimeout(unshift, 150));
+  if (window.visualViewport) window.visualViewport.addEventListener("resize", () => setTimeout(unshift, 150));
   Order.init();
   $("#bag-order").onclick = () => UI.show("order");
   // Every sheet opening or closing, however it happens, keeps its history entry in step.

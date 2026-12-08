@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="118">
+<html lang="en" data-v="119">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -33,7 +33,10 @@
   .warn { color: var(--del); }
   /* An app, not a page: the header stays, only the content below it scrolls,
      and Today fits the screen without scrolling. */
-  #app { height: 100vh; height: 100dvh; display: flex; flex-direction: column; }
+  /* Pinned to the screen (v119): the page itself can never scroll, so nothing (the
+     keyboard, a focus, a resize) can push the header up out of sight. */
+  #app { position: fixed; inset: 0; display: flex; flex-direction: column; }
+  html, body { overflow: hidden; overscroll-behavior: none; }
   header { flex: none; z-index: 5; display: flex; align-items: center; gap: 8px;
     padding: 10px 16px; padding-top: max(10px, env(safe-area-inset-top)); background: var(--bg); border-bottom: 1px solid var(--line); }
   header h1 { font-size: 18px; margin: 0 auto 0 0; }
