@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="111">
+<html lang="en" data-v="112">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -60,13 +60,14 @@
   .hd.now { outline: 2px solid var(--fg); outline-offset: 1px; }
   /* The day last opened in Search: a dashed frame in the text colour, unlike the
      coloured event rings (no animation: the user asked for none). */
-  .hd.last { outline: 2px dashed var(--fg); outline-offset: 2px; position: relative; z-index: 1; }
+  .hd { position: relative; }
+  /* Frames around a run of days (each day draws its outer sides only, see Stats frame()). */
+  .hd .rg { position: absolute; border-style: solid; pointer-events: none; }
+  .hd .rg.rgl { border-style: dashed; border-color: var(--fg); z-index: 1; }
   .hkey { display: flex; align-items: center; flex-wrap: wrap; gap: 3px; }
   /* Events on the calendar: a ring in the event's colour, its name beside the week it starts. */
   .heat.with-ev { max-width: 640px; }
   .heat.with-ev .hw { grid-template-columns: 54px repeat(5, 1fr) 6px repeat(2, 1fr) minmax(64px, 1.7fr); }
-  .hd.ev { box-shadow: inset 0 0 0 3px var(--ev), inset 0 0 0 4.5px var(--card); }
-  .hd.ev.ev2 { box-shadow: inset 0 0 0 2.5px var(--ev), inset 0 0 0 5px var(--ev2), inset 0 0 0 6.5px var(--card); }
   .hd.sel { outline: 3px solid var(--fg); outline-offset: -1px; z-index: 1; }
   /* Search a period: floats at the bottom, so it can be started and the days tapped
      wherever the calendar is scrolled to (v94; it sat at the top before). */

@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "111";
+const APP_JS_VERSION = "112";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -1787,8 +1787,16 @@ const Stats = {
     }
     evs.sort((a, b) => a[1].localeCompare(b[1]));
     const cols = this.evColours();
+    // Each event keeps one ring for all its days (outer, or inner when it shares days
+    // with an earlier one), so its frame joins up around the whole run.
+    const evLevel = new Map();
     evs.forEach(([name, a, b]) => {
       const col = cols.get(name);
+      let lv = 0;
+      for (const d = new Date(+a.slice(0, 4), +a.slice(5, 7) - 1, +a.slice(8, 10)); iso(d) <= b; d.setDate(d.getDate() + 1)) {
+        if ((evDay.get(iso(d)) || []).some((e) => evLevel.get(e[0]) === 0)) { lv = 1; break; }
+      }
+      evLevel.set(name, lv);
       for (const d = new Date(+a.slice(0, 4), +a.slice(5, 7) - 1, +a.slice(8, 10)); iso(d) <= b; d.setDate(d.getDate() + 1)) {
         const k = iso(d);
         if (!k.startsWith(this.year)) continue;
@@ -1802,11 +1810,33 @@ const Stats = {
     const first = new Date(y, 0, 1);
     const monday = new Date(y, 0, 1 - ((first.getDay() + 6) % 7));
     let rows = "", prevMonth = -1;
-    for (const w = new Date(monday); w.getFullYear() <= y; w.setDate(w.getDate() + 7)) {
-      // The month a week belongs to: the one of its Thursday (most of its days).
+    // The month a week belongs to: the one of its Thursday (most of its days).
+    const monthOf = (w) => {
       const thu = new Date(w); thu.setDate(thu.getDate() + 3);
-      const m = thu.getFullYear() < y ? 0 : thu.getFullYear() > y ? 11 : thu.getMonth();
+      return thu.getFullYear() < y ? 0 : thu.getFullYear() > y ? 11 : thu.getMonth();
+    };
+    const yStr = String(y);
+    // Frames drawn around a whole run of days (an event, the period last opened), not
+    // each day: a day draws the frame only on its sides whose neighbour (left, right,
+    // the week above or below) is out of the run, and stretches across the gap to a
+    // neighbour that is in it. Gaps: 3px, 12px before Saturday and between months.
+    const frame = (d, i, upGap, downGap, cls, col, inRun, edge, width) => {
+      const sh = (n) => { const x = new Date(d); x.setDate(x.getDate() + n); return iso(x); };
+      const nb = [sh(-7), i < 6 ? sh(1) : null, sh(7), i > 0 ? sh(-1) : null]; // top right bottom left
+      const gap = [upGap, i === 4 ? 12 : 3, downGap, i === 5 ? 12 : 3];
+      const out = nb.map((x) => !(x && x.startsWith(yStr) && inRun(x)));
+      const px = (v) => v + "px";
+      const r = (a, b) => (out[a] && out[b] ? "4px" : "0");
+      return '<i class="' + cls + '" style="inset:' + out.map((o, j) => px(o ? edge : -gap[j])).join(" ") +
+        ";border-width:" + out.map((o) => px(o ? width : 0)).join(" ") + ";border-radius:" + [r(0, 3), r(0, 1), r(2, 1), r(2, 3)].join(" ") +
+        (col ? ";border-color:" + col : "") + '"></i>';
+    };
+    for (const w = new Date(monday); w.getFullYear() <= y; w.setDate(w.getDate() + 7)) {
+      const m = monthOf(w);
       const newMonth = m !== prevMonth;
+      const upGap = newMonth && prevMonth !== -1 ? 12 : 3;
+      const nextW = new Date(w); nextW.setDate(nextW.getDate() + 7);
+      const downGap = nextW.getFullYear() <= y && monthOf(nextW) !== m ? 12 : 3;
       let cells = "";
       const starts = [];
       for (let i = 0; i < 7; i++) {
@@ -1821,9 +1851,15 @@ const Stats = {
         const inSel = this.sel && this.sel.a && k === this.sel.a;
         // The day (or period) last opened in Search, to find one's place on coming back.
         const last = this.lastDays && k >= this.lastDays[0] && k <= this.lastDays[1];
+        let frames = "";
+        evl.filter(([nm]) => evLevel.get(nm) < 2).forEach(([nm, col]) => {
+          const j = evLevel.get(nm);
+          frames += frame(d, i, upGap, downGap, j ? "rg rg2" : "rg", col, (x) => (evDay.get(x) || []).some((e) => e[0] === nm), j ? 3 : 0, j ? 2.5 : 3);
+        });
+        if (last) frames += frame(d, i, upGap, downGap, "rg rgl", "", (x) => x >= this.lastDays[0] && x <= this.lastDays[1], -3, 2);
         cells += '<button class="hd l' + this.level(n) + (k === today ? " now" : "") + (last ? " last" : "") + (ev ? " ev" : "") + (ev2 ? " ev2" : "") + (inSel ? " sel" : "") + '"' + (ev ? ' style="--ev:' + ev[1] + (ev2 ? ";--ev2:" + ev2[1] : "") + '"' : "") +
           ' data-day="' + k + '"' + (n || this.sel ? "" : " disabled") +
-          ' aria-label="' + k + ": " + n + (evl.length ? ", " + esc(evl.map((e) => e[0]).join(", ")) : "") + '">' + (n ? '<span>' + (n > 999 ? Math.round(n / 1000) + "k" : n) + "</span>" : "") + "</button>";
+          ' aria-label="' + k + ": " + n + (evl.length ? ", " + esc(evl.map((e) => e[0]).join(", ")) : "") + '">' + (n ? '<span>' + (n > 999 ? Math.round(n / 1000) + "k" : n) + "</span>" : "") + frames + "</button>";
       }
       // Events starting on a day hidden by another event's colour still get their name.
       for (const [name, a] of evs) if (!starts.includes(name) && evStart.get(name) && evStart.get(name) >= iso(w) &&
