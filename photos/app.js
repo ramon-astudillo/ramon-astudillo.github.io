@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "112";
+const APP_JS_VERSION = "113";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -4026,7 +4026,7 @@ const Dates = {
 // same best face counts as answered. Labels only: no photo is tagged, moved
 // or hidden by an answer.
 
-const FACE_VERDICTS = { person: "Named", mixed: "Several people", not_face: "Not faces" };
+const FACE_VERDICTS = { person: "Named", mixed: "Several people", not_face: "Not faces", unknown: "Unknown people" };
 const FACE_PAGE = 30;
 // Faces filter cuts, on People.faceSize: a face box this share of the photo across.
 // At 0.1: about 10k of the 16.6k photos with a grouped face; at 0.2 about 5k (2026-12-03).
@@ -4202,6 +4202,12 @@ const People = {
         if ((rv.wrong || []).includes(this.key(f))) return { f, state: "wrong", label: "? (not " + this.canon(rv.name) + ")" };
         return { f, state: "named", label: this.canon(rv.name) };
       }
+      // A group answered "unknown" (D37 for a whole group): real faces of no one known;
+      // the faces marked wrong in it are left open.
+      if (rv.verdict === "unknown") {
+        if ((rv.wrong || []).includes(this.key(f))) return { f, state: "open", label: "?" };
+        return { f, state: "unknown", label: "unknown person" };
+      }
       return { f, state: rv.verdict, label: rv.verdict === "mixed" ? "several" : "not a face" };
     });
   },
@@ -4335,7 +4341,7 @@ const People = {
         '<form id="pp-form" class="pp-row"><input id="pp-name" placeholder="Who is this?" autocomplete="off" enterkeyhint="done">' +
         '<button type="submit" class="primary">Name it</button></form>' +
         '<div class="pp-row"><button id="pp-prev"' + (this.at ? "" : " disabled") + ' aria-label="Previous">‹</button>' +
-        '<button id="pp-mixed">Several people</button><button id="pp-notface">Not faces</button>' +
+        '<button id="pp-mixed">Several</button><button id="pp-unknown">Unknown</button><button id="pp-notface">Not faces</button>' +
         '<button id="pp-skip"' + (this.at < this.queue.length - 1 ? "" : " disabled") + ' aria-label="Skip">›</button></div></div>';
     }
     return html + "</div>";
@@ -4522,6 +4528,7 @@ const People = {
     };
     if ($("#pp-mixed")) $("#pp-mixed").onclick = () => this.answerIt("mixed");
     if ($("#pp-notface")) $("#pp-notface").onclick = () => this.answerIt("not_face");
+    if ($("#pp-unknown")) $("#pp-unknown").onclick = () => this.answerIt("unknown");
     const move = (d) => { this.at += d; this.wrong = new Set(); this.shown = FACE_PAGE; this.render(); $("main").scrollTop = 0; };
     if ($("#pp-prev")) $("#pp-prev").onclick = () => move(-1);
     if ($("#pp-skip")) $("#pp-skip").onclick = () => move(1);
