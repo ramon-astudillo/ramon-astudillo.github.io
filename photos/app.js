@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "115";
+const APP_JS_VERSION = "116";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -2160,7 +2160,7 @@ const Stats = {
   renderPeople() {
     const box = $("#stats-body");
     const html = this.peopleHtml();
-    box.innerHTML = this.tabsHtml() + (html ? this.findHtml("a person") + html : '<p class="muted">No one named yet (Label → People).</p>');
+    box.innerHTML = this.tabsHtml() + (html ? this.findHtml("a person") + html : '<p class="muted">No one named yet (Tasks → People).</p>');
     this.wireTabs(box);
     this.wirePeople(box);
     this.wireFind(box, $$("[data-person]", box).map((b) => [b, this.people[parseInt(b.dataset.person, 10)][0]]));
@@ -2680,7 +2680,7 @@ const UI = {
     sheet.innerHTML = '<form><h3>' + esc((on ? K.add : "Remove " + noun + " from all ") + rows.length + " photos") + "</h3>" +
       '<input name="v" list="' + K.dl + '" placeholder="' + K.ph + '" autocomplete="off">' +
       '<p class="muted small">One label change per photo; “Undo” in the bag reverses it.' +
-      (op === "person" ? " Hand tags only (the whole photo, no spot): faces named in Label → People stay." : "") + "</p>" +
+      (op === "person" ? " Hand tags only (the whole photo, no spot): faces named in Tasks → People stay." : "") + "</p>" +
       '<div class="row"><button type="submit" class="primary">' + (on ? "Add" : "Remove") + "</button>" +
       '<button type="button" data-cancel>Cancel</button></div></form>';
     this.datalists();
@@ -3187,7 +3187,7 @@ const UI = {
           ' <button type="button" data-i-unperson="' + esc(n) + '" aria-label="remove">×</button></span>').join("") + "</span>" : none,
         btn("person", "+ Add")) +
       "</div>" +
-      (hand.length ? '<p class="muted small">Dashed: tagged by hand, the whole photo (no face picked out). Solid: a face named in Label → People.</p>' : "") +
+      (hand.length ? '<p class="muted small">Dashed: tagged by hand, the whole photo (no face picked out). Solid: a face named in Tasks → People.</p>' : "") +
       "<h4>Date</h4><dl>" + row("Shown", esc(dateText(s) || d || "unknown") + (s.date ? " (set by hand)" : "")) + "</dl>" +
       '<div class="why">' + dateWhy(r, s).map((x) => "<p>" + esc(x) + "</p>").join("") + "</div>" +
       "<h4>Evidence</h4><dl>" +
