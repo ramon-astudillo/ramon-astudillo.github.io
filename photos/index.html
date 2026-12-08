@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="117">
+<html lang="en" data-v="118">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -301,6 +301,13 @@
   #v-media img, #v-media video { max-width: 100%; max-height: 100%; object-fit: contain; }
   #v-media img { transform-origin: center; will-change: transform; user-select: none; -webkit-user-drag: none; }
   #v-media .loading { color: #aaa; padding: 20px; text-align: center; }
+  /* While the big picture loads: the prints (alone, or small in a corner over the blurred thumbnail). */
+  #v-media { position: relative; }
+  #v-media .v-wait { display: flex; flex-direction: column; align-items: center; gap: 10px; color: #aaa; font-size: 14px; }
+  #v-media .v-wait .ldr { width: 90px; height: 100px; margin: 0; }
+  #v-media .v-wait.v-corner { position: absolute; right: 12px; bottom: 12px; }
+  #v-media .v-wait.v-corner .ldr { width: 40px; height: 44px; }
+  #v-media img.v-small { width: 100%; height: 100%; filter: blur(6px); }
   #viewer .panel { background: #111; padding: 10px 12px; padding-bottom: max(10px, env(safe-area-inset-bottom)); max-height: 42vh; overflow-y: auto; }
   #viewer .actions { display: flex; gap: 6px; margin-bottom: 8px; }
   #viewer .actions button { flex: 1; min-width: 0; white-space: nowrap; padding-left: 6px; padding-right: 6px; }

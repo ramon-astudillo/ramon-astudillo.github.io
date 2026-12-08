@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "117";
+const APP_JS_VERSION = "118";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -2322,6 +2322,16 @@ const Thumbs = {
     this.timer = setTimeout(() => this.flush(), 60);
   },
 
+  // A thumbnail of this photo already on the phone (the list's or a face's), turned, or null.
+  async cached(row) {
+    for (const size of ["w640h480", "w256h256"]) {
+      const mkey = row.p + "@" + size;
+      const hit = this.memo.get(mkey) || (await Store.get("thumbs", size === "w256h256" ? row.h : row.h + "@" + size));
+      if (hit) return Rot.src(hit, Rot.of(row.h), mkey);
+    }
+    return null;
+  },
+
   async flush() {
     const first = this.queue.values().next().value;
     if (!first) return;
@@ -3071,23 +3081,49 @@ const UI = {
       }
       return;
     }
-    let url = null;
-    try {
-      url = (await Backend.thumbs([r.p], "w2048h1536"))[r.p];
-    } catch (e) {
-      url = null;
-    }
+    // At once: the small thumbnail already on the phone (blurred) or the stack of
+    // prints, with a note, until the big picture is loaded and decoded.
+    media.innerHTML = '<div class="v-wait">' + Loader.svg(Loader.CARDS.length - 1) + '<span>Loading the photo…</span></div>';
+    const small = await Thumbs.cached(r);
+    if (this.list[this.at] !== r) return;
+    if (small) media.innerHTML = '<img alt="" draggable="false" class="v-small"><div class="v-wait v-corner">' + Loader.svg(Loader.CARDS.length - 1) + "</div>";
+    if (small) { $("img", media).src = small; Zoom.reset(); }
+    const url = await this.bigUrl(r);
     if (this.list[this.at] !== r) return;
     if (!url) {
       media.innerHTML = '<div class="loading">No preview for this file. <button id="v-orig">Open original</button></div>';
       $("#v-orig").onclick = async () => window.open(await Backend.link(r.p), "_blank");
       return;
     }
-    url = await Rot.src(url, Rot.of(r.h), r.p + "@w2048h1536");
+    const img = new Image();
+    img.alt = "";
+    img.draggable = false;
+    img.src = url;
+    try { await img.decode(); } catch (e) { /* shown anyway: the browser draws it when it can */ }
     if (this.list[this.at] !== r) return;
-    media.innerHTML = '<img alt="" draggable="false">';
-    $("img", media).src = url;
+    media.innerHTML = "";
+    media.appendChild(img);
     Zoom.reset();
+    // The next photo, ready for a swipe.
+    const nx = this.list[this.at + 1];
+    if (nx && nx.k !== "video") this.bigUrl(nx);
+  },
+  // The big preview (2048 px, turned), the last few kept in memory so going back and
+  // forth is instant; null when Dropbox has none.
+  big: new Map(),
+  async bigUrl(r) {
+    const k = r.p + "@" + Rot.of(r.h);
+    if (this.big.has(k)) return this.big.get(k);
+    const p = (async () => {
+      let url = null;
+      try { url = (await Backend.thumbs([r.p], "w2048h1536"))[r.p]; } catch (e) { url = null; }
+      return url ? Rot.src(url, Rot.of(r.h), r.p + "@w2048h1536") : null;
+    })();
+    this.big.set(k, p);
+    if (this.big.size > 8) this.big.delete(this.big.keys().next().value);
+    const url = await p;
+    if (!url) this.big.delete(k);
+    return url;
   },
 
   drawInfo() {
