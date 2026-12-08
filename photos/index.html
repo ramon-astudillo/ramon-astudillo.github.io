@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="122">
+<html lang="en" data-v="123">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -184,6 +184,9 @@
   @keyframes ldr-drop { 0% { opacity: 0; transform: translateY(-22px); } 45% { opacity: .9; }
     80% { opacity: .9; transform: none; } 100% { opacity: 0; transform: none; } }
   @media (prefers-reduced-motion: reduce) { .ldr .card.next { animation: none; opacity: .5; transform: none; } }
+  /* The start-up picture in the middle of the screen (v123; it sat at the top) */
+  #status:not([hidden]) { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    overflow-y: auto; box-sizing: border-box; }
   #status .ldr-text { font-size: 16px; }
   #status .ldr-sub { font-size: 13px; margin-top: 4px; }
   .daily-photo { position: relative; }
