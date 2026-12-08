@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "116";
+const APP_JS_VERSION = "117";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -1913,13 +1913,13 @@ const Stats = {
 
   // Search from Stats: a day (From = To = day) or filter rows (an event), nothing else
   // (place cleared, Random off: all the photos in time order). Back returns to Stats where it was.
-  search(day, extra, to) {
+  search(day, extra, to, place) {
     this.calScroll = $("main").scrollTop;
     this.lastDays = day ? [day, to || day] : null;
     const form = $("#filters");
     form.from.value = day;
     form.to.value = to || day;
-    form.place.value = "";
+    form.place.value = place || "";
     Search.extra = extra;
     $("#random").checked = false;
     Search.drawChips();
@@ -2064,15 +2064,15 @@ const Stats = {
       return !ys.length ? "no date" : ys[0] === ys[ys.length - 1] ? ys[0] : ys[0] + "–" + ys[ys.length - 1];
     };
     box.innerHTML = this.tabsHtml() + (all.length ? this.findHtml("a tag") : "") + (all.length
-      ? '<p class="muted small">' + all.length + (all.length === 1 ? " tag" : " tags") + " on " + tagged.toLocaleString() + " photos · most used first · tap one for its photos</p>" +
+      ? '<p class="muted small">' + all.length + (all.length === 1 ? " tag" : " tags") + " on " + tagged.toLocaleString() + " photos · most used first · tap one to search it</p>" +
         '<div class="st-tags">' + all.map(([tg, rs], i) => '<button class="st-tag" data-tag="' + i + '"><span class="tile st-thumb"><img alt=""></span><span class="st-tagn">' + esc(tg) +
           '</span><span class="st-bar"><span style="width:' + Math.max(2, Math.round(100 * rs.length / top)) + '%"></span></span>' +
           '<span class="st-tagc">' + rs.length.toLocaleString() + '</span><span class="st-tagy muted small">' + esc(years(rs)) + "</span></button>").join("") + "</div>"
       : '<p class="muted">No tags yet. Add them from a photo\'s Details or from the bag.</p>');
     $$("[data-tag]", box).forEach((b) => {
-      const rs = all[parseInt(b.dataset.tag, 10)][1];
+      const [tg, rs] = all[parseInt(b.dataset.tag, 10)];
       Thumbs.want($("img", b), rs[Math.floor(Math.random() * rs.length)]);
-      b.onclick = () => UI.open(0, byDate(rs));
+      b.onclick = () => this.search("", [{ key: "tags", value: tg }]);
     });
     this.wireFind(box, $$("[data-tag]", box).map((b) => [b, all[parseInt(b.dataset.tag, 10)][0]]));
     this.wireTabs(box);
@@ -2102,7 +2102,7 @@ const Stats = {
     this.mapAll = all;
     box.innerHTML = this.tabsHtml() + (all.length ? this.findHtml("a place") : "") +
       '<p class="muted small">' + (total ? total.toLocaleString() + " photos have a place · " + located.toLocaleString() + " with coordinates (on the map)" +
-        (dots.length ? " · tap a dot for its photos" : "") : "No places yet: give one in a photo's Details (Place, with coordinates to show it here).") + "</p>" +
+        (dots.length ? " · tap a dot or a place to search it" : "") : "No places yet: give one in a photo's Details (Place, with coordinates to show it here).") + "</p>" +
       '<div class="st-map"><svg id="st-svg" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet">' +
       '<rect x="-360" y="-180" width="1080" height="540" class="sea"/><path class="land" d="' + WORLD_PATH + '"/>' +
       '<g id="st-dots">' + dots.map((d, i) => '<circle data-dot="' + i + '" cx="' + d.x.toFixed(3) + '" cy="' + d.y.toFixed(3) + '"><title>' +
@@ -2146,12 +2146,13 @@ const Stats = {
       drag = null;
       if (!d || d.moved) return;
       const c = document.elementFromPoint(ev.clientX, ev.clientY);
-      if (c && c.dataset && c.dataset.dot != null) UI.open(0, byDate(dots[c.dataset.dot].rows));
+      if (c && c.dataset && c.dataset.dot != null) this.search("", [], "", dots[c.dataset.dot].k);
     };
     $$("[data-place]", box).forEach((b) => {
-      const rs = all[parseInt(b.dataset.place, 10)][1].rows;
+      const [k, p] = all[parseInt(b.dataset.place, 10)];
+      const rs = p.rows;
       Thumbs.want($("img", b), rs[Math.floor(Math.random() * rs.length)]);
-      b.onclick = () => UI.open(0, byDate(rs));
+      b.onclick = () => this.search("", [], "", k);
     });
     this.wireFind(box, $$("[data-place]", box).map((b) => [b, all[parseInt(b.dataset.place, 10)][0]]), $$(".st-tags", box),
       (shown) => $$("circle", svg).forEach((c) => c.classList.toggle("off", !!shown && !shown.has(dots[c.dataset.dot].k))));
