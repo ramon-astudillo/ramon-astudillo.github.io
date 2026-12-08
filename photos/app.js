@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "119";
+const APP_JS_VERSION = "120";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -4930,6 +4930,7 @@ const Review = {
   keep: null,
   diff: new Set(),
   last: null,
+  bulk: null, // the claims the last "all bursts" answered, for its Undo
 
   rows(c) {
     return c.members.map((h) => Index.byHash.get(h)).filter(Boolean);
@@ -4981,8 +4982,10 @@ const Review = {
         '<option value="random"' + (this.order === "random" ? " selected" : "") + '>Random</option><option value="close"' + (this.order === "close" ? " selected" : "") +
         ">Most alike first</option><option value=\"far\"" + (this.order === "far" ? " selected" : "") + ">Least alike first</option></select>" : "") +
       '<span class="muted">' + (n ? (this.at + 1) + " of " + n : "none") + "</span>" +
-      (this.last && Labels.reviews.get(this.last) && !this.isOpen(Claims.list.find((c) => c.id === this.last) || { id: this.last })
-        ? '<button id="rv-undo" class="spacer-left">↶ Undo last</button>' : "") + "</div>";
+      (this.bulk ? '<button id="rv-undo" class="spacer-left">↶ Undo all ' + this.bulk.length.toLocaleString() + "</button>"
+        : this.last && Labels.reviews.get(this.last) && !this.isOpen(Claims.list.find((c) => c.id === this.last) || { id: this.last })
+        ? '<button id="rv-undo" class="spacer-left">↶ Undo last</button>' : "") + "</div>" +
+      (this.tab === "open" && n ? '<div class="rv-actions"><button id="rv-allburst">≈ All ' + n.toLocaleString() + " left are bursts</button></div>" : "");
     if (!Claims.list.length) {
       body.innerHTML = html + '<p class="muted">No machine claims yet. They appear here once the nightly job has made them.</p>';
     } else if (!n) {
@@ -5041,7 +5044,18 @@ const Review = {
       this.at = 0;
       this.render();
     };
-    if ($("#rv-undo")) $("#rv-undo").onclick = () => this.reopen(this.last);
+    if ($("#rv-undo")) $("#rv-undo").onclick = () => (this.bulk ? this.reopenAll() : this.reopen(this.last));
+    // Every claim still open answered "Keep both" (burst) at once: two taps, as it is many.
+    let armed = 0;
+    if ($("#rv-allburst")) $("#rv-allburst").onclick = (ev) => {
+      if (Date.now() - armed > 5000) {
+        armed = Date.now();
+        ev.target.textContent = "Tap again: " + this.queue.length.toLocaleString() + " answered “Keep both”";
+        setTimeout(() => { if ($("#rv-allburst") && Date.now() - armed >= 5000) ev.target.textContent = "≈ All " + this.queue.length.toLocaleString() + " left are bursts"; }, 5100);
+        return;
+      }
+      this.allBurst();
+    };
     if (!this.queue.length) return;
     const c = this.queue[this.at];
     const shown = this.rows(c);
@@ -5086,9 +5100,36 @@ const Review = {
       ref: c.id, verdict, keep: keepH, same: same.map((r) => r.h), diff, trashed: trashed.map((r) => r.h),
     });
     this.last = c.id;
+    this.bulk = null;
     this.keep = null;
     this.diff.clear();
     // No toast here: it covered the buttons for 3.5 s; the count and "Undo last" show the answer.
+    this.render();
+  },
+
+  // "Keep both" on every open claim: only answers, no labels; one batch, so Undo takes them all back.
+  allBurst() {
+    const batch = "app-" + Date.now().toString(36);
+    const list = this.queue.filter((c) => this.isOpen(c)).map((c) => {
+      const keepH = this.rows(c)[0].h;
+      return [Index.byHash.get(keepH), "review", { ref: c.id, verdict: "keep", keep: keepH, same: [], diff: [], trashed: [], bulk: "all-burst", batch }];
+    });
+    Labels.addEach(list);
+    this.bulk = list.map(([, , f]) => f.ref);
+    this.last = null;
+    this.at = 0;
+    UI.toast(list.length.toLocaleString() + " groups answered “Keep both”");
+    this.render();
+  },
+  reopenAll() {
+    const ids = (this.bulk || []).filter((id) => { const rv = Labels.reviews.get(id); return rv && rv.verdict === "keep"; });
+    Labels.addEach(ids.map((id) => {
+      const rv = Labels.reviews.get(id);
+      const c = Claims.list.find((x) => x.id === id);
+      return [Index.byHash.get(rv.keep) || this.rows(c)[0], "review", { ref: id, verdict: "open", keep: rv.keep, same: [], diff: [], trashed: [] }];
+    }));
+    this.bulk = null;
+    UI.toast(ids.length.toLocaleString() + " answers taken back");
     this.render();
   },
 
