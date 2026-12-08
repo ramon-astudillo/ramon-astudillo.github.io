@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "120";
+const APP_JS_VERSION = "121";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -545,6 +545,7 @@ const Labels = {
   own: [],          // this phone's events (also in localStorage)
   others: {},       // file name -> events
   reviews: new Map(), // claim id -> its latest review event (the Copies screen)
+  ptags: new Map(), // person name (as written) -> its regular tags (op ptag, D39)
   state: new Map(), // content hash -> { fav, del, tags:Set, date, place, move, last }
   dirty: false,
   saving: null,
@@ -693,6 +694,7 @@ const Labels = {
   replay() {
     this.state = new Map();
     this.reviews = new Map();
+    this.ptags = new Map();
     let all = this.own;
     for (const k in this.others) all = all.concat(this.others[k]);
     all.sort(byTime).forEach((e) => this.applyOne(e));
@@ -708,6 +710,13 @@ const Labels = {
     // A review answers a machine claim; it belongs to the claim, not to a photo.
     if (e.op === "review") {
       this.reviews.set(e.ref, e);
+      return;
+    }
+    // A regular tag on a person, not on a photo (D39): every photo of them has it in Search.
+    if (e.op === "ptag") {
+      if (!this.ptags.has(e.name)) this.ptags.set(e.name, new Set());
+      const ts = this.ptags.get(e.name);
+      if (e.on) ts.add(e.tag); else ts.delete(e.tag);
       return;
     }
     let s = this.state.get(e.h);
@@ -762,7 +771,32 @@ const Labels = {
   allTags() {
     const n = new Map();
     for (const s of this.state.values()) for (const t of s.tags) n.set(t, (n.get(t) || 0) + 1);
+    for (const ts of this.ptags.values()) for (const t of ts) if (!n.has(t)) n.set(t, 0);
     return Array.from(n.keys()).sort((a, b) => n.get(b) - n.get(a) || a.localeCompare(b));
+  },
+
+  // A person's own tags, over every name merged into theirs.
+  personTags(name) {
+    const out = new Set(), k = People.canon(name);
+    for (const [n, ts] of this.ptags) if (People.canon(n) === k) for (const t of ts) out.add(t);
+    return out;
+  },
+  // Each tag -> the photos that have it: tagged themselves, or showing a person
+  // with that tag. Kept until a label or the face file changes.
+  tagPhotos() {
+    const key = this.applied + ":" + People.list.length;
+    if (this._tp && this._tpKey === key) return this._tp;
+    const m = new Map();
+    const get = (t) => { if (!m.has(t)) m.set(t, new Set()); return m.get(t); };
+    for (const [h, s] of this.state) for (const t of s.tags) get(t).add(h);
+    if (this.ptags.size) {
+      for (const [name, p] of People.everyone()) {
+        for (const t of this.personTags(name)) { const set = get(t); for (const h of p.photos) set.add(h); }
+      }
+    }
+    this._tp = m;
+    this._tpKey = key;
+    return m;
   },
 
   allAlbums() {
@@ -944,7 +978,16 @@ const Search = {
       return (none ? [[NO_ALBUM, "No album (" + none.toLocaleString() + ")"]] : [])
         .concat(counted(Array.from(n).sort((a, b) => a[0].localeCompare(b[0]))));
     }
-    if (key === "tags") return counted(most(tally((r) => { const s = lab(r); return s ? s.tags : []; })));
+    if (key === "tags") {
+      const tp = Labels.tagPhotos(), all = rows === Index.rows, here = all ? null : new Set(rows.map((r) => r.h));
+      const n = new Map();
+      for (const [t, set] of tp) {
+        let c = 0;
+        for (const h of set) if (all ? Index.byHash.has(h) : here.has(h)) c++;
+        if (c) n.set(t, c);
+      }
+      return counted(most(n));
+    }
     // Most photos first.
     if (key === "people") {
       const all = rows === Index.rows, here = all ? null : new Set(rows.map((r) => r.h));
@@ -1129,6 +1172,9 @@ const Search = {
     const to = f.to || "";
     const place = f.place.toLowerCase();
     const people = (f.people || []).map((n) => People.photosOf(n));
+    // A tag: on the photo, or on a person in it (D39).
+    const tp = f.tags && f.tags.length ? Labels.tagPhotos() : null;
+    const tagSets = tp ? f.tags.map((t) => tp.get(t) || new Set()) : null;
     const fsize = f.fg ? People.faceSize() : null;
     // "subject" is not a band: it is ranked by meaning (Clip.query).
     const nots = (f.not || []).map(([k, v]) => new Set(this.match({ from: "", to: "", place: "", showdel: true,
@@ -1158,7 +1204,7 @@ const Search = {
       if (f.pat && r.pat !== f.pat) return false;
       if (f.dev && r.dev !== f.dev) return false;
       if (f.kind && r.k !== f.kind) return false;
-      if (f.tags && !f.tags.every((t) => s && s.tags.has(t))) return false;
+      if (tagSets && !tagSets.every((set) => set.has(r.h))) return false;
       if (people.length && !people.every((set) => set.has(r.h))) return false;
       if (sims.length && !sims.every((set) => set.has(r.h))) return false;
       // The "No album" option: photos in no album.
@@ -2049,13 +2095,17 @@ const Stats = {
   renderTags() {
     const box = $("#stats-body");
     const m = new Map();
-    let tagged = 0;
-    for (const [h, s] of Labels.state) {
-      if (!s.tags.size || s.del) continue;
-      const r = Index.byHash.get(h);
-      if (!r) continue;
-      tagged++;
-      for (const tg of s.tags) { if (!m.has(tg)) m.set(tg, []); m.get(tg).push(r); }
+    const tagged = new Set();
+    // A person's tags count every photo of them (D39).
+    for (const [tg, set] of Labels.tagPhotos()) {
+      const rs = [];
+      for (const h of set) {
+        const r = Index.byHash.get(h), s = Labels.get(h);
+        if (!r || (s && s.del)) continue;
+        rs.push(r);
+        tagged.add(h);
+      }
+      if (rs.length) m.set(tg, rs);
     }
     const all = Array.from(m).sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
     const top = all.length ? all[0][1].length : 1;
@@ -2064,7 +2114,7 @@ const Stats = {
       return !ys.length ? "no date" : ys[0] === ys[ys.length - 1] ? ys[0] : ys[0] + "–" + ys[ys.length - 1];
     };
     box.innerHTML = this.tabsHtml() + (all.length ? this.findHtml("a tag") : "") + (all.length
-      ? '<p class="muted small">' + all.length + (all.length === 1 ? " tag" : " tags") + " on " + tagged.toLocaleString() + " photos · most used first · tap one to search it</p>" +
+      ? '<p class="muted small">' + all.length + (all.length === 1 ? " tag" : " tags") + " on " + tagged.size.toLocaleString() + " photos · most used first · tap one to search it</p>" +
         '<div class="st-tags">' + all.map(([tg, rs], i) => '<button class="st-tag" data-tag="' + i + '"><span class="tile st-thumb"><img alt=""></span><span class="st-tagn">' + esc(tg) +
           '</span><span class="st-bar"><span style="width:' + Math.max(2, Math.round(100 * rs.length / top)) + '%"></span></span>' +
           '<span class="st-tagc">' + rs.length.toLocaleString() + '</span><span class="st-tagy muted small">' + esc(years(rs)) + "</span></button>").join("") + "</div>"
@@ -2208,6 +2258,10 @@ const Stats = {
     for (const f of fs) if (!seen.has(f[0])) { seen.add(f[0]); rows.push(Index.byHash.get(f[0])); }
     box.innerHTML = '<button class="rv-back" id="st-back">‹ People</button>' +
       '<div class="row" style="align-items:center"><h2 style="margin:4px 0;flex:1">' + esc(this.person) + '</h2><button id="st-rename">✎ Rename</button></div>' +
+      '<div class="pt-row">' + Array.from(Labels.personTags(this.person)).sort().map((t) => '<span class="chip">' + esc(t) +
+        ' <button data-untag="' + esc(t) + '" aria-label="Remove tag ' + esc(t) + '">✕</button></span>').join("") +
+        '<form id="pt-form" class="pt-add"><input name="t" list="dl-tags" placeholder="Add a tag, e.g. family" autocomplete="off"><button>＋ Tag</button></form></div>' +
+      '<p class="muted small">These tags are on the person: searching one finds every photo of them.</p>' +
       '<p class="muted small">' + p.photos.size.toLocaleString() + " photos · " + fs.length.toLocaleString() + " faces, oldest first · tap a face for its photo</p>" +
       '<div class="faces" style="grid-template-columns:repeat(4,1fr)">' + shown.map((f, i) => '<button class="face" data-sf="' + i + '" aria-label="Face"><canvas width="200" height="200"></canvas></button>').join("") + "</div>" +
       (shown.length < fs.length ? '<p><button id="st-more">Show ' + Math.min(60, fs.length - shown.length) + " more (" + (fs.length - shown.length).toLocaleString() + " left)</button></p>" : "") +
@@ -2224,6 +2278,22 @@ const Stats = {
       if (history.state && history.state.person) history.replaceState(Object.assign({}, history.state, { person: to }), "");
       this.renderPerson();
     });
+    // The person's tags: one ptag event each, under the name as shown (merged names read through canon).
+    $("#pt-form").onsubmit = (ev) => {
+      ev.preventDefault();
+      const t = ev.target.t.value.trim();
+      if (!t || Labels.personTags(this.person).has(t)) return;
+      Labels.add({ h: "", p: "" }, "ptag", { name: this.person, tag: t, on: true });
+      UI.tagOptions();
+      this.renderPerson();
+    };
+    $$("[data-untag]", box).forEach((b) => (b.onclick = () => {
+      // Off under every name merged into this one, so the tag really goes.
+      const k = People.canon(this.person), t = b.dataset.untag;
+      for (const [n, ts] of Labels.ptags) if (People.canon(n) === k && ts.has(t)) Labels.add({ h: "", p: "" }, "ptag", { name: n, tag: t, on: false });
+      UI.tagOptions();
+      this.renderPerson();
+    }));
     if ($("#st-more")) $("#st-more").onclick = () => { this.shownFaces += 60; this.renderPerson(); };
     if ($("#st-hand")) $("#st-hand").onclick = () => UI.open(0, handOnly);
   },

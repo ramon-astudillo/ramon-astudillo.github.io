@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="120">
+<html lang="en" data-v="121">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -360,6 +360,10 @@
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
   .chip { background: #2c4a47; color: #e6f2f0; border-radius: 12px; padding: 2px 4px 2px 10px; font-size: 14px; }
   .chip button { border: 0; background: none; color: inherit; padding: 0 6px; }
+  /* A person's own tags (Notes, person page; D39) */
+  .pt-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0 2px; }
+  .pt-add { display: flex; gap: 6px; flex: 1; min-width: 220px; }
+  .pt-add input { flex: 1; min-width: 0; font-size: 16px; padding: 6px 10px; }
   .chip.person { background: #3a3f55; color: #e8eaf6; padding-right: 10px; }
   #sheet { position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,.5); display: flex; align-items: flex-end; justify-content: center; }
   #sheet form { background: var(--card); color: var(--fg); width: 100%; max-width: 520px; border-radius: 16px 16px 0 0; padding: 16px;
