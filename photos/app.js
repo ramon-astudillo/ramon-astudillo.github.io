@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "110";
+const APP_JS_VERSION = "111";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -1945,7 +1945,7 @@ const Stats = {
         (e.rows.length === 1 ? " photo" : " photos") + "</span></span></button>";
     });
     if (year) html += "</div>";
-    box.innerHTML = this.tabsHtml() +
+    box.innerHTML = this.tabsHtml() + (evs.length ? this.findHtml("an event") : "") +
       (evs.length ? '<p class="muted small">' + evs.length + (evs.length === 1 ? " event" : " events") + ", oldest first · tap one to search it</p>" + html
         : '<p class="muted">No events yet. Add one from a photo\'s Details or from the bag.</p>');
     $$("[data-evi]", box).forEach((b) => {
@@ -1953,7 +1953,46 @@ const Stats = {
       Thumbs.want($("img", b), e.rows[Math.floor(e.rows.length / 2)]);
       b.onclick = () => this.search("", [{ key: "event", value: e.name }]);
     });
+    this.wireFind(box, $$("[data-evi]", box).map((b) => [b, evs[parseInt(b.dataset.evi, 10)].name]), $$(".st-evs", box));
     this.wireTabs(box);
+  },
+  // A find box over a list (events, people, tags, places): it hides the cards whose
+  // name does not hold every word typed (case and accents ignored). What was typed is
+  // kept per tab while the app is open.
+  finds: {},
+  findHtml(what) {
+    return '<div class="st-find"><input type="search" id="st-find" placeholder="Find ' + what + '…" autocomplete="off" value="' +
+      esc(this.finds[this.tab()] || "") + '"><span id="st-found" class="muted small"></span></div>';
+  },
+  // cards: [element, name] pairs; groups: containers hidden when none of their cards shows
+  // (with the heading just before them); extra(shown set of names) for anything else.
+  wireFind(box, cards, groups, extra) {
+    const input = $("#st-find", box);
+    if (!input) return;
+    const fold = (t) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const names = cards.map(([, n]) => fold(n));
+    const apply = () => {
+      const q = input.value;
+      this.finds[this.tab()] = q;
+      const words = fold(q).split(/\s+/).filter(Boolean);
+      let n = 0;
+      const shown = new Set();
+      cards.forEach(([el, name], i) => {
+        const ok = words.every((w) => names[i].includes(w));
+        el.hidden = !ok;
+        if (ok) { n++; shown.add(name); }
+      });
+      for (const g of groups || []) {
+        const any = Array.from(g.children).some((c) => !c.hidden);
+        g.hidden = !any;
+        const h = g.previousElementSibling;
+        if (h && h.tagName === "H3") h.hidden = !any;
+      }
+      if (extra) extra(words.length ? shown : null);
+      $("#st-found", box).textContent = words.length ? n.toLocaleString() + " of " + cards.length.toLocaleString() : "";
+    };
+    input.oninput = apply;
+    apply();
   },
   tabsHtml() {
     const b = (k, text) => '<button data-sttab="' + k + '"' + (this.tab() === k ? ' class="on"' : "") + ">" + text + "</button>";
@@ -1986,7 +2025,7 @@ const Stats = {
       const ys = rs.map((r) => (dateOf(r) || "").slice(0, 4)).filter(Boolean).sort();
       return !ys.length ? "no date" : ys[0] === ys[ys.length - 1] ? ys[0] : ys[0] + "–" + ys[ys.length - 1];
     };
-    box.innerHTML = this.tabsHtml() + (all.length
+    box.innerHTML = this.tabsHtml() + (all.length ? this.findHtml("a tag") : "") + (all.length
       ? '<p class="muted small">' + all.length + (all.length === 1 ? " tag" : " tags") + " on " + tagged.toLocaleString() + " photos · most used first · tap one for its photos</p>" +
         '<div class="st-tags">' + all.map(([tg, rs], i) => '<button class="st-tag" data-tag="' + i + '"><span class="tile st-thumb"><img alt=""></span><span class="st-tagn">' + esc(tg) +
           '</span><span class="st-bar"><span style="width:' + Math.max(2, Math.round(100 * rs.length / top)) + '%"></span></span>' +
@@ -1997,6 +2036,7 @@ const Stats = {
       Thumbs.want($("img", b), rs[Math.floor(Math.random() * rs.length)]);
       b.onclick = () => UI.open(0, byDate(rs));
     });
+    this.wireFind(box, $$("[data-tag]", box).map((b) => [b, all[parseInt(b.dataset.tag, 10)][0]]));
     this.wireTabs(box);
   },
   // Map (D28): a dot for each place with coordinates, sized by its photos; tap one for them.
@@ -2022,7 +2062,7 @@ const Stats = {
     const total = all.reduce((a, [, p]) => a + p.rows.length, 0);
     this.mapDots = dots;
     this.mapAll = all;
-    box.innerHTML = this.tabsHtml() +
+    box.innerHTML = this.tabsHtml() + (all.length ? this.findHtml("a place") : "") +
       '<p class="muted small">' + (total ? total.toLocaleString() + " photos have a place · " + located.toLocaleString() + " with coordinates (on the map)" +
         (dots.length ? " · tap a dot for its photos" : "") : "No places yet: give one in a photo's Details (Place, with coordinates to show it here).") + "</p>" +
       '<div class="st-map"><svg id="st-svg" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet">' +
@@ -2075,14 +2115,17 @@ const Stats = {
       Thumbs.want($("img", b), rs[Math.floor(Math.random() * rs.length)]);
       b.onclick = () => UI.open(0, byDate(rs));
     });
+    this.wireFind(box, $$("[data-place]", box).map((b) => [b, all[parseInt(b.dataset.place, 10)][0]]), $$(".st-tags", box),
+      (shown) => $$("circle", svg).forEach((c) => c.classList.toggle("off", !!shown && !shown.has(dots[c.dataset.dot].k))));
     this.wireTabs(box);
   },
   renderPeople() {
     const box = $("#stats-body");
     const html = this.peopleHtml();
-    box.innerHTML = this.tabsHtml() + (html || '<p class="muted">No one named yet (Label → People).</p>');
+    box.innerHTML = this.tabsHtml() + (html ? this.findHtml("a person") + html : '<p class="muted">No one named yet (Label → People).</p>');
     this.wireTabs(box);
     this.wirePeople(box);
+    this.wireFind(box, $$("[data-person]", box).map((b) => [b, this.people[parseInt(b.dataset.person, 10)][0]]));
   },
 
   // Everyone named (faces, a face's own name, hand tags): their largest face with the

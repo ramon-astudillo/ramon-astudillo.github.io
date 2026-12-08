@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="110">
+<html lang="en" data-v="111">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -84,6 +84,9 @@
   .st-tabs button.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
   .st-tabs { overflow-x: auto; scrollbar-width: none; }
   .st-tabs button { flex: none; }
+  .st-find { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; max-width: 900px; }
+  .st-find input { flex: 1; min-width: 0; font-size: 16px; padding: 8px 10px; }
+  #st-dots circle.off { display: none; }
   .st-map { position: relative; max-width: 900px; border-radius: 10px; overflow: hidden; border: 1px solid var(--line, #ddd); }
   .st-map svg { display: block; width: 100%; aspect-ratio: 360 / 142; touch-action: none; }
   .st-map .sea { fill: color-mix(in srgb, var(--accent) 8%, var(--card)); }
