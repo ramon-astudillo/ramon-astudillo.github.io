@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "114";
+const APP_JS_VERSION = "115";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -4555,6 +4555,9 @@ const Order = {
   undo: null, // {what, list: [[row, seq before]]}
   drag: null,
   press: null,
+  cur: null, // the unsorted photo in the tray
+  curAt: 0,
+  trayOff: false,
 
   newId() { return "t" + Date.now().toString(36); },
   seq(r) { return (Labels.get(r.h) || EMPTY_LABELS).seq || null; },
@@ -4609,6 +4612,10 @@ const Order = {
   before(a, b) { return a < b && !b.startsWith(a); },
   short(d) { return d.slice(0, 7); },
 
+  // One photo across, big enough to tell what it is (v115: five a row was too small).
+  // Between the photos, the temporal marks: each group starts with a mark (its dates,
+  // or the range the dated photos around it leave). The unsorted photos come one at a
+  // time in the tray below; ⤵ Here or ＋ puts that one (or the photos picked above).
   render() {
     const box = $("#order-body");
     const bag = Bag.rows();
@@ -4617,67 +4624,82 @@ const Order = {
     this.gs = gs;
     const unsorted = bag.filter((r) => { const q = this.seq(r); return !q || q.line !== this.line; });
     this.unsorted = unsorted;
+    let ci = unsorted.findIndex((r) => r.h === this.cur);
+    if (ci < 0) ci = Math.min(this.curAt || 0, unsorted.length - 1);
+    const cur = unsorted[ci] || null;
+    this.cur = cur ? cur.h : null;
+    this.curAt = Math.max(0, ci);
     const lines = this.lines();
     const opts = new Map();
     for (const r of bag) { const q = this.seq(r); if (q) opts.set(q.line, lines.get(q.line)); }
     opts.set(this.line, lines.get(this.line) || 0);
-    const tile = (r, g) => {
+    const photo = (r, g, cls) => {
       const d = this.known(r);
       const bad = g && d && ((g.lo && this.before(d, g.lo)) || (g.hi && this.before(g.hi, d)));
-      return '<button class="tile or-t' + (this.sel.has(r.h) ? " sel" : "") + '" data-h="' + r.h + '"><img alt="">' +
-        (d ? '<span class="or-d' + (bad ? " bad" : "") + '">' + (bad ? "⚠ " : "") + esc(this.short(d)) + "</span>" : "") + "</button>";
+      return '<button class="or-t ' + cls + (this.sel.has(r.h) ? " sel" : "") + '" data-h="' + r.h + '"><img alt="">' +
+        (d ? '<span class="or-d' + (bad ? " bad" : "") + '">' + (bad ? "⚠ " : "📅 ") + esc(this.short(d)) + "</span>" : "") + "</button>";
     };
     const when = (g) => {
       if (g.dates.length) {
         const a = this.short(g.dates[0]), b = this.short(g.dates[g.dates.length - 1]);
         return "📅 " + esc(a === b ? a : a + " – " + b);
       }
-      return g.lo && g.hi ? "between " + esc(this.short(g.lo)) + " and " + esc(this.short(g.hi))
+      return g.lo && g.hi ? esc(this.short(g.lo)) + " … " + esc(this.short(g.hi))
         : g.lo ? "after " + esc(this.short(g.lo)) : g.hi ? "before " + esc(this.short(g.hi)) : '<span class="muted">no date known</span>';
     };
-    const zone = (k) => '<button class="or-zone" data-zone="' + k + '">＋ ' + (gs.length ? "new group here" : "start the timeline: pick photos below, then tap here") + "</button>";
+    const zone = (k) => '<button class="or-zone" data-zone="' + k + '">＋ ' + (gs.length ? "new group here" : "start the timeline with the photo below") + "</button>";
     let list = zone(0);
     gs.forEach((g, i) => {
-      list += '<div class="or-g" data-g="' + i + '"><div class="or-gh"><span class="or-when">' + when(g) + '</span><span class="muted small">' + g.rows.length + "</span>" +
+      list += '<div class="or-g" data-g="' + i + '"><div class="or-mark"><span class="or-when">' + when(g) + '</span><span class="muted small">' +
+        g.rows.length + (g.rows.length === 1 ? " photo" : " photos") + "</span>" +
         '<button data-here="' + i + '" class="or-here">⤵ Here</button><button data-up="' + i + '" aria-label="Earlier"' + (i ? "" : " disabled") + ">▲</button>" +
         '<button data-down="' + i + '" aria-label="Later"' + (i < gs.length - 1 ? "" : " disabled") + ">▼</button></div>" +
-        '<div class="or-gt">' + g.rows.map((r) => tile(r, g)).join("") + "</div></div>" + zone(i + 1);
+        g.rows.map((r) => photo(r, g, "or-big")).join("") + "</div>" + zone(i + 1);
     });
     box.innerHTML = '<div class="or-head"><button class="rv-back" id="or-back">‹ Tasks</button><select id="or-line" aria-label="Timeline">' +
       Array.from(opts).map(([id, n]) => '<option value="' + esc(id) + '"' + (id === this.line ? " selected" : "") + ">" + esc(this.lineName(id, n || 0)) + "</option>").join("") +
       '<option value="">＋ New timeline</option></select>' +
       (this.undo ? '<button id="or-undo" aria-label="Undo">↶</button>' : "") + "</div>" +
-      '<p class="muted small">Oldest at the top. Tap photos to pick them, then ⤵ Here on a group or ＋ between groups (a new group); or hold a photo and drag it. ' +
-      "Dated photos (📅) bound the groups around them; ⚠ = a date out of order. Only the order is kept: no date is written.</p>" +
+      '<p class="muted small">Experimental. Oldest at the top; each group starts with its dates (📅) or the range the dated photos around it leave. ' +
+      "⤵ Here or ＋ puts the photo in the tray below, or the photos you tap above (to move them). Hold and drag works too. Only the order is kept.</p>" +
       '<div class="or-list">' + list + "</div>" +
-      '<div class="or-tray"><div class="or-bar"><b>Unsorted ' + unsorted.length + '</b><span id="or-selinfo" class="muted small"></span>' +
-      '<button id="or-open">Open</button><button id="or-out">Unsort</button><button id="or-clear">Clear</button></div>' +
-      '<div class="or-ts">' + (unsorted.length ? unsorted.map((r) => tile(r, null)).join("") : '<p class="muted small">' +
+      '<div class="or-tray' + (this.trayOff ? " off" : "") + '"><div class="or-bar"><b id="or-what"></b>' +
+      '<button id="or-prev" aria-label="Previous unsorted"' + (ci > 0 ? "" : " disabled") + ">‹</button>" +
+      '<button id="or-next" aria-label="Next unsorted"' + (ci < unsorted.length - 1 ? "" : " disabled") + ">›</button>" +
+      '<button id="or-out">Unsort</button><button id="or-clear">Clear</button>' +
+      '<button id="or-fold" aria-label="Hide or show the tray">' + (this.trayOff ? "▴" : "▾") + "</button></div>" +
+      '<div class="or-cur">' + (cur ? photo(cur, null, "or-tray-p") : '<p class="muted small">' +
         (bag.length ? "Every photo in the bag is on this timeline." : "The bag is empty: fill it from Search, then come back.") + "</p>") + "</div></div>";
-    $$(".or-t", box).forEach((t) => Thumbs.want($("img", t), Index.byHash.get(t.dataset.h)));
+    $$(".or-t", box).forEach((t) => Thumbs.want($("img", t), Index.byHash.get(t.dataset.h), "w640h480"));
     this.wire(box);
     this.selInfo();
   },
 
   selRows() { return Array.from(this.sel, (h) => Index.byHash.get(h)).filter(Boolean); },
+  // What ⤵ Here and ＋ move: the photos picked on the timeline, else the tray's photo.
+  subject() {
+    if (this.sel.size) return this.selRows();
+    const r = this.cur && Index.byHash.get(this.cur);
+    return r ? [r] : [];
+  },
   selInfo() {
-    const box = $("#order-body");
-    const n = this.sel.size;
-    box.classList.toggle("picking", n > 0);
-    $("#or-selinfo").textContent = n ? n + " picked" : "";
-    $("#or-open").disabled = !n;
-    $("#or-out").disabled = !this.selRows().some((r) => { const q = this.seq(r); return q && q.line === this.line; });
-    $("#or-clear").disabled = !n;
+    const n = this.sel.size, u = this.unsorted.length;
+    $("#or-what").textContent = n ? n + " picked above" : u ? "Unsorted " + (this.curAt + 1) + " of " + u : "Unsorted: none";
+    $("#or-out").hidden = !n;
+    $("#or-clear").hidden = !n;
+    $("#order-body").classList.toggle("picking", n > 0);
   },
 
   // Writes [row, fields] seq labels at once; Undo puts back what each photo had.
   write(list, what) {
     if (!list.length) return;
     this.undo = { what, list: list.map(([r]) => [r, this.seq(r)]) };
+    const top = $("main").scrollTop;
     Labels.addEach(list.map(([r, f]) => [r, "seq", f]));
     lsSet("photos_or_line", this.line);
     this.sel.clear();
     this.render();
+    $("main").scrollTop = top;
   },
   undoIt() {
     if (!this.undo) return;
@@ -4709,6 +4731,12 @@ const Order = {
   out(rows) {
     this.write(rows.filter((r) => { const q = this.seq(r); return q && q.line === this.line; }).map((r) => [r, { line: "" }]), "unsorted");
   },
+  // The photos in the order shown (timeline, then unsorted), from this one.
+  openAt(h) {
+    const rows = this.gs.flatMap((g) => g.rows).concat(this.unsorted);
+    const i = rows.findIndex((r) => r.h === h);
+    if (i >= 0) UI.open(i, rows);
+  },
 
   wire(box) {
     $("#or-back").onclick = () => UI.show("label");
@@ -4718,6 +4746,8 @@ const Order = {
       t.onclick = () => {
         if (this.dragged) { this.dragged = false; return; }
         const h = t.dataset.h;
+        // The tray's photo opens big; a photo on the timeline is picked (to move it).
+        if (t.classList.contains("or-tray-p")) return this.openAt(h);
         this.sel.has(h) ? this.sel.delete(h) : this.sel.add(h);
         t.classList.toggle("sel", this.sel.has(h));
         this.selInfo();
@@ -4731,18 +4761,16 @@ const Order = {
         this.press = p;
       };
     });
-    $$("[data-here]", box).forEach((b) => (b.onclick = () => this.sel.size && this.into(this.selRows(), +b.dataset.here)));
-    $$("[data-zone]", box).forEach((b) => (b.onclick = () => this.sel.size && this.newGroup(this.selRows(), +b.dataset.zone)));
+    $$("[data-here]", box).forEach((b) => (b.onclick = () => this.into(this.subject(), +b.dataset.here)));
+    $$("[data-zone]", box).forEach((b) => (b.onclick = () => this.newGroup(this.subject(), +b.dataset.zone)));
     $$("[data-up]", box).forEach((b) => (b.onclick = () => this.swap(+b.dataset.up, +b.dataset.up - 1)));
     $$("[data-down]", box).forEach((b) => (b.onclick = () => this.swap(+b.dataset.down, +b.dataset.down + 1)));
+    const step = (d) => { this.curAt += d; this.cur = (this.unsorted[this.curAt] || {}).h; const top = $("main").scrollTop; this.render(); $("main").scrollTop = top; };
+    $("#or-prev").onclick = () => step(-1);
+    $("#or-next").onclick = () => step(1);
+    $("#or-fold").onclick = () => { this.trayOff = !this.trayOff; const top = $("main").scrollTop; this.render(); $("main").scrollTop = top; };
     $("#or-clear").onclick = () => { this.sel.clear(); $$(".or-t.sel", box).forEach((t) => t.classList.remove("sel")); this.selInfo(); };
     $("#or-out").onclick = () => this.out(this.selRows());
-    // The photos in the order shown (timeline, then unsorted), from the first picked.
-    $("#or-open").onclick = () => {
-      const rows = this.gs.flatMap((g) => g.rows).concat(this.unsorted);
-      const i = rows.findIndex((r) => this.sel.has(r.h));
-      if (i >= 0) UI.open(i, rows);
-    };
   },
 
   // Hold a photo (no moving) to drag it, with the others picked if it is one of them.
