@@ -1,0 +1,8 @@
+{% comment %}A photo band between stages of the CV, with the banner's parallax:
+  {% include cv-band.html img="band_2016.jpg" alt="..." pos="center 60%" title="Senior Research Scientist" %}
+  img is in /images; pos (optional) is the part of the photo to keep in view;
+  title (optional) is written over the photo, place (optional) under it.{% endcomment %}
+<div class="cv-band" role="img" aria-label="{{ include.alt }}">
+  <div class="cv-band-bg" style="background-image: url('{{ site.baseurl }}/images/{{ include.img }}'); background-position: {{ include.pos | default: 'center' }};"></div>
+  {% if include.title %}<div class="cv-band-title"><span class="cv-band-name">{{ include.title }}</span>{% if include.place %}<span class="cv-band-place">{{ include.place }}</span>{% endif %}</div>{% endif %}
+</div>

@@ -251,6 +251,72 @@
           }
         }
       }
+
+      /* Photo bands between stages of the CV (_includes/cv-band.html): the
+         same effect as the banner, the photo slower than the page. The photo
+         is 140% of the band, so it can travel 20% of the band each way */
+      .cv-band {
+        position: relative;
+        /* clip, not hidden: hidden would make the band a scroll container
+           and view() would then follow the band, not the page */
+        overflow: hidden;
+        overflow: clip;
+        height: 220px;
+        margin: 2.5rem 0 1.5rem;
+        border-radius: 12px;
+      }
+      @media (min-width: 768px) {
+        .cv-band { height: 300px; }
+      }
+      .cv-band-bg {
+        position: absolute;
+        top: -20%;
+        left: 0;
+        width: 100%;
+        height: 140%;
+        background-size: cover;
+        background-repeat: no-repeat;
+      }
+      /* The stage's name over the photo, white like the banner's text, on a
+         soft dark fade so it reads on light photos */
+      .cv-band-title {
+        position: absolute;
+        inset: 0;
+        z-index: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 0 1rem;
+        text-align: center;
+        color: #fff;
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6), 0 0 12px rgba(0, 0, 0, 0.35);
+        background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.35), rgba(0, 0, 0, 0.1) 70%);
+      }
+      /* The banner's type: the title as its name (bold), the place as its
+         tagline (600), at the same sizes for each screen width */
+      .cv-band-name { font-size: 2.6rem; font-weight: 700; line-height: 1.2; }
+      .cv-band-place { font-size: 1.125rem; font-weight: 600; margin-top: 0.25rem; }
+      @media screen and (min-width: 42em) and (max-width: 64em) {
+        .cv-band-name { font-size: 1.8rem; }
+        .cv-band-place { font-size: 1.035rem; }
+      }
+      @media screen and (max-width: 42em) {
+        .cv-band-name { font-size: 1.4rem; }
+        .cv-band-place { font-size: 0.9rem; }
+      }
+      @keyframes band-parallax {
+        from { transform: translateY(-14%); }
+        to { transform: translateY(14%); }
+      }
+      @supports (animation-timeline: view()) {
+        @media (prefers-reduced-motion: no-preference) {
+          .cv-band-bg {
+            animation: band-parallax linear both;
+            animation-timeline: view();
+          }
+        }
+      }
       
     </style>
   </head>
@@ -295,10 +361,23 @@
           var y = Math.min(window.scrollY, 400) * 0.5;
           bg.style.transform = 'translateY(' + y + 'px)';
         }
+        /* The CV photo bands: -14% of the photo when the band enters at the
+           bottom of the window, +14% when it leaves at the top */
+        var bands = document.querySelectorAll('.cv-band');
+        function placeBands() {
+          var vh = window.innerHeight;
+          for (var i = 0; i < bands.length; i++) {
+            var r = bands[i].getBoundingClientRect();
+            var t = (vh - r.top) / (vh + r.height);
+            t = Math.max(0, Math.min(1, t));
+            bands[i].firstElementChild.style.transform = 'translateY(' + (-14 + 28 * t) + '%)';
+          }
+        }
         window.addEventListener('scroll', function () {
-          if (!queued) { queued = true; requestAnimationFrame(place); }
+          if (!queued) { queued = true; requestAnimationFrame(function () { place(); placeBands(); }); }
         }, { passive: true });
         place();
+        placeBands();
       })();
     </script>
   </body>

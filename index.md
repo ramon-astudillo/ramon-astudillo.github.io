@@ -68,6 +68,8 @@ I am currently **Principal Research Scientist**, **sub-theme lead for Generative
 
 - After 9 great years as Research Associate at the [Spoken Language Systems lab at INESC-ID](https://www.l2f.inesc-id.pt/w/Welcome_to_the_Spoken_Language_Systems_Lab) in Lisbon, I am (reluctantly!) __leaving INESC-ID__ to move to my next step. I leave great friends from which I have learned a lot, an amazing infrastructure and fun memories.
 
+{% include cv-band.html img="band_2016.jpg" alt="An office, January 2016" pos="center 65%" title="Senior Research Scientist" place="Unbabel (YC 2014)" %}
+
 ### 2018
 
 - __Talked__ at some company in Berlin about the current state of Quality Estimation for Machine Translation (some details about our WMT 2018 work) \[[slides](https://www.dropbox.com/s/js44ga3ulwbdsie/nqe.pdf?dl=0)\]
