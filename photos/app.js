@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "121";
+const APP_JS_VERSION = "122";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -3626,9 +3626,12 @@ const UI = {
     Search.restore(f);
   },
 
-  // Today: every photo of this day from every earlier year, one per draw, none
-  // twice until all were shown, then round again. Random order off: oldest
-  // first; on: a shuffled order fixed for the day (a new shuffle each round).
+  // Today: the photos of this day from every earlier year, one per draw, the years
+  // taking turns (v122): each draw is the next year, and within a year the next of
+  // its photos, so every year comes up as often however many photos it has. A
+  // year with few photos starts them again while bigger years go on; a round ends
+  // when every photo was shown. Random order off: years oldest first, photos by
+  // time; on: years and photos shuffled, fixed for the day (a new shuffle each round).
   // Each mode keeps its own place. A draw is opening the app or tapping Today
   // (advance true or undefined); advance=false re-draws the photo shown (after
   // a photo is marked to delete) if it is still there. Below it, one photo
@@ -3644,29 +3647,38 @@ const UI = {
     const rnd = lsGet("todayRandom") === "1";
     const all = [];
     byYear.forEach((rows) => rows.forEach((x) => all.push(x)));
-    const key = rnd ? "todayCursor" : "todayCursorSeq";
+    const key = rnd ? "todayYears" : "todayYearsSeq";
     let cur = {};
     try { cur = JSON.parse(lsGet(key) || "{}"); } catch (e) { cur = {}; }
-    if (cur.t !== t) cur = { t, e: 0, i: 0, p: null };
-    const listOf = (e) => rnd
-      ? all.slice().sort((x, z) => hashString(t + "#" + e + x.p) - hashString(t + "#" + e + z.p))
-      : all.slice().sort((x, z) => (dateOf(x) + x.p < dateOf(z) + z.p ? -1 : 1));
-    let list = listOf(cur.e);
-    // Placed by the photo last shown, so a photo dropping out does not skip one.
-    const at = cur.p ? list.findIndex((x) => x.p === cur.p) : -1;
-    let i;
-    if (advance === false && at >= 0) {
-      i = at;
-    } else {
-      i = cur.p === null ? 0 : at >= 0 ? at + 1 : Math.min(cur.i, list.length);
-      if (i >= list.length) { cur.e += 1; i = 0; list = listOf(cur.e); }
+    if (cur.t !== t) cur = { t, e: 0, i: -1, p: null };
+    // Draw n is year n % Y, and that year's photo number floor(n / Y) (from the start
+    // again once its photos run out); a round is Y times the biggest year's count.
+    // The varying part first: FNV mixes a change at the end of a string poorly ("2020".."2026" kept their order).
+    const shuffle = (rows, salt) => rows.slice().sort((x, z) => hashString(x + "#" + salt) - hashString(z + "#" + salt));
+    const roundOf = (e) => {
+      const ys = rnd ? shuffle(Array.from(byYear.keys()), t + "#" + e + "y") : Array.from(byYear.keys()).sort();
+      const per = ys.map((y) => {
+        const rows = byYear.get(y);
+        return rnd ? rows.slice().sort((x, z) => hashString(x.p + "#" + t + "#" + e) - hashString(z.p + "#" + t + "#" + e))
+          : rows.slice().sort((x, z) => (dateOf(x) + x.p < dateOf(z) + z.p ? -1 : 1));
+      });
+      return { ys, per, n: ys.length * Math.max.apply(null, per.map((rows) => rows.length)) };
+    };
+    let round = roundOf(cur.e);
+    const at = (n) => { const k = n % round.ys.length, rows = round.per[k]; return rows[Math.floor(n / round.ys.length) % rows.length]; };
+    let i = cur.i;
+    // advance=false: the same draw again, if its photo is still the one there.
+    if (!(advance === false && i >= 0 && i < round.n && at(i).p === cur.p)) {
+      i += 1;
+      if (i >= round.n) { cur.e += 1; i = 0; round = roundOf(cur.e); }
     }
-    const r = list[i];
+    const r = at(i);
     cur.i = i;
     cur.p = r.p;
     lsSet(key, JSON.stringify(cur));
-    const pos = "photo " + (i + 1) + " of " + list.length + (rnd ? " in random order" : " (oldest first)") +
-      (list.length > 1 ? ", tap ↻ for the next" : "");
+    const yRows = round.per[i % round.ys.length];
+    const pos = "showing photo " + (Math.floor(i / round.ys.length) % yRows.length + 1) + " · year " + (i % round.ys.length + 1) + " of " + round.ys.length +
+      (rnd ? " in random order" : " (oldest first)") + (round.ys.length > 1 ? ", tap ↻ for the next year" : all.length > 1 ? ", tap ↻ for the next" : "");
     const year = dateOf(r).slice(0, 4);
     this.dayPick.set(year, r);
     // Each other year shows the photo it last showed today, unless that one is gone.
