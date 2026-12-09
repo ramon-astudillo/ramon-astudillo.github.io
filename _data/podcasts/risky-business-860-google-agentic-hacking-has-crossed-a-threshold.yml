@@ -5,7 +5,7 @@ media_url: https://dts.podtrac.com/redirect.mp3/media3.risky.biz/RB860.mp3
 clips:
 - t: 1664
   start: 1664.0
-  end: 1673.4
+  end: 1713.4
   time: '27:44'
   title: 'Risky Business #860 -- Google: Agentic hacking has “crossed a threshold”'
   note: ''
@@ -15,7 +15,7 @@ clips:
   quote: There's real lawsuits coming [about the HF hack]. And this seems like the first one where it's
     coming from the California Attorney General, where I'm looking at it and I'm thinking that one that
     one could actually sting a little
-  author: ''
+  author: Patrick Grey
   after: depending on which way it goes. I mean, maybe there's going to be a settlement and some undertaking
     undertakings given, but I feel like we're sort of at an inflection point now.
 - t: 1735
