@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "126";
+const APP_JS_VERSION = "127";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -280,6 +280,7 @@ Events.span = function (rows, dOf, keep) {
   let lo = "", hi = "";
   for (const r of rows) {
     if ((Labels.get(r.h) || EMPTY_LABELS).baddate && !(keep && keep(r))) continue;
+    if (dateBound(Labels.get(r.h))) continue; // "after 2006" says nothing about the day
     const d = (dOf || dateOf)(r);
     if (!d || d.length < 10) continue;
     const a = d.length === 10 ? d + " 00:00" : d.slice(0, 16), b = d.length === 10 ? d + " 23:59" : d.slice(0, 16);
@@ -482,7 +483,7 @@ const Clip = {
 const NO_ALBUM = "(no album)";
 
 // The labels of a photo nobody has labelled.
-const EMPTY_LABELS = Object.freeze({ rot: 0, fav: false, del: false, baddate: false, dateTo: "", approx: false, tags: new Set(), albums: new Set(), event: "", people: new Set(), spots: new Map(), faces: new Map(), unknown: new Set(), date: "", place: null, move: "", dup: "", seq: null });
+const EMPTY_LABELS = Object.freeze({ rot: 0, fav: false, del: false, baddate: false, dateTo: "", approx: false, rel: "", tags: new Set(), albums: new Set(), event: "", people: new Set(), spots: new Map(), faces: new Map(), unknown: new Set(), date: "", place: null, move: "", dup: "", seq: null });
 
 // The bag: photos picked for one batch change, kept on this phone only.
 // Bag buttons for a flag: [text to set, text to clear, word for the toast].
@@ -721,7 +722,7 @@ const Labels = {
     }
     let s = this.state.get(e.h);
     if (!s) {
-      s = { rot: 0, fav: false, del: false, baddate: false, dateTo: "", approx: false, tags: new Set(), albums: new Set(), event: "", people: new Set(), spots: new Map(), faces: new Map(), unknown: new Set(), date: "", place: null, move: "", dup: "", seq: null, last: null };
+      s = { rot: 0, fav: false, del: false, baddate: false, dateTo: "", approx: false, rel: "", tags: new Set(), albums: new Set(), event: "", people: new Set(), spots: new Map(), faces: new Map(), unknown: new Set(), date: "", place: null, move: "", dup: "", seq: null, last: null };
       this.state.set(e.h, s);
     }
     if (e.op === "fav") s.fav = !!e.on;
@@ -750,13 +751,17 @@ const Labels = {
       else if (e.on && e.name) s.faces.set(e.n, e.name);
     }
     // A date given by a person: as much as they know. d is YYYY, YYYY-MM, YYYY-MM-DD (or with a
-    // time); "to" ends a range ("between d and to"); approx: "about". Each date event replaces the last.
+    // time); "to" ends a range ("between d and to"); approx: "about"; rel "after" / "before":
+    // only a bound, later than all of d or earlier than all of it (D43). Each date event replaces the last.
     else if (e.op === "date") {
       s.date = e.d || "";
-      s.dateTo = (e.d && e.to) || "";
+      s.rel = (e.d && (e.rel === "after" || e.rel === "before") && e.rel) || "";
+      s.dateTo = (e.d && !s.rel && e.to) || "";
       s.approx = !!(e.d && e.approx);
     }
-    else if (e.op === "place") s.place = e.place ? { place: e.place, lat: e.lat, lon: e.lon } : null;
+    // A place in parts, each optional (D43): country, city, addr (address or a named spot),
+    // lat/lon. Older events have only the text "A > B > C".
+    else if (e.op === "place") s.place = placeOf(e);
     else if (e.op === "move") s.move = e.to || "";
     // "This is a copy of the photo `of`" (set when a duplicate group is approved).
     else if (e.op === "dup") s.dup = e.on ? e.of : "";
@@ -820,9 +825,15 @@ const Labels = {
     for (const s of this.state.values()) {
       if (!s.place) continue;
       // "A > B > C" offers "A" and "A > B" too.
-      const parts = s.place.place.split(">").map((x) => x.trim());
+      const parts = [s.place.country, s.place.city, s.place.addr].filter(Boolean);
       for (let i = 1; i <= parts.length; i++) n.add(parts.slice(0, i).join(" > "));
     }
+    return Array.from(n).sort();
+  },
+  // Every country, city or address given so far (for the place form's suggestions).
+  placeParts(k) {
+    const n = new Set();
+    for (const s of this.state.values()) if (s.place && s.place[k]) n.add(s.place[k]);
     return Array.from(n).sort();
   },
 };
@@ -847,7 +858,7 @@ function dateWhy(r, s) {
   if (s && s.date) out.push("Set by hand to " + dateText(s) + ": it overrides everything below.");
   if (r.up) {
     out.push("Added by hand, waiting to be filed: tonight it goes into the library under " +
-      (s && s.date && /^\d{4}-\d\d/.test(s.date) && !s.dateTo ? s.date.slice(0, 7).replace("-", "/") + " (its date set by hand)" :
+      (s && s.date && /^\d{4}-\d\d/.test(s.date) && !s.dateTo && !s.rel ? s.date.slice(0, 7).replace("-", "/") + " (its date set by hand)" :
         "its camera or file-name date, else in unknown_date") + ".");
     return out;
   }
@@ -876,11 +887,110 @@ function dateWhy(r, s) {
   return out;
 }
 
-// A hand date as people read it: "about 2006-06", "2006 – 2007".
+// A hand date as people read it: "about 2006-06", "2006 – 2007", "after 2006".
 function dateText(s) {
   if (!s || !s.date) return "";
-  return (s.approx ? "about " : "") + s.date + (s.dateTo ? " – " + s.dateTo : "");
+  return (s.approx ? "about " : "") + (s.rel ? s.rel + " " : "") + s.date + (s.dateTo ? " – " + s.dateTo : "");
 }
+// A hand date that is only a bound ("after 2006", "before 2006-05"): no day, month or year of its own (D43).
+function dateBound(s) {
+  return !!(s && s.date && s.rel);
+}
+// The date event that puts back what s has now (for Undo).
+function dateFields(s) {
+  return s && s.date ? Object.assign({ d: s.date }, s.dateTo ? { to: s.dateTo } : {}, s.rel ? { rel: s.rel } : {}, s.approx ? { approx: true } : {}) : { d: "" };
+}
+function dayShift(d, n) {
+  const t = new Date(d + "T12:00:00Z");
+  t.setUTCDate(t.getUTCDate() + n);
+  return t.toISOString().slice(0, 10);
+}
+
+// A place as one line, "Country > City > Address", with what is known (else its coordinates).
+function placeText(p) {
+  if (!p) return "";
+  return [p.country, p.city, p.addr].filter(Boolean).join(" > ") || (p.lat != null ? p.lat + ", " + p.lon : "");
+}
+// A place from a place event: its parts, or older events' text "A > B > C" (or "A, B"); null if empty.
+// .place is the one-line text (what search, Stats and the map group by).
+function placeOf(e) {
+  let country = e.country || "", city = e.city || "", addr = e.addr || "";
+  // (a place of coordinates only has them as its text: that is no name)
+  if (!country && !city && !addr && e.place && !(e.lat != null && e.place === e.lat + ", " + e.lon)) {
+    const parts = e.place.split(e.place.includes(">") ? ">" : ",").map((x) => x.trim()).filter(Boolean);
+    if (parts.length === 1) addr = parts[0];
+    else [country, city, addr] = [parts[0], parts[1], parts.slice(2).join(" > ")];
+  }
+  const p = { country, city, addr, lat: e.lat != null && e.lat !== "" ? +e.lat : null, lon: e.lon != null && e.lon !== "" ? +e.lon : null };
+  if (p.lat == null) p.lon = null;
+  if (!country && !city && !addr && p.lat == null) return null;
+  p.place = placeText(p);
+  return p;
+}
+// The place event's fields for a place (the one-line text too, for older readers); clears with null.
+function placeFields(p) {
+  if (!p) return { place: "" };
+  const o = { place: placeText(p) };
+  ["country", "city", "addr"].forEach((k) => { if (p[k]) o[k] = p[k]; });
+  if (p.lat != null) { o.lat = p.lat; o.lon = p.lon; }
+  return o;
+}
+const DATE_OK = /^(18|19|20)\d\d(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?)?$/;
+
+// The typed date form (Details, the bag): on / between / after / before, and about.
+const DateInput = {
+  html(cur) {
+    const k = cur.rel || (cur.to ? "range" : "");
+    return '<div class="row"><select name="rel">' +
+      [["", "On / in"], ["range", "Between"], ["after", "After (later than)"], ["before", "Before (earlier than)"]]
+        .map(([v, t]) => '<option value="' + v + '"' + (v === k ? " selected" : "") + ">" + t + "</option>").join("") + "</select>" +
+      '<input name="v" placeholder="YYYY, YYYY-MM or YYYY-MM-DD" inputmode="numeric" value="' + esc(cur.d || "") + '"></div>' +
+      '<label class="small di-to"' + (k === "range" ? "" : " hidden") + '>and <input name="to" placeholder="YYYY, YYYY-MM or YYYY-MM-DD" inputmode="numeric" value="' + esc(cur.to || "") + '"></label>' +
+      '<label class="small"><input type="checkbox" name="approx" style="width:auto"' + (cur.approx ? " checked" : "") + "> About (not sure)</label>" +
+      '<p class="muted small">Give only what you know (a year is fine). After / Before: later or earlier than all of it. Shown instead of the photo\'s own date; the photo is not changed.</p>';
+  },
+  wire(f) {
+    f.rel.onchange = () => ($(".di-to", f).hidden = f.rel.value !== "range");
+  },
+  // The date event's fields, or what is wrong.
+  read(f) {
+    const v = f.v.value.trim(), k = f.rel.value, to = f.to.value.trim();
+    if (!DATE_OK.test(v)) return "Use YYYY, YYYY-MM or YYYY-MM-DD";
+    const o = { d: v };
+    if (k === "range") {
+      if (!DATE_OK.test(to)) return "Between needs a second date (YYYY, YYYY-MM or YYYY-MM-DD)";
+      if (to < v.slice(0, to.length)) return "The second date comes before the first";
+      o.to = to;
+    } else if (k) o.rel = k;
+    if (f.approx.checked) o.approx = true;
+    return o;
+  },
+};
+
+// The place form (Details, the bag): every part optional.
+const PlaceInput = {
+  html(p) {
+    p = p || {};
+    return '<input name="country" list="dl-countries" placeholder="Country" autocomplete="off" value="' + esc(p.country || "") + '">' +
+      '<input name="city" list="dl-cities" placeholder="City or town" autocomplete="off" value="' + esc(p.city || "") + '">' +
+      '<input name="addr" list="dl-addrs" placeholder="Address or place (a street, a beach, a house)" autocomplete="off" value="' + esc(p.addr || "") + '">' +
+      '<input name="coords" placeholder="Coordinates: 38.71, -9.13" value="' + esc(p.lat != null ? p.lat + ", " + p.lon : "") + '">' +
+      '<p class="muted small">Fill in only what you know: a country alone is fine. Coordinates put it on the map.</p>';
+  },
+  // A place, null when every box is empty, or what is wrong.
+  read(f) {
+    const o = { country: f.country.value.trim(), city: f.city.value.trim(), addr: f.addr.value.trim(), lat: null, lon: null };
+    const c = f.coords.value.trim();
+    if (c) {
+      const m = c.match(/^\s*(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)\s*$/);
+      if (!m) return "Coordinates as: latitude, longitude";
+      o.lat = parseFloat(m[1]);
+      o.lon = parseFloat(m[2]);
+      if (Math.abs(o.lat) > 90 || Math.abs(o.lon) > 180) return "Latitude is −90 to 90, longitude −180 to 180";
+    }
+    return o.country || o.city || o.addr || o.lat != null ? o : null;
+  },
+};
 
 // The date a photo is shown under: a person's date beats the index's (for a range, its start).
 function dateOf(row) {
@@ -1182,7 +1292,7 @@ const Search = {
     return Index.rows.filter((r) => {
       const s = Labels.get(r.h);
       const d = dateOf(r);
-      if (f.md && (d || "").slice(5, 10) !== f.md) return false;
+      if (f.md && (dateBound(s) || (d || "").slice(5, 10) !== f.md)) return false;
       if (f.event && !(s && s.event === f.event)) return false;
       if (f.fg) {
         const v = fsize.get(r.h) || 0;
@@ -1192,8 +1302,11 @@ const Search = {
         if (d) return false;
       } else if (from || to) {
         if (!d) return false;
-        const first = (d.slice(0, 10) + "-01-01").slice(0, 10);
-        const last = lastDay(((s && s.date && s.dateTo) || d).slice(0, 10)); // a hand range ends at "to"
+        // A bound (D43) reaches without end on its side: only a search open on that side holds it.
+        const b = dateBound(s) ? s.rel : "", start = (d.slice(0, 10) + "-01-01").slice(0, 10);
+        const first = b === "after" ? dayShift(lastDay(d.slice(0, 10)), 1) : b === "before" ? "0000-01-01" : start;
+        const last = b === "after" ? "9999-12-31" : b === "before" ? dayShift(start, -1)
+          : lastDay(((s && s.date && s.dateTo) || d).slice(0, 10)); // a hand range ends at "to"
         if (from && first < from) return false;
         if (to && last > to) return false;
       }
@@ -1752,6 +1865,7 @@ const Stats = {
     const d = dateOf(r);
     if (!d || d.length < 10) return "";
     if (s && s.date && s.dateTo && s.dateTo.slice(0, 10) !== d.slice(0, 10)) return "";
+    if (dateBound(s)) return "";
     return d.slice(0, 10);
   },
   build() {
@@ -2839,22 +2953,18 @@ const UI = {
   },
   // A date or a place set on (or cleared from) every photo in the bag. The photos
   // had their own, so Undo puts back what each one had. A date also answers 🕓?
-  // (Undo flags it again). Checked first: one date for photos from different days
-  // (their days are lost) (events may overlap in time, D31).
+  // (Undo flags it again). Checked first: one day for photos from different days
+  // (their days are lost). Dates may be bounds and places partial (D43).
   batchSet(kind) {
     const rows = Bag.rows();
     const sheet = $("#sheet");
     const days = Array.from(new Set(rows.map((r) => (dateOf(r) || "").slice(0, 10)).filter(Boolean))).sort();
-    const places = new Set(rows.map((r) => ((Labels.get(r.h) || EMPTY_LABELS).place || {}).place || ""));
-    const one = (arr) => (arr.length === 1 ? arr[0] : "");
+    const places = new Set(rows.map((r) => JSON.stringify(placeFields((Labels.get(r.h) || EMPTY_LABELS).place))));
     const html = kind === "date"
-      ? '<input name="v" placeholder="YYYY, YYYY-MM or YYYY-MM-DD" inputmode="numeric" value="' + esc(one(days)) + '">' +
-        '<label class="small">Until, optional (a range) <input name="to" placeholder="YYYY, YYYY-MM or YYYY-MM-DD" inputmode="numeric"></label>' +
-        '<label class="small"><input type="checkbox" name="approx" style="width:auto"> About (not sure)</label>' +
-        '<p class="muted small">' + (days.length > 1 ? "Now from " + days[0] + " to " + days[days.length - 1] + ". " : "") +
-        "Shown instead of each photo's own date; the photos are not changed. Give only what you know (a year is fine).</p>"
-      : '<input name="v" list="dl-places" placeholder="Country > City > Place, or any text" autocomplete="off" value="' + esc(places.size === 1 ? Array.from(places)[0] : "") + '">' +
-        '<input name="coords" placeholder="Coordinates, optional: 38.71, -9.13">';
+      ? DateInput.html({ d: days.length === 1 ? days[0] : "" }) +
+        (days.length > 1 ? '<p class="muted small">Now from ' + days[0] + " to " + days[days.length - 1] + ".</p>" : "")
+      : PlaceInput.html(places.size === 1 ? (Labels.get(rows[0].h) || EMPTY_LABELS).place : null) +
+        (places.size > 1 ? '<p class="muted small">The photos have different places now; all get this one.</p>' : "");
     sheet.innerHTML = "<form><h3>" + esc((kind === "date" ? "Date of all " : "Place of all ") + rows.length + " photos") + "</h3>" + html +
       '<p class="muted small">“Undo” in the bag puts back what each photo had.</p>' +
       '<div class="row"><button type="submit" class="primary">Set</button><button type="button" data-clear>Clear on all</button>' +
@@ -2862,11 +2972,11 @@ const UI = {
     this.datalists();
     sheet.hidden = false;
     const f = $("form", sheet);
+    if (kind === "date") DateInput.wire(f);
     $("input", f).focus();
     $("[data-cancel]", f).onclick = () => (sheet.hidden = true);
-    const ok = /^(19|20)\d\d(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?)?$/;
     const warn = (text, button) => {
-      ($(".warn", f) || $(".row", f).insertAdjacentElement("beforebegin", document.createElement("p"))).className = "warn";
+      ($(".warn", f) || $(".row:last-child", f).insertAdjacentElement("beforebegin", document.createElement("p"))).className = "warn";
       $(".warn", f).textContent = text;
       $("button[type=submit]", f).textContent = button;
     };
@@ -2876,14 +2986,14 @@ const UI = {
         const s = Labels.get(r.h) || EMPTY_LABELS;
         if (kind === "date") {
           list.push([r, "date", fields]);
-          back.push([r, "date", s.date ? Object.assign({ d: s.date }, s.dateTo ? { to: s.dateTo } : {}, s.approx ? { approx: true } : {}) : { d: "" }]);
+          back.push([r, "date", dateFields(s)]);
           if (fields.d && s.baddate) {
             list.push([r, "baddate", { on: false }]);
             back.push([r, "baddate", { on: true }]);
           }
         } else {
           list.push([r, "place", fields]);
-          back.push([r, "place", s.place ? Object.assign({ place: s.place.place }, s.place.lat != null ? { lat: s.place.lat, lon: s.place.lon } : {}) : { place: "" }]);
+          back.push([r, "place", placeFields(s.place)]);
         }
       }
       Labels.addEach(list);
@@ -2897,36 +3007,22 @@ const UI = {
     $("[data-clear]", f).onclick = () => apply(kind === "date" ? { d: "" } : { place: "" }, kind === "date" ? "cleared the date" : "cleared the place");
     f.onsubmit = (ev) => {
       ev.preventDefault();
-      const v = f.v.value.trim();
-      if (!v) return;
       if (kind === "place") {
-        let lat, lon;
-        const c = f.coords.value.trim();
-        if (c) {
-          const m = c.match(/^\s*(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)\s*$/);
-          if (!m) return this.toast("Coordinates as: latitude, longitude");
-          lat = parseFloat(m[1]);
-          lon = parseFloat(m[2]);
-        }
-        const place = v.split(">").map((x) => x.trim()).filter(Boolean).join(" > ");
-        return apply(lat == null ? { place } : { place, lat, lon }, "set the place “" + place + "”");
+        const pl = PlaceInput.read(f);
+        if (typeof pl === "string") return this.toast(pl);
+        if (!pl) return this.toast("Fill in at least one box (or Clear on all)");
+        return apply(placeFields(pl), "set the place “" + placeText(pl) + "”");
       }
-      const to = f.to.value.trim();
-      if (!ok.test(v) || (to && !ok.test(to))) return this.toast("Use YYYY, YYYY-MM or YYYY-MM-DD");
-      if (to && to < v) return this.toast("“Until” comes before the date");
-      const fields = Object.assign({ d: v }, to ? { to } : {}, f.approx.checked ? { approx: true } : {});
+      const fields = DateInput.read(f);
+      if (typeof fields === "string") return this.toast(fields);
       const key = JSON.stringify(fields);
-      if (f.dataset.force !== key) {
-        const notes = [];
-        // A day (or finer) given to photos from several days: each loses its own.
-        const full = days.filter((d) => d.length === 10);
-        if (full.length > 1 && v.length >= 10) notes.push("These photos are from " + full.length + " different days (" + full[0] + " to " + full[full.length - 1] + "); all will show " + v + ".");
-        if (notes.length) {
-          f.dataset.force = key;
-          return warn(notes.join(" "), "Set anyway");
-        }
+      // A day (or finer) given to photos from several days: each loses its own.
+      const full = days.filter((d) => d.length === 10);
+      if (f.dataset.force !== key && !fields.rel && full.length > 1 && fields.d.length >= 10) {
+        f.dataset.force = key;
+        return warn("These photos are from " + full.length + " different days (" + full[0] + " to " + full[full.length - 1] + "); all will show " + fields.d + ".", "Set anyway");
       }
-      apply(fields, "set the date " + v + (to ? " – " + to : "") + (fields.approx ? " (about)" : ""));
+      apply(fields, "set the date " + dateText({ date: fields.d, dateTo: fields.to, rel: fields.rel, approx: fields.approx }));
     };
   },
   // ♥ or 🕓? on every photo in the bag (off when all have it). No question
@@ -3220,7 +3316,7 @@ const UI = {
       '<div class="when">' + esc(dateText(s) || d || "Date unknown") + ' <span class="muted">(' + esc(src) + ")</span></div>" +
       '<div class="muted path">' + esc(r.p) + "</div>" +
       '<div class="muted">' + esc([r.dev, r.k === "video" ? "video" : "", Math.round(r.s / 1024) + " KB"].filter(Boolean).join(" · ")) + "</div>" +
-      (s.place ? '<div>📍 ' + esc(s.place.place) + (s.place.lat != null ? ' <span class="muted">(' + s.place.lat + ", " + s.place.lon + ")</span>" : "") + "</div>" : "") +
+      (s.place ? '<div>📍 ' + esc(s.place.place) + (s.place.lat != null && s.place.place !== s.place.lat + ", " + s.place.lon ? ' <span class="muted">(' + s.place.lat + ", " + s.place.lon + ")</span>" : "") + "</div>" : "") +
       (s.del ? '<div>🗑 <span class="muted">marked to delete (a request only)</span></div>' : "") +
       (s.baddate ? '<div>🕓? <span class="muted">date looks wrong (set the right one under Details)</span></div>' : "") +
       '<div class="chips">' + People.namesIn(r.h).map((n) => '<span class="chip person" title="Face found">👤 ' + esc(n) + "</span>").join("") +
@@ -3322,6 +3418,8 @@ const UI = {
       row("Content hash", '<span class="small">' + esc(r.h.slice(0, 16)) + "…</span>") + "</dl>" +
       "<h4>More</h4><dl>" +
       row("Favourite", s.fav ? "♥ yes" : "") + row("To delete", s.del ? "🗑 yes (a request)" : "") +
+      row("Country", s.place ? esc(s.place.country) : "") + row("City", s.place ? esc(s.place.city) : "") +
+      row("Address", s.place ? esc(s.place.addr) : "") +
       row("Coordinates", s.place && s.place.lat != null ? esc(s.place.lat + ", " + s.place.lon) : "") +
       row("Copy of", s.dup ? esc((Index.byHash.get(s.dup) || { name: s.dup.slice(0, 12) + "…" }).name) : "") +
       row("Machine claims", esc((Claims.byHash.get(r.h) || []).map((c) => {
@@ -3520,35 +3618,31 @@ const UI = {
       },
       date: {
         title: "Date taken",
-        html: '<input name="v" placeholder="YYYY, YYYY-MM or YYYY-MM-DD" value="' + esc(s.date || "") + '" inputmode="numeric">' +
-          '<p class="muted small">Shown instead of the date from the camera or folder. The photo is not changed.</p>',
-        ok: (f) => {
-          if (f.v && !/^(19|20)\d\d(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?)?$/.test(f.v)) {
-            UI.toast("Use YYYY, YYYY-MM or YYYY-MM-DD");
+        html: DateInput.html({ d: s.date, to: s.dateTo, rel: s.rel, approx: s.approx }),
+        wire: (f) => DateInput.wire(f),
+        ok: (vals, f) => {
+          if (!vals.v) return;
+          const fields = DateInput.read(f);
+          if (typeof fields === "string") {
+            UI.toast(fields);
             return false;
           }
-          this.label("date", { d: f.v });
+          this.label("date", fields);
+          if (s.baddate) this.label("baddate", { on: false });
         },
         clear: () => this.label("date", { d: "" }),
       },
       place: {
         title: "Place",
-        html: '<input name="v" list="dl-places" placeholder="Country > City > Place, or any text" value="' + esc(s.place ? s.place.place : "") + '" autocomplete="off">' +
-          '<input name="coords" placeholder="Coordinates, optional: 38.71, -9.13" value="' + esc(s.place && s.place.lat != null ? s.place.lat + ", " + s.place.lon : "") + '">',
-        ok: (f) => {
-          if (!f.v) return;
-          let lat, lon;
-          if (f.coords) {
-            const m = f.coords.match(/^\s*(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)\s*$/);
-            if (!m) {
-              UI.toast("Coordinates as: latitude, longitude");
-              return false;
-            }
-            lat = parseFloat(m[1]);
-            lon = parseFloat(m[2]);
+        html: PlaceInput.html(s.place),
+        ok: (vals, f) => {
+          const pl = PlaceInput.read(f);
+          if (typeof pl === "string") {
+            UI.toast(pl);
+            return false;
           }
-          const place = f.v.split(">").map((x) => x.trim()).filter(Boolean).join(" > ");
-          this.label("place", lat == null ? { place } : { place, lat, lon });
+          if (!pl) return;
+          this.label("place", placeFields(pl));
         },
         clear: () => this.label("place", { place: "" }),
       },
@@ -3562,6 +3656,7 @@ const UI = {
       '<button type="button" data-cancel>Cancel</button></div></form>';
     sheet.hidden = false;
     const f = $("form", sheet);
+    if (form.wire) form.wire(f);
     $("input", f).focus();
     const done = () => (then ? then() : (sheet.hidden = true));
     const sugg = $("#ask-sugg", f);
@@ -3577,7 +3672,7 @@ const UI = {
       ev.preventDefault();
       const vals = {};
       $$("input", f).forEach((i) => (vals[i.name] = i.value.trim()));
-      if (form.ok(vals) !== false) done();
+      if (form.ok(vals, f) !== false) done();
     };
     $("[data-cancel]", f).onclick = done;
     if (form.clear) $("[data-clear]", f).onclick = () => { form.clear(); done(); };
@@ -3590,6 +3685,9 @@ const UI = {
     $("#dl-albums").innerHTML = opts(Labels.allAlbums());
     $("#dl-events").innerHTML = opts(Labels.allEvents().map(([v]) => v));
     $("#dl-places").innerHTML = opts(Labels.allPlaces());
+    $("#dl-countries").innerHTML = opts(Labels.placeParts("country"));
+    $("#dl-cities").innerHTML = opts(Labels.placeParts("city"));
+    $("#dl-addrs").innerHTML = opts(Labels.placeParts("addr"));
     if (!this.folders) {
       this.folders = Array.from(new Set(Index.rows.map((r) => r.folder))).sort();
     }
@@ -3852,7 +3950,8 @@ const UI = {
         ["tag", "tag, on"], ["event", "event, on (one event per photo)"], ["album", "album, on: no longer made (D41, albums became events)"],
         ["person", "name, on, x, y (spot 0-1, optional)"], ["face", "n (face number), name or unknown, on"],
         ["ptag", "name, tag, on: a tag on a person"],
-        ["date", "d, to (range), approx: a date given by hand"], ["place", "place (A > B > C), lat, lon"],
+        ["date", "d, to (range) or rel (after / before), approx: a date given by hand"],
+        ["place", "country, city, addr, lat, lon (each optional) + place (the same as one line)"],
         ["rot", "deg: 0, 90, 180, 270 to show upright"], ["seq", "line, pos: place on a hand-made timeline"],
         ["dup", "of, on: this is a copy of that photo"], ["move", "to: a folder wish (nothing is moved)"],
         ["review", "ref, verdict (keep, merge, open, …), anchor, to: an answer to a machine claim"],
@@ -4109,16 +4208,17 @@ const Dates = {
       '<select name="m">' + opt("", "Month?", !cur[1]) + MONTHS.map((t, i) => opt(String(i + 1).padStart(2, "0"), t, cur[1] === String(i + 1).padStart(2, "0"))).join("") + "</select>" +
       '<select name="d">' + opt("", "Day?", !cur[2]) + Array.from({ length: 31 }, (_, i) => opt(String(i + 1).padStart(2, "0"), String(i + 1), cur[2] === String(i + 1).padStart(2, "0"))).join("") + "</select></div>" +
       '<div class="dt-row"><label class="check"><input type="checkbox" name="approx"' + (s.approx ? " checked" : "") + "> About (≈)</label>" +
-      '<label class="check"><input type="checkbox" name="range"' + (s.dateTo ? " checked" : "") + "> Until…</label></div>" +
+      '<select name="rel">' + opt("", "On / in", !s.dateTo && !s.rel) + opt("range", "Until…", !!s.dateTo) +
+      opt("after", "After (later than)", s.rel === "after") + opt("before", "Before (earlier than)", s.rel === "before") + "</select></div>" +
       '<div class="dt-row" id="dt-to"' + (s.dateTo ? "" : " hidden") + '><span class="muted">until</span>' +
       '<input name="y2" inputmode="numeric" maxlength="4" placeholder="Year" value="' + esc(curTo[0] || "") + '">' +
       '<select name="m2">' + opt("", "Month?", !curTo[1]) + MONTHS.map((t, i) => opt(String(i + 1).padStart(2, "0"), t, curTo[1] === String(i + 1).padStart(2, "0"))).join("") + "</select></div>" +
       '<div class="dt-row"><button type="submit" class="primary">Save</button>' +
-      (this.last ? '<button type="button" id="dt-same">Same as last: ' + esc(dateText({ date: this.last.d, dateTo: this.last.to, approx: this.last.approx })) + "</button>" : "") + "</div>" +
+      (this.last ? '<button type="button" id="dt-same">Same as last: ' + esc(dateText({ date: this.last.d, dateTo: this.last.to, rel: this.last.rel, approx: this.last.approx })) + "</button>" : "") + "</div>" +
       '<div class="dt-row"><button type="button" id="dt-prev"' + (this.at ? "" : " disabled") + '>‹ Previous</button>' +
       '<button type="button" id="dt-skip">Skip ›</button>' +
       '<button type="button" id="dt-right" title="Remove 🕓?: the date shown is right">Date is right</button></div>' +
-      '<p class="muted small">Give only what you know: a year alone, a year and month, or a day. “About” and “Until” say how sure you are. Saving removes 🕓?.</p>' +
+      '<p class="muted small">Give only what you know: a year alone, a year and month, or a day. “About”, “Until”, “After” and “Before” say how sure you are. Saving removes 🕓?.</p>' +
       "</form>";
     body.innerHTML = html;
     Thumbs.want($("#dt-open img"), r, "w640h480");
@@ -4132,7 +4232,8 @@ const Dates = {
     if (d && !m) return "A day needs its month";
     const out = { d: y + (m ? "-" + m + (d ? "-" + d : "") : "") };
     if (f.approx.checked) out.approx = true;
-    if (f.range.checked) {
+    if (f.rel.value === "after" || f.rel.value === "before") out.rel = f.rel.value;
+    if (f.rel.value === "range") {
       const y2 = f.y2.value.trim(), m2 = f.m2.value;
       if (!/^(18|19|20)\d\d$/.test(y2)) return "“Until” needs a year";
       out.to = y2 + (m2 ? "-" + m2 : "");
@@ -4143,7 +4244,7 @@ const Dates = {
 
   save(r, label) {
     const s = Labels.get(r.h) || EMPTY_LABELS;
-    this.undo = { r, before: { d: s.date, to: s.dateTo, approx: s.approx, baddate: s.baddate } };
+    this.undo = { r, before: { fields: dateFields(s), baddate: s.baddate } };
     Labels.add(r, "date", label);
     if (s.baddate) Labels.add(r, "baddate", { on: false });
     this.last = label;
@@ -4163,7 +4264,7 @@ const Dates = {
       const u = this.undo;
       this.undo = null;
       const b = u.before;
-      Labels.add(u.r, "date", b.d ? Object.assign({ d: b.d }, b.to ? { to: b.to } : {}, b.approx ? { approx: true } : {}) : { d: "" });
+      Labels.add(u.r, "date", b.fields);
       if (b.baddate) Labels.add(u.r, "baddate", { on: true });
       const i = this.queue().findIndex((x) => x.h === u.r.h);
       if (i >= 0) this.at = i;
@@ -4173,7 +4274,7 @@ const Dates = {
     if (!r) return;
     const f = $("#dt-form");
     $("#dt-open").onclick = () => UI.open(this.at, this.queue());
-    f.range.onchange = () => ($("#dt-to").hidden = !f.range.checked);
+    f.rel.onchange = () => ($("#dt-to").hidden = f.rel.value !== "range");
     $$("[data-nb]").forEach((b) => (b.onclick = () => {
       const [y, m, d] = b.dataset.nb.split("-");
       f.y.value = y || "";
@@ -4191,7 +4292,7 @@ const Dates = {
     $("#dt-skip").onclick = () => { this.at = (this.at + 1) % this.queue().length; this.render(); };
     $("#dt-right").onclick = () => {
       const s = Labels.get(r.h) || EMPTY_LABELS;
-      this.undo = { r, before: { d: s.date, to: s.dateTo, approx: s.approx, baddate: true } };
+      this.undo = { r, before: { fields: dateFields(s), baddate: true } };
       Labels.add(r, "baddate", { on: false });
       this.render();
       Review.badge();
@@ -4741,7 +4842,7 @@ const Order = {
   // A date that can bound the groups around it: a hand date, else the photo's own unless marked 🕓?.
   known(r) {
     const s = Labels.get(r.h) || EMPTY_LABELS;
-    if (s.date) return s.date.slice(0, 10);
+    if (s.date) return s.rel ? "" : s.date.slice(0, 10);
     if (s.baddate || !r.d) return "";
     return r.d.slice(0, 10);
   },
