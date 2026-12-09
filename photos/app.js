@@ -1,15 +1,8 @@
-// Photo app: browse, search and label the archive. Labels only: nothing
-// here moves, edits or deletes a photo (see dropbox.js). Spec: pomot task
-// "Add web app" (ImageRepo), decisions of 2026-11-27.
-
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
-// The same number in index.html, config.js and here: a mix (files of two
-// versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "127";
+const APP_JS_VERSION = "128";
 
-// Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
   if ("serviceWorker" in navigator) {
@@ -21,8 +14,7 @@ async function dropOwnCaches() {
     for (const k of await caches.keys()) if (k.startsWith("photos-")) await caches.delete(k);
   }
 }
-// Fresh copies past the browser's and GitHub's caches, then a reload by a new
-// address (so the page itself is not the cached one either).
+
 async function reloadFresh() {
   const bust = "_=" + Date.now();
   await Promise.all(SHELL_URLS.map((u) => fetch(u, { cache: "reload" }).catch(() => {})));
@@ -43,10 +35,8 @@ function lsGet(key) {
   try { return localStorage.getItem(key); } catch (e) { return null; }
 }
 function lsSet(key, value) {
-  try { localStorage.setItem(key, value); } catch (e) { /* private mode: keep going */ }
+  try { localStorage.setItem(key, value); } catch (e) {  }
 }
-
-// -- small IndexedDB key/value store (index + thumbnails) ----------------------
 
 const Store = (() => {
   let dbp = null;
@@ -78,8 +68,6 @@ const Store = (() => {
     put: (store, key, value) => op(store, "readwrite", (s) => s.put(value, key)).catch(() => undefined),
   };
 })();
-
-// -- the index -----------------------------------------------------------------
 
 const Index = {
   rows: [],
@@ -115,7 +103,7 @@ const Index = {
       return {
         p, h: r[col.h], s: r[col.s], d, ds: r[col.ds], k: r[col.k],
         pat: r[col.pat], dev: r[col.dev], al: r[col.al],
-        // The evidence behind d (imgrepo/app_index.py); "" in older lists.
+
         ex: r[col.ex] || "", exs: r[col.exs] || "", exr: r[col.exr] || "", cam: r[col.cam] || "",
         nd: r[col.nd] || "", cm: r[col.cm] || "", op: r[col.op] || "", osrc: r[col.osrc] || "",
         name: p.slice(p.lastIndexOf("/") + 1),
@@ -123,7 +111,7 @@ const Index = {
       };
     });
     this.byHash = new Map(this.rows.map((r) => [r.h, r]));
-    // The dHash as two 32-bit halves, for Sim; absent in lists built before v56.
+
     this.hasFp = "fp" in col;
     this.fpHi = new Uint32Array(this.rows.length);
     this.fpLo = new Uint32Array(this.rows.length);
@@ -140,13 +128,6 @@ const Index = {
   },
 };
 
-// -- photos added from a phone (D35) -------------------------------------------
-//
-// Uploaded with the labels token into its own app folder; the nightly job
-// (imgrepo/uploads.py) files them into the library: the month of their hand
-// date, else their camera or file-name date, else unknown_date. Until then they
-// are rows of the photo list like any other (up: true), so they can be labelled
-// at once; labels are keyed by content hash and follow the file when it moves.
 const VIDEO_EXT = /\.(mp4|mov|m4v|3gp|avi|mkv)$/i;
 const Uploads = {
   rows: [],
@@ -168,7 +149,6 @@ const Uploads = {
       op: "", osrc: "", name: e.name, folder: p.slice(0, p.lastIndexOf("/")), fi: -1, up: true };
   },
 
-  // Files picked on the phone, one at a time; each becomes a waiting row at once.
   async add(files, onStatus) {
     const done = [];
     for (let i = 0; i < files.length; i++) {
@@ -193,15 +173,8 @@ const Uploads = {
   },
 };
 
-// -- similarity: the 64-bit dHash of each photo's thumbnail (D10) ----------------
-//
-// Bits that differ between two hashes. Measured on the library (2026-12-02):
-// up to 4 is the same picture (copies, edits); 5-14 the same moment (bursts,
-// retakes). A wider band (15-20, "same kind of scene") was tried and dropped:
-// a search returns every photo in it, and at 50k photos ~1% of all photos
-// fall there by chance (~500 per search). D18.
 const SIM_BANDS = { copy: [0, 4, "copies"], moment: [5, 14, "same moment"] };
-// Variety: random results where no two shown photos are this close (or closer).
+
 const VARIETY = { copy: 4, moment: 14 };
 
 function popcount32(x) {
@@ -210,14 +183,14 @@ function popcount32(x) {
   return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
 }
 const Sim = {
-  // Rows carry fi: their place in hi/lo, or -1 with no hash.
+
   dist(a, b) {
     if (a.fi < 0 || b.fi < 0) return 99;
     return popcount32(Index.fpHi[a.fi] ^ Index.fpHi[b.fi]) + popcount32(Index.fpLo[a.fi] ^ Index.fpLo[b.fi]);
   },
-  // Photos in a band from this one, and the photo itself (so the whole set can go in the bag).
+
   band(row, key) {
-    const [lo, hi] = SIM_BANDS[key] || SIM_BANDS.moment; // an old saved search may name a band that is gone
+    const [lo, hi] = SIM_BANDS[key] || SIM_BANDS.moment;
     const out = new Set();
     if (!row) return out;
     out.add(row.h);
@@ -239,7 +212,7 @@ const Sim = {
     }
     return n;
   },
-  // Up to n of rows, in random order, none within t bits of one already taken.
+
   varied(rows, n, t) {
     const out = [];
     for (const r of sample(rows, rows.length)) {
@@ -250,12 +223,6 @@ const Sim = {
   },
 };
 
-// -- events: a label given by hand (like an album), to one photo or the whole bag ---
-//
-// D22 first tried cutting the photo days into events automatically (time gaps +
-// CLIP); the user found it did not work (2026-12-04) and it was removed in v72.
-// An event is now only what a person says: op "event" {event, on}. "One per
-// event" sampling uses these labels; photos in no event each count alone.
 const Events = {
   varied(rows, n) {
     const out = [], used = new Set();
@@ -271,16 +238,11 @@ const Events = {
   },
 };
 
-// An event's span: its photos' dates (a day with no time spans the whole day; one known
-// only to the month or year is not counted). Events may overlap in time, and photos of
-// other events or of none may sit inside a span (D31; until v89 events could not overlap).
-// A photo marked 🕓? (date looks wrong) is in its event but does not count: its date
-// says nothing about when the event was (D27). keep(r): count it even if marked 🕓?.
 Events.span = function (rows, dOf, keep) {
   let lo = "", hi = "";
   for (const r of rows) {
     if ((Labels.get(r.h) || EMPTY_LABELS).baddate && !(keep && keep(r))) continue;
-    if (dateBound(Labels.get(r.h))) continue; // "after 2006" says nothing about the day
+    if (dateBound(Labels.get(r.h))) continue;
     const d = (dOf || dateOf)(r);
     if (!d || d.length < 10) continue;
     const a = d.length === 10 ? d + " 00:00" : d.slice(0, 16), b = d.length === 10 ? d + " 23:59" : d.slice(0, 16);
@@ -299,35 +261,25 @@ Events.members = function () {
   }
   return m;
 };
-// Random results with variety: none alike (dHash bits), or one per event.
+
 function varied(rows, n, variety) {
   if (variety === "event") return Events.varied(rows, n);
   return VARIETY[variety] ? Sim.varied(rows, n, VARIETY[variety]) : sample(rows, n);
 }
 
-// -- semantic search: CLIP vectors made on Pluto (imgrepo/clip.py, D19) ----------
-//
-// Every photo has a 512-number vector (int8 rows of app_clip.bin, in the order of
-// meta.hashes); a text or another photo is turned into a vector of the same kind
-// and photos are ranked by the dot product, best first. Ready-made concepts come
-// with the file; typed text is encoded on the phone by the text half of the same
-// model (transformers.js), downloaded once and kept by the browser.
-// Photos marked to delete and duplicate copies have no vector (Pluto leaves them out).
-// How close by meaning, set on the results: the top p% of all photos with a vector
-// against the query (a percentile of the whole library, so other filters do not move it).
 const CLOSENESS = [["0.05", "Closest 0.05%"], ["0.1", "Closest 0.1%"], ["0.25", "Closest 0.25%"], ["0.5", "Closest 0.5%"],
   ["1", "Closest 1%"], ["2", "Closest 2%"], ["5", "Closest 5%"], ["10", "Closest 10%"], ["25", "Closest 25%"]];
-// Around a day (Search from this photo): From/To become the day ± days, a plain date range.
+
 const AROUND = [[0, "same day"], [1, "1 day"], [3, "3 days"], [7, "1 week"], [14, "2 weeks"], [30, "1 month"], [90, "3 months"], [365, "1 year"]];
-const CLIP_NEAR = 200; // "same subject": this many nearest photos
+const CLIP_NEAR = 200;
 const Clip = {
   ready: false,
-  rows: null, // hash -> row number
-  vec: null, // Int8Array, rows x dim
+  rows: null,
+  vec: null,
   dim: 512,
-  concepts: [], // [{text, v: Float32Array (unit)}]
-  texts: new Map(), // typed text -> Float32Array (unit), or a Promise while encoding
-  model: null, // Promise of {tok, net}
+  concepts: [],
+  texts: new Map(),
+  model: null,
 
   loading: false,
   async load() {
@@ -338,7 +290,7 @@ const Clip = {
     let rev = null;
     try {
       rev = await Backend.clipRev();
-    } catch (e) { /* offline: the saved copy */ }
+    } catch (e) {  }
     const cached = await Store.get("kv", "clip");
     let meta, bin;
     if (cached && (rev === null || cached.rev === rev)) {
@@ -367,8 +319,7 @@ const Clip = {
     return v;
   },
   has(h) { return this.ready && this.rows.has(h); },
-  // A photo's vector (unit); a photo left out (a copy) borrows the vector of a
-  // photo within copy distance (dHash) that has one.
+
   photoVec(h) {
     if (!this.ready) return null;
     let i = this.rows.get(h);
@@ -382,7 +333,7 @@ const Clip = {
     }
     return this.unit(Float32Array.from(this.vec.subarray(i * this.dim, (i + 1) * this.dim)));
   },
-  // Score of every photo with a vector against q (unit): Float32Array by row.
+
   scores(q) {
     const n = this.rows.size, d = this.dim, v = this.vec, out = new Float32Array(n);
     for (let i = 0, o = 0; i < n; i++, o += d) {
@@ -392,7 +343,7 @@ const Clip = {
     }
     return out;
   },
-  // The photos nearest to this one (itself first): a set of hashes.
+
   near(h, n) {
     const q = this.photoVec(h);
     const out = new Set([h]);
@@ -407,8 +358,6 @@ const Clip = {
     return c ? c.v : null;
   },
 
-  // The text model, loaded on first use. The first time it downloads (about
-  // 130 MB) and says so; the browser keeps the files (transformers.js cache).
   loadModel(note) {
     if (!this.model) {
       this.model = (async () => {
@@ -433,11 +382,11 @@ const Clip = {
         lsSet("photos_clip_model", which);
         return { tok, net };
       })();
-      this.model.catch(() => (this.model = null)); // try again next time
+      this.model.catch(() => (this.model = null));
     }
     return this.model;
   },
-  // Typed text -> vector, as Pluto makes the concepts: the mean of "a photo of X" and "X".
+
   async encode(text, note) {
     const { tok, net } = await this.loadModel(note);
     note("Searching…");
@@ -450,8 +399,7 @@ const Clip = {
     }
     return this.unit(v);
   },
-  // The search's query vector: concepts, typed text and "same subject" photos
-  // summed. null: no semantic part. {wait: Promise}: text still being encoded.
+
   query(f, note) {
     const parts = [];
     if (f.con) { const v = this.concept(f.con); if (v) parts.push(v); }
@@ -477,16 +425,10 @@ const Clip = {
   },
 };
 
-// -- labels: append-only event logs, one per phone ------------------------------
-
-// The album filter's value for "in no album".
 const NO_ALBUM = "(no album)";
 
-// The labels of a photo nobody has labelled.
 const EMPTY_LABELS = Object.freeze({ rot: 0, fav: false, del: false, baddate: false, dateTo: "", approx: false, rel: "", tags: new Set(), albums: new Set(), event: "", people: new Set(), spots: new Map(), faces: new Map(), unknown: new Set(), date: "", place: null, move: "", dup: "", seq: null });
 
-// The bag: photos picked for one batch change, kept on this phone only.
-// Bag buttons for a flag: [text to set, text to clear, word for the toast].
 const BAG_FLAGS = {
   fav: ["♥ Like all", "♡ Unlike all", "liked"],
   baddate: ["🕓? Date wrong on all", "🕓 Clear date wrong on all", "flagged date wrong on"],
@@ -524,14 +466,14 @@ const Bag = {
     this.set.clear();
     this.save();
   },
-  // Photos still in the photo list, oldest first.
+
   rows() {
     const rows = this.hashes.map((h) => Index.byHash.get(h))
       .filter((r) => r && !(Labels.get(r.h) || {}).del);
     sortRows(rows, "old");
     return rows;
   },
-  // What the bag shows (photos marked to delete are kept but not counted).
+
   count() {
     return this.rows().length;
   },
@@ -543,11 +485,11 @@ const Bag = {
 const Labels = {
   device: null,
   user: null,
-  own: [],          // this phone's events (also in localStorage)
-  others: {},       // file name -> events
-  reviews: new Map(), // claim id -> its latest review event (the Copies screen)
-  ptags: new Map(), // person name (as written) -> its regular tags (op ptag, D39)
-  state: new Map(), // content hash -> { fav, del, tags:Set, date, place, move, last }
+  own: [],
+  others: {},
+  reviews: new Map(),
+  ptags: new Map(),
+  state: new Map(),
   dirty: false,
   saving: null,
   lastSync: null,
@@ -573,9 +515,6 @@ const Labels = {
     return text.split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
   },
 
-  // The other phones' logs as last read, kept on this phone with each file's
-  // Dropbox revision: a start-up shows them at once, and a sync downloads only
-  // the logs that changed since (they are several MB in all).
   revs: {},
   async loadCache() {
     const c = await Store.get("kv", "labelfiles");
@@ -586,8 +525,6 @@ const Labels = {
     return true;
   },
 
-  // Reads the phones' logs that changed (all at once). Our own file is merged by
-  // event id, so a phone whose storage was cleared gets its history back.
   async pull() {
     const files = await Backend.listEventFiles();
     const changed = files.filter((f) => !f.rev || this.revs[f.name] !== f.rev);
@@ -608,7 +545,7 @@ const Labels = {
       }
       if (f.rev) this.revs[f.name] = f.rev;
     });
-    // A log gone from Dropbox goes here too.
+
     const names = new Set(files.map((f) => f.name));
     for (const k of Object.keys(this.others)) if (!names.has(k)) { delete this.others[k]; delete this.revs[k]; othersChanged = true; }
     if (changed.length || othersChanged) await Store.put("kv", "labelfiles", { revs: this.revs, others: this.others });
@@ -616,7 +553,6 @@ const Labels = {
     if (changed.length || othersChanged) this.replay();
   },
 
-  // Saving has failed for over a minute (a passing drop does not count).
   stuck() {
     return !!(this.syncError && this.failSince && Date.now() - this.failSince > 60000);
   },
@@ -634,8 +570,7 @@ const Labels = {
         this.failures = 0;
         this.failSince = 0;
       } catch (e) {
-        // Usually the phone between networks: kept here, tried again soon
-        // (15 s, 30 s, 1 min… up to 5 min); the ⚠ only once it has failed for a minute.
+
         this.failures = (this.failures || 0) + 1;
         if (!this.failSince) {
           this.failSince = Date.now();
@@ -671,12 +606,10 @@ const Labels = {
     this.addMany([row], op, fields);
   },
 
-  // One label change on many photos: one event each, stored and sent once.
   addMany(rows, op, fields) {
     this.addEach(rows.map((row) => [row, op, fields]));
   },
-  // Many label changes, each its own [row, op, fields] (an Undo putting back
-  // what each photo had): stored and sent once.
+
   addEach(list) {
     if (!list.length) return;
     list.forEach(([row, op, fields]) => {
@@ -705,15 +638,14 @@ const Labels = {
     return this.state.get(h) || null;
   },
 
-  // Last write wins, per photo and per kind of label (per tag for tags).
   applyOne(e) {
-    this.applied = (this.applied || 0) + 1; // a change counter, for caches built from labels
-    // A review answers a machine claim; it belongs to the claim, not to a photo.
+    this.applied = (this.applied || 0) + 1;
+
     if (e.op === "review") {
       this.reviews.set(e.ref, e);
       return;
     }
-    // A regular tag on a person, not on a photo (D39): every photo of them has it in Search.
+
     if (e.op === "ptag") {
       if (!this.ptags.has(e.name)) this.ptags.set(e.name, new Set());
       const ts = this.ptags.get(e.name);
@@ -727,52 +659,44 @@ const Labels = {
     }
     if (e.op === "fav") s.fav = !!e.on;
     else if (e.op === "del") s.del = !!e.on;
-    // "The date looks wrong": a flag to come back to; a date set by hand clears it.
+
     else if (e.op === "baddate") s.baddate = !!e.on;
     else if (e.op === "tag") e.on ? s.tags.add(e.tag) : s.tags.delete(e.tag);
-    // An album is a tag of its own kind: same rules, kept apart from tags.
+
     else if (e.op === "album") e.on ? s.albums.add(e.album) : s.albums.delete(e.album);
-    // A photo is in one event at most (adding it to one takes it out of the other).
+
     else if (e.op === "event") { if (e.on) s.event = e.event; else if (s.event === e.event) s.event = ""; }
-    // A person in the photo, tagged by hand: the whole photo, no face box. Kept
-    // apart from the names given to face groups (People), which say which face.
-    // x, y (0-1, from the top left): where the person is, when tapped on the photo.
+
     else if (e.op === "person") {
       if (e.on) s.people.add(e.name); else s.people.delete(e.name);
       if (e.on && e.x != null) s.spots.set(e.name, { x: e.x, y: e.y }); else s.spots.delete(e.name);
     }
-    // A name for one face found in the photo (n = its number in the face file),
-    // over whatever its group was answered: the face job's seed for the next run.
-    // unknown: a real face of someone not known (D37): no name, out of its group.
+
     else if (e.op === "face") {
       s.faces.delete(e.n);
       s.unknown.delete(e.n);
       if (e.on && e.unknown) s.unknown.add(e.n);
       else if (e.on && e.name) s.faces.set(e.n, e.name);
     }
-    // A date given by a person: as much as they know. d is YYYY, YYYY-MM, YYYY-MM-DD (or with a
-    // time); "to" ends a range ("between d and to"); approx: "about"; rel "after" / "before":
-    // only a bound, later than all of d or earlier than all of it (D43). Each date event replaces the last.
+
     else if (e.op === "date") {
       s.date = e.d || "";
       s.rel = (e.d && (e.rel === "after" || e.rel === "before") && e.rel) || "";
       s.dateTo = (e.d && !s.rel && e.to) || "";
       s.approx = !!(e.d && e.approx);
     }
-    // A place in parts, each optional (D43): country, city, addr (address or a named spot),
-    // lat/lon. Older events have only the text "A > B > C".
+
     else if (e.op === "place") s.place = placeOf(e);
     else if (e.op === "move") s.move = e.to || "";
-    // "This is a copy of the photo `of`" (set when a duplicate group is approved).
+
     else if (e.op === "dup") s.dup = e.on ? e.of : "";
-    // How to turn the photo to show it upright: 0, 90, 180 or 270 degrees clockwise (D36).
+
     else if (e.op === "rot") s.rot = (((e.deg | 0) % 360) + 360) % 360;
-    // Its place on a timeline (D38): line id and position (same position = same group); line "" = none.
+
     else if (e.op === "seq") s.seq = e.line ? { line: e.line, pos: +e.pos || 0 } : null;
     s.last = e;
   },
 
-  // Most used first, so the suggestions for a typed start lead with the common ones.
   allTags() {
     const n = new Map();
     for (const s of this.state.values()) for (const t of s.tags) n.set(t, (n.get(t) || 0) + 1);
@@ -780,14 +704,12 @@ const Labels = {
     return Array.from(n.keys()).sort((a, b) => n.get(b) - n.get(a) || a.localeCompare(b));
   },
 
-  // A person's own tags, over every name merged into theirs.
   personTags(name) {
     const out = new Set(), k = People.canon(name);
     for (const [n, ts] of this.ptags) if (People.canon(n) === k) for (const t of ts) out.add(t);
     return out;
   },
-  // Each tag -> the photos that have it: tagged themselves, or showing a person
-  // with that tag. Kept until a label or the face file changes.
+
   tagPhotos() {
     const key = this.applied + ":" + People.list.length;
     if (this._tp && this._tpKey === key) return this._tp;
@@ -810,7 +732,6 @@ const Labels = {
     return Array.from(n).sort();
   },
 
-  // Events by photo count, most first: [[name, count]].
   allEvents() {
     const n = new Map();
     for (const s of this.state.values()) {
@@ -824,13 +745,13 @@ const Labels = {
     const n = new Set();
     for (const s of this.state.values()) {
       if (!s.place) continue;
-      // "A > B > C" offers "A" and "A > B" too.
+
       const parts = [s.place.country, s.place.city, s.place.addr].filter(Boolean);
       for (let i = 1; i <= parts.length; i++) n.add(parts.slice(0, i).join(" > "));
     }
     return Array.from(n).sort();
   },
-  // Every country, city or address given so far (for the place form's suggestions).
+
   placeParts(k) {
     const n = new Set();
     for (const s of this.state.values()) if (s.place && s.place[k]) n.add(s.place[k]);
@@ -842,17 +763,13 @@ function byTime(a, b) {
   return a.t < b.t ? -1 : a.t > b.t ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
-// What the folder says: ["2014", "07"], ["2014", null], or null (undated).
 function folderDate(p) {
   const m = p.match(/^\/Pictures\/((?:19|20)\d\d)(?:\/(0[1-9]|1[0-2]))?(?:\/|$)/i);
   return m ? [m[1], m[2] || null] : null;
 }
-// A date agrees with the folder: same year, and same month when the folder has one.
+
 const agrees = (date, fd) => !!(date && fd && date.slice(0, 4) === fd[0] && (!fd[1] || date.slice(5, 7) === fd[1]));
 
-// Why a photo shows the date it shows, in the order the index decided it
-// (imgrepo/app_index.py pick_date): the folder's year is trusted; a camera
-// date, else a file-name date, adds month/day/time only when it agrees.
 function dateWhy(r, s) {
   const out = [];
   if (s && s.date) out.push("Set by hand to " + dateText(s) + ": it overrides everything below.");
@@ -887,16 +804,15 @@ function dateWhy(r, s) {
   return out;
 }
 
-// A hand date as people read it: "about 2006-06", "2006 – 2007", "after 2006".
 function dateText(s) {
   if (!s || !s.date) return "";
   return (s.approx ? "about " : "") + (s.rel ? s.rel + " " : "") + s.date + (s.dateTo ? " – " + s.dateTo : "");
 }
-// A hand date that is only a bound ("after 2006", "before 2006-05"): no day, month or year of its own (D43).
+
 function dateBound(s) {
   return !!(s && s.date && s.rel);
 }
-// The date event that puts back what s has now (for Undo).
+
 function dateFields(s) {
   return s && s.date ? Object.assign({ d: s.date }, s.dateTo ? { to: s.dateTo } : {}, s.rel ? { rel: s.rel } : {}, s.approx ? { approx: true } : {}) : { d: "" };
 }
@@ -906,16 +822,14 @@ function dayShift(d, n) {
   return t.toISOString().slice(0, 10);
 }
 
-// A place as one line, "Country > City > Address", with what is known (else its coordinates).
 function placeText(p) {
   if (!p) return "";
   return [p.country, p.city, p.addr].filter(Boolean).join(" > ") || (p.lat != null ? p.lat + ", " + p.lon : "");
 }
-// A place from a place event: its parts, or older events' text "A > B > C" (or "A, B"); null if empty.
-// .place is the one-line text (what search, Stats and the map group by).
+
 function placeOf(e) {
   let country = e.country || "", city = e.city || "", addr = e.addr || "";
-  // (a place of coordinates only has them as its text: that is no name)
+
   if (!country && !city && !addr && e.place && !(e.lat != null && e.place === e.lat + ", " + e.lon)) {
     const parts = e.place.split(e.place.includes(">") ? ">" : ",").map((x) => x.trim()).filter(Boolean);
     if (parts.length === 1) addr = parts[0];
@@ -927,7 +841,7 @@ function placeOf(e) {
   p.place = placeText(p);
   return p;
 }
-// The place event's fields for a place (the one-line text too, for older readers); clears with null.
+
 function placeFields(p) {
   if (!p) return { place: "" };
   const o = { place: placeText(p) };
@@ -937,7 +851,6 @@ function placeFields(p) {
 }
 const DATE_OK = /^(18|19|20)\d\d(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?)?$/;
 
-// The typed date form (Details, the bag): on / between / after / before, and about.
 const DateInput = {
   html(cur) {
     const k = cur.rel || (cur.to ? "range" : "");
@@ -952,7 +865,7 @@ const DateInput = {
   wire(f) {
     f.rel.onchange = () => ($(".di-to", f).hidden = f.rel.value !== "range");
   },
-  // The date event's fields, or what is wrong.
+
   read(f) {
     const v = f.v.value.trim(), k = f.rel.value, to = f.to.value.trim();
     if (!DATE_OK.test(v)) return "Use YYYY, YYYY-MM or YYYY-MM-DD";
@@ -967,7 +880,6 @@ const DateInput = {
   },
 };
 
-// The place form (Details, the bag): every part optional.
 const PlaceInput = {
   html(p) {
     p = p || {};
@@ -977,7 +889,7 @@ const PlaceInput = {
       '<input name="coords" placeholder="Coordinates: 38.71, -9.13" value="' + esc(p.lat != null ? p.lat + ", " + p.lon : "") + '">' +
       '<p class="muted small">Fill in only what you know: a country alone is fine. Coordinates put it on the map.</p>';
   },
-  // A place, null when every box is empty, or what is wrong.
+
   read(f) {
     const o = { country: f.country.value.trim(), city: f.city.value.trim(), addr: f.addr.value.trim(), lat: null, lon: null };
     const c = f.coords.value.trim();
@@ -992,21 +904,14 @@ const PlaceInput = {
   },
 };
 
-// The date a photo is shown under: a person's date beats the index's (for a range, its start).
 function dateOf(row) {
   const s = Labels.get(row.h);
   return (s && s.date) || row.d;
 }
 
-// -- search --------------------------------------------------------------------
-
-// The search fields beyond dates and place, added one at a time ("+ Add
-// filter"). key = the filter's name in the search; multi: can be added more
-// than once (all must hold); text: typed; flag: no value; neg: the row's ≠
-// button flips it to "not" (photos that match it are left out).
 const FIELDS = [
   { key: "tags", name: "Tag", neg: true, multi: true },
-  // Named in the People task (several: all of them in the photo).
+
   { key: "people", name: "Person", neg: true, multi: true },
   { key: "label", name: "Label", neg: true },
   { key: "album", name: "Folder", neg: true },
@@ -1016,22 +921,20 @@ const FIELDS = [
   { key: "pat", name: "Name pattern", neg: true },
   { key: "dev", name: "Device", neg: true },
   { key: "regex", name: "File name", neg: true, text: "Regex, e.g. ^/Pictures/2014/0[78]" },
-  // Similar to a photo: "<hash>:<band>", set from a photo (Search from this photo).
+
   { key: "sim", name: "Similar to", photo: true },
-  // The same day in any year (from a photo: "this day every year").
+
   { key: "md", name: "Day of the year", text: "MM-DD, e.g. 09-13" },
-  // An event given by hand (Details, or the bag).
+
   { key: "event", name: "Event", neg: true },
-  // From the face boxes: how big the largest face is (see People.faceSize).
+
   { key: "fg", name: "Faces", neg: true },
-  // Semantic (CLIP, offered once the vectors are on the phone): a ready-made
-  // concept, or words typed and encoded on the phone. Results best match first.
+
   { key: "con", name: "Shows", clip: true },
   { key: "q", name: "Describe", text: "Words, e.g. street musicians", clip: true },
 ];
 const FIELD = new Map(FIELDS.map((x) => [x.key, x]));
 
-// Label filter values: test on a photo's labels (s, may be undefined).
 const LABEL_TEST = {
   fav: (s) => !!(s && s.fav),
   del: (s) => !!(s && s.del),
@@ -1042,7 +945,6 @@ const LABEL_TEST = {
   none: (s) => !(s && (s.fav || s.del || s.baddate || s.tags.size || s.event || s.people.size || s.date || s.place || s.move)),
 };
 
-// Date evidence filter values: test on an index row.
 const EV_TEST = {
   conflict: (r) => {
     const fd = folderDate(r.p);
@@ -1053,10 +955,8 @@ const EV_TEST = {
 };
 
 const Search = {
-  extra: [], // the added filters: {key, value}
-  // The photos a filter row's list is counted over: those matching every
-  // other part of the search (skip = that row's index in extra; -1 = none
-  // skipped, for "+ Add filter"). The Label row also counts 🗑 photos.
+  extra: [],
+
   base(skip) {
     const f = this.filters(skip);
     if (skip >= 0 && this.extra[skip].key === "label") f.showdel = true;
@@ -1064,8 +964,6 @@ const Search = {
     return this.match(f);
   },
 
-  // [value, text] choices for a field, counted over rows (default: all
-  // photos); values no photo in rows has are left out.
   choices(key, rows) {
     rows = rows || Index.rows;
     const tally = (get) => {
@@ -1075,7 +973,7 @@ const Search = {
     };
     const most = (n) => Array.from(n).sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])));
     const counted = (pairs, pre) => pairs.map(([v, n]) => [v, (pre || "") + v + " (" + n.toLocaleString() + ")"]);
-    // Fixed values [value, text, test(row)]: those with photos, with their counts.
+
     const fixed = (list) => list.map(([v, t, test]) => [v, t, rows.reduce((c, r) => c + (test(r) ? 1 : 0), 0)])
       .filter(([, , n]) => n).map(([v, t, n]) => [v, t + " (" + n.toLocaleString() + ")"]);
     const lab = (r) => Labels.get(r.h);
@@ -1096,14 +994,14 @@ const Search = {
       }
       return counted(most(n));
     }
-    // Most photos first.
+
     if (key === "people") {
       const all = rows === Index.rows, here = all ? null : new Set(rows.map((r) => r.h));
       const inRows = (set) => { if (all) return set.size; let c = 0; for (const h of set) if (here.has(h)) c++; return c; };
       return counted(most(new Map(People.names().map((n) => [n, inRows(People.photosOf(n))]).filter(([, c]) => c))));
     }
     if (key === "label") {
-      // 🗑 photos count only for 🗑 (the search hides them otherwise).
+
       const t = (v) => (r) => { const s = lab(r); return (v === "del" || !(s && s.del)) && LABEL_TEST[v](s); };
       return fixed([["fav", "♥ Favourites"], ["del", "🗑 Marked to delete"], ["baddate", "🕓? Date looks wrong"],
         ["date", "Date set by hand"], ["place", "With a place"], ["tagged", "Tagged"], ["none", "No labels"]]
@@ -1113,7 +1011,7 @@ const Search = {
     if (key === "kind") return fixed([["photo", "Photos", (r) => r.k === "photo"], ["video", "Videos", (r) => r.k === "video"]]);
     if (key === "ev") return fixed([["conflict", "Camera or name date disagrees with folder", EV_TEST.conflict],
       ["distrusted", "Camera date not trusted", EV_TEST.distrusted], ["folderonly", "Date from the folder only", EV_TEST.folderonly]]);
-    // Each similar-to filter offers its photo in the three bands.
+
     if (key === "sim") return this.extra.filter((x) => x.key === "sim").flatMap((x) => {
       const h = x.value.split(":")[0], r = Index.byHash.get(h);
       return Object.keys(SIM_BANDS).map((k) => [h + ":" + k, (r ? r.name : h.slice(0, 8)) + " · " + SIM_BANDS[k][2] + " (" + SIM_BANDS[k][0] + "–" + SIM_BANDS[k][1] + " bits)"])
@@ -1131,10 +1029,9 @@ const Search = {
     return [];
   },
 
-  // The search as an object; skip = index of an added filter to leave out.
   filters(skip) {
     const form = $("#filters");
-    // Typed dates: shown back in full (2024 -> 2024-01-01); one that cannot be read is marked and left out.
+
     const from = isoBound(form.from.value, false), to = isoBound(form.to.value, true);
     form.from.classList.toggle("bad", from === null);
     form.to.classList.toggle("bad", to === null);
@@ -1149,12 +1046,11 @@ const Search = {
       else if (fd.multi) (f[x.key] = f[x.key] || []).push(x.value);
       else f[x.key] = fd.flag ? true : x.value;
     });
-    // 🗑 photos only show when asked for with Label: 🗑.
+
     f.showdel = f.label === "del";
     return f;
   },
 
-  // Value control for a field: a list or a text box. onPick(value).
   valueControl(fd, value, onPick, rows) {
     let el;
     if (fd.text) {
@@ -1175,7 +1071,6 @@ const Search = {
     return el;
   },
 
-  // The added filters, one row each, then "+ Add filter".
   drawChips() {
     const box = $("#chips");
     box.innerHTML = "";
@@ -1214,7 +1109,6 @@ const Search = {
     this.drawClear();
   },
 
-  // Around a day: From/To are the day ± days (only a date range: refine by editing the dates).
   setAround(day, days) {
     const form = $("#filters");
     const t = Date.UTC(+day.slice(0, 4), +day.slice(5, 7) - 1, +day.slice(8, 10));
@@ -1223,7 +1117,6 @@ const Search = {
     form.to.value = iso(t + days * 864e5);
   },
 
-  // ✕ beside the dates when one is set; "Clear search" when anything is.
   drawClear() {
     const form = $("#filters");
     const dated = !!(form.from.value || form.to.value);
@@ -1231,7 +1124,6 @@ const Search = {
     $("#clear-all").hidden = !(dated || form.place.value.trim() || this.extra.length);
   },
 
-  // "+ Add filter": pick a field, then its value; it becomes a row above.
   addField(key) {
     const fd = FIELD.get(key);
     const slot = $("#addf-value");
@@ -1243,11 +1135,10 @@ const Search = {
     slot.appendChild(el);
     el.focus();
     if (!fd.text && el.showPicker) {
-      try { el.showPicker(); } catch (e) { /* not allowed here: the list is focused */ }
+      try { el.showPicker(); } catch (e) {  }
     }
   },
 
-  // A saved search back as rows (also reads the form of v21 and before).
   restore(f) {
     const form = $("#filters");
     ["from", "to", "place"].forEach((n) => (form[n].value = f[n] || ""));
@@ -1271,20 +1162,17 @@ const Search = {
 
   match(f) {
     let re = null;
-    if (f.regex) re = new RegExp(f.regex, "i"); // a bad pattern throws; caller shows it
-    // From/To are days; one left empty means the first or last photo. With
-    // neither, photos of unknown date are included too. A photo matches when all
-    // the days it may be from are in range: a date known only to the year or month
-    // needs that whole year or month asked for, a hand range both its ends (D29).
+    if (f.regex) re = new RegExp(f.regex, "i");
+
     const from = f.from || "";
     const to = f.to || "";
     const place = f.place.toLowerCase();
     const people = (f.people || []).map((n) => People.photosOf(n));
-    // A tag: on the photo, or on a person in it (D39).
+
     const tp = f.tags && f.tags.length ? Labels.tagPhotos() : null;
     const tagSets = tp ? f.tags.map((t) => tp.get(t) || new Set()) : null;
     const fsize = f.fg ? People.faceSize() : null;
-    // "subject" is not a band: it is ranked by meaning (Clip.query).
+
     const nots = (f.not || []).map(([k, v]) => new Set(this.match({ from: "", to: "", place: "", showdel: true,
       [k]: FIELD.get(k).multi ? [v] : v }).map((r) => r.h)));
     const sims = [].concat(f.sim || []).filter((v) => v.split(":")[1] !== "subject")
@@ -1302,11 +1190,11 @@ const Search = {
         if (d) return false;
       } else if (from || to) {
         if (!d) return false;
-        // A bound (D43) reaches without end on its side: only a search open on that side holds it.
+
         const b = dateBound(s) ? s.rel : "", start = (d.slice(0, 10) + "-01-01").slice(0, 10);
         const first = b === "after" ? dayShift(lastDay(d.slice(0, 10)), 1) : b === "before" ? "0000-01-01" : start;
         const last = b === "after" ? "9999-12-31" : b === "before" ? dayShift(start, -1)
-          : lastDay(((s && s.date && s.dateTo) || d).slice(0, 10)); // a hand range ends at "to"
+          : lastDay(((s && s.date && s.dateTo) || d).slice(0, 10));
         if (from && first < from) return false;
         if (to && last > to) return false;
       }
@@ -1321,7 +1209,7 @@ const Search = {
       if (f.ev && EV_TEST[f.ev] && !EV_TEST[f.ev](r)) return false;
       if (place && !(s && s.place && s.place.place.toLowerCase().includes(place))) return false;
       if (f.label && LABEL_TEST[f.label] && !LABEL_TEST[f.label](s)) return false;
-      // Marked to delete: hidden everywhere unless the box is ticked.
+
       if (s && s.del && !f.showdel) return false;
       if (re && !re.test(r.p)) return false;
       if (nots.some((set) => set.has(r.h))) return false;
@@ -1329,11 +1217,8 @@ const Search = {
     });
   },
 
-  // Samples of one search are drawn without replacement: "New sample" shows
-  // only photos this search has not shown yet, until all have been seen.
   seen: { key: "", hashes: new Set() },
 
-  // Photos shown at a time (a sample, or a batch), chosen beside the order.
   size() {
     const n = parseInt(lsGet("photos_pagesize") || "120", 10);
     return [1, 2, 3, 6, 10, 12, 20, 30, 60, 120, 240, 480].includes(n) ? n : 120;
@@ -1341,7 +1226,7 @@ const Search = {
 
   run(resample) {
     const f = this.filters();
-    // Semantic part first: typed words may need the text model (async; runs again when ready).
+
     const sem = (f.con || f.q || [].concat(f.sim || []).some((v) => v.endsWith(":subject")));
     let qv = null;
     if (sem) {
@@ -1368,7 +1253,7 @@ const Search = {
       UI.grid([]);
       return;
     }
-    // Best match first, the photos in the closest p% of the library (photos without a vector drop out).
+
     $("#closeness").hidden = !qv;
     if (qv) {
       const sc = Clip.scores(qv);
@@ -1380,14 +1265,14 @@ const Search = {
       f.sort = "score";
     }
     this.found = found;
-    // "Bag all": every result, also those not shown (a sample, other batches).
+
     $("#bag-all").hidden = !found.length;
     $("#bag-all").textContent = "👜 Bag all " + found.length.toLocaleString();
     let shown = found;
     let note;
     $(".batchnav").hidden = true;
     if (!f.random) {
-      // Not random: every result, in time order, cut into batches picked at the bottom.
+
       lsSet("photos_filters", JSON.stringify(f));
       $("#resample").hidden = true;
       return this.batches(found, f.sort);
@@ -1410,7 +1295,7 @@ const Search = {
       note = found.length + (found.length === 1 ? " photo" : " photos");
       $("#resample").hidden = true;
     }
-    // A sample is shown in time order; a small result is all shown, shuffled.
+
     if (shown !== found) sortRows(shown, f.sort);
     else if (f.variety && (VARIETY[f.variety] || f.variety === "event")) {
       shown = varied(found, found.length, f.variety);
@@ -1421,10 +1306,8 @@ const Search = {
     lsSet("photos_filters", JSON.stringify(f));
   },
 
-  // All results sorted by date and cut into batches of SAMPLE_SIZE; the list at
-  // the bottom names each batch by its dates.
   batches(found, how) {
-    // Photos with no date go last, after the dated ones (by meaning: as ranked).
+
     let rows = found.slice();
     if (how !== "score") {
       rows = found.filter((r) => dateOf(r));
@@ -1435,7 +1318,7 @@ const Search = {
     this.pages = [];
     for (let i = 0; i < rows.length; i += n) this.pages.push(rows.slice(i, i + n));
     const day = (r) => dateOf(r).slice(0, 10) || "no date";
-    // Both ends in full (ISO): 2014-12-30–2014-12-31.
+
     const span = (a, b) => (a === b ? a : a + "–" + b);
     $("#batch").innerHTML = this.pages.map((pg, i) => {
       if (how === "score") return '<option value="' + i + '">Best ' + (i * n + 1) + "–" + (i * n + pg.length) + "</option>";
@@ -1462,7 +1345,7 @@ const Search = {
     $("#batch-left").textContent = (i + 1) + " of " + pages.length + " · " + (left ? left + " left" : "last");
     const total = pages.reduce((s, pg) => s + pg.length, 0);
     const first = i * this.size() + 1;
-    // Not random: the same button moves to the next batch.
+
     $("#resample").hidden = left === 0;
     $("#resample").textContent = "Next";
     $("#result-count").textContent = (this.ranked ? "Best matches first: " : "") + total.toLocaleString() + (total === 1 ? " photo" : " photos") +
@@ -1485,7 +1368,6 @@ function sample(rows, n) {
   return a.slice(0, n);
 }
 
-// Time order, photos with no date first either way.
 function sortRows(rows, how) {
   if (how === "random") return;
   if (how === "score") how = "old";
@@ -1497,15 +1379,8 @@ function sortRows(rows, how) {
   });
 }
 
-// -- app update (as in SharedTODO) --------------------------------------------
-// Reads the deployed config.js past every cache; a different APP_VERSION
-// lights a dot on ⚙ and turns Settings' button into "Update to vN", which
-// drops the service worker and its cache and reloads. Labels, the photo list,
-// thumbnails and the Dropbox login stay (IndexedDB/localStorage).
-
-
 const Update = {
-  version: null, // the deployed version, when it differs from this one
+  version: null,
   last: 0,
 
   async check(verbose) {
@@ -1530,7 +1405,7 @@ const Update = {
     const btn = $("#s-update");
     btn.disabled = true;
     btn.textContent = "Updating…";
-    // Unsaved labels stay on the phone either way; do not wait long for Dropbox.
+
     await Promise.race([Labels.push(), new Promise((ok) => setTimeout(ok, 4000))]);
     try {
       await dropOwnCaches();
@@ -1540,10 +1415,6 @@ const Update = {
   },
 };
 
-// -- photo of the day ----------------------------------------------------------
-
-// The shuffle seed of a task, kept in memory: fresh each time a task is opened
-// from Label (and when its Random is turned on), fixed while in it so ‹ › walk one order.
 const SEEDS = {};
 function taskSeed(key, fresh) {
   if (!SEEDS[key] || fresh) SEEDS[key] = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -1559,9 +1430,6 @@ function hashString(s) {
   return h >>> 0;
 }
 
-// The same photo on both phones: picked from the date alone, among photos
-// sorted by path. Labels can change the pool (favourites, places), so the
-// phones agree once both have synced.
 const Daily = {
   categories(today) {
     const md = today.slice(5);
@@ -1585,7 +1453,6 @@ const Daily = {
     ].filter((c) => c.rows.length);
   },
 
-  // Photos taken on this month-day in earlier years: year -> rows (by path).
   years(today) {
     const md = today.slice(5);
     const year = parseInt(today.slice(0, 4), 10);
@@ -1606,17 +1473,13 @@ const Daily = {
     const cats = this.categories(today);
     if (!cats.length) return null;
     const seed = hashString(today);
-    // "On this day" whenever there is one; the others take turns.
+
     const cat = cats[0].key === "day" && seed % 3 !== 0 ? cats[0] : cats[seed % cats.length];
     const rows = cat.rows.slice().sort((a, b) => (a.p < b.p ? -1 : 1));
     return { cat, row: rows[hashString(today + cat.key) % rows.length], all: cats };
   },
 };
 
-// A typed From/To date as YYYY-MM-DD: "2024", "2024-5", "2024/05/03" are
-// accepted; a year or month alone means its first day (from) or last (to).
-// null when it cannot be read.
-// A typed file-name pattern that can be read (a bad one makes RegExp throw).
 function validRegex(src) {
   try {
     new RegExp(src, "i");
@@ -1642,13 +1505,6 @@ function todayString() {
   return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 }
 
-// -- animated GIF --------------------------------------------------------------
-//
-// Written here rather than taken from a library: the app has no build step and
-// loads nothing from outside. A fixed palette (6 x 7 x 6 levels of red, green,
-// blue) with Floyd-Steinberg dithering: plain, but good for photos and fast
-// enough on a phone; then LZW as the GIF format wants it.
-
 const Gif = {
   palette() {
     const p = new Uint8Array(256 * 3);
@@ -1658,7 +1514,7 @@ const Gif = {
     }
     return p;
   },
-  // RGBA pixels -> palette indices, error spread to the neighbours.
+
   index(rgba, w, h) {
     const n = w * h, out = new Uint8Array(n);
     const e = new Float32Array(n * 3);
@@ -1708,14 +1564,14 @@ const Gif = {
     if (bits > 0) out.push(cur & 255);
     return out;
   },
-  // frames: arrays of palette indices, all w x h; delay in hundredths of a second.
+
   encode(frames, w, h, delay) {
     const b = [];
     const u16 = (v) => b.push(v & 255, (v >> 8) & 255);
     for (const c of "GIF89a") b.push(c.charCodeAt(0));
     u16(w); u16(h); b.push(0xf7, 0, 0);
     for (const v of this.palette()) b.push(v);
-    b.push(0x21, 0xff, 11); for (const c of "NETSCAPE2.0") b.push(c.charCodeAt(0)); b.push(3, 1, 0, 0, 0); // loop for ever
+    b.push(0x21, 0xff, 11); for (const c of "NETSCAPE2.0") b.push(c.charCodeAt(0)); b.push(3, 1, 0, 0, 0);
     for (const ix of frames) {
       b.push(0x21, 0xf9, 4, 0x04); u16(delay); b.push(0, 0);
       b.push(0x2c); u16(0); u16(0); u16(w); u16(h); b.push(0);
@@ -1731,7 +1587,7 @@ const Gif = {
     b.push(0x3b);
     return new Uint8Array(b);
   },
-  // A photo's 640 px thumbnail as an image (from the thumbnail cache when there).
+
   load(row) {
     return new Promise((ok) => {
       const img = new Image();
@@ -1741,9 +1597,7 @@ const Gif = {
       Thumbs.want(img, row, "w640h480");
     });
   },
-  // Larger GIFs: the 2048 px previews, 25 per request, not kept in the cache
-  // (they would fill the phone's storage). Dropbox never enlarges, so a small
-  // original comes back at its own size.
+
   async loadBig(list, note) {
     const imgs = [];
     for (let i = 0; i < list.length; i += 25) {
@@ -1801,8 +1655,7 @@ const Gif = {
         }
       }
       if (!imgs.length) { go.disabled = false; out.innerHTML = '<p class="warn">No photo could be loaded.</p>'; return; }
-      // The shape of the first photo; the others fitted inside it, on black.
-      // Not wider than the first photo came (no enlarging).
+
       const w = Math.min(want, imgs[0].naturalWidth);
       const h = Math.max(1, Math.round(w * imgs[0].naturalHeight / imgs[0].naturalWidth));
       const cv = document.createElement("canvas");
@@ -1811,7 +1664,7 @@ const Gif = {
       const frames = [];
       for (let i = 0; i < imgs.length; i++) {
         out.innerHTML = '<p class="muted small">Frame ' + (i + 1) + " of " + imgs.length + "…</p>";
-        await new Promise((r) => setTimeout(r, 0)); // let the text show
+        await new Promise((r) => setTimeout(r, 0));
         const img = imgs[i], k = Math.min(w / img.naturalWidth, h / img.naturalHeight);
         const dw = img.naturalWidth * k, dh = img.naturalHeight * k;
         g.fillStyle = "#000"; g.fillRect(0, 0, w, h);
@@ -1838,28 +1691,16 @@ const Gif = {
   },
 };
 
-// -- stats ---------------------------------------------------------------------
-
-// Photos per day, a year at a time: a row per week (January at the top),
-// Monday to Sunday, a wider gap before the weekend and between months, the
-// count in each square. Downwards rather than the usual sideways calendar:
-// on a phone the long axis is the vertical one, so the squares stay big
-// enough to read and the year is a scroll away. The shades are set from the
-// whole library (quartiles of the busy days), so one year reads against another.
-// Counted: photos and videos with a full date, not marked to delete.
-// Event colours on the Stats calendar: neighbours in time take different ones.
 const EVENT_COLOURS = ["#e8590c", "#1c7ed6", "#2f9e44", "#ae3ec9", "#f59f00", "#d6336c", "#0c8599", "#7048e8"];
 
 const Stats = {
   year: null,
-  byDay: null, // "YYYY-MM-DD" -> rows
-  person: null, // a person's faces shown instead of the calendar
-  sel: null, // marking an event: null (off), {} (pick the first day), {a} (pick the last)
-  undo: null, // the last event marked here: {what, restore}
+  byDay: null,
+  person: null,
+  sel: null,
+  undo: null,
   shownFaces: 60,
 
-  // One exact day per photo: dates known only to the month or year, and hand ranges
-  // ("between"), are not put on a day (a search of that day would not find them, D29).
   exactDay(r) {
     const s = Labels.get(r.h);
     const d = dateOf(r);
@@ -1880,9 +1721,7 @@ const Stats = {
     }
     this.byDay = by;
   },
-  // Shades are the year's own (D30): six, cut at the 50th, 75th, 90th, 95th and 98th
-  // percentile of its days with photos, so the busiest days (likely events) get the most
-  // shades: amber for the top 5%, red for the top 2%. Each cut above the last.
+
   yearCuts(year) {
     const ns = [];
     for (const [k, rs] of this.byDay) if (k.startsWith(year)) ns.push(rs.length);
@@ -1934,8 +1773,6 @@ const Stats = {
       if (d && d.startsWith(this.year) && !this.exactDay(r) && !(Labels.get(r.h) || {}).del) partial++;
     }
 
-    // Events (hand labels): every day from the first photo to the last gets the event's
-    // colour; the name goes beside the week of its first day in this year.
     const evDay = new Map(), evStart = new Map();
     const evs = [];
     for (const [name, rs] of Events.members()) {
@@ -1945,8 +1782,7 @@ const Stats = {
     }
     evs.sort((a, b) => a[1].localeCompare(b[1]));
     const cols = this.evColours();
-    // Each event keeps one ring for all its days (outer, or inner when it shares days
-    // with an earlier one), so its frame joins up around the whole run.
+
     const evLevel = new Map();
     evs.forEach(([name, a, b]) => {
       const col = cols.get(name);
@@ -1964,23 +1800,20 @@ const Stats = {
       }
     });
     const colourOf = cols;
-    // Weeks from the Monday on or before 1 January to the one holding 31 December.
+
     const first = new Date(y, 0, 1);
     const monday = new Date(y, 0, 1 - ((first.getDay() + 6) % 7));
     let rows = "", prevMonth = -1;
-    // The month a week belongs to: the one of its Thursday (most of its days).
+
     const monthOf = (w) => {
       const thu = new Date(w); thu.setDate(thu.getDate() + 3);
       return thu.getFullYear() < y ? 0 : thu.getFullYear() > y ? 11 : thu.getMonth();
     };
     const yStr = String(y);
-    // Frames drawn around a whole run of days (an event, the period last opened), not
-    // each day: a day draws the frame only on its sides whose neighbour (left, right,
-    // the week above or below) is out of the run, and stretches across the gap to a
-    // neighbour that is in it. Gaps: 3px, 12px before Saturday and between months.
+
     const frame = (d, i, upGap, downGap, cls, col, inRun, edge, width) => {
       const sh = (n) => { const x = new Date(d); x.setDate(x.getDate() + n); return iso(x); };
-      const nb = [sh(-7), i < 6 ? sh(1) : null, sh(7), i > 0 ? sh(-1) : null]; // top right bottom left
+      const nb = [sh(-7), i < 6 ? sh(1) : null, sh(7), i > 0 ? sh(-1) : null];
       const gap = [upGap, i === 4 ? 12 : 3, downGap, i === 5 ? 12 : 3];
       const out = nb.map((x) => !(x && x.startsWith(yStr) && inRun(x)));
       const px = (v) => v + "px";
@@ -2002,12 +1835,12 @@ const Stats = {
         const k = iso(d);
         if (d.getFullYear() !== y) { cells += '<span class="hd out"></span>'; continue; }
         const n = (this.byDay.get(k) || []).length;
-        // Events may share days (D31): the first two get a ring each, all are in the label.
+
         const evl = evDay.get(k) || [];
         const ev = evl[0], ev2 = evl[1];
         for (const [nm] of evl) if (evStart.get(nm) === k) starts.push(nm);
         const inSel = this.sel && this.sel.a && k === this.sel.a;
-        // The day (or period) last opened in Search, to find one's place on coming back.
+
         const last = this.lastDays && k >= this.lastDays[0] && k <= this.lastDays[1];
         let frames = "";
         evl.filter(([nm]) => evLevel.get(nm) < 2).forEach(([nm, col]) => {
@@ -2019,7 +1852,7 @@ const Stats = {
           ' data-day="' + k + '"' + (n || this.sel ? "" : " disabled") +
           ' aria-label="' + k + ": " + n + (evl.length ? ", " + esc(evl.map((e) => e[0]).join(", ")) : "") + '">' + (n ? '<span>' + (n > 999 ? Math.round(n / 1000) + "k" : n) + "</span>" : "") + frames + "</button>";
       }
-      // Events starting on a day hidden by another event's colour still get their name.
+
       for (const [name, a] of evs) if (!starts.includes(name) && evStart.get(name) && evStart.get(name) >= iso(w) &&
         evStart.get(name) <= iso(new Date(w.getFullYear(), w.getMonth(), w.getDate() + 6))) starts.push(name);
       const names = evs.length ? '<span class="he">' + starts.map((n) => '<button data-event="' + esc(n) + '" style="color:' + colourOf.get(n) + '">' + esc(n) + "</button>").join("") + "</span>" : "";
@@ -2029,7 +1862,7 @@ const Stats = {
     }
 
     const c = this.cuts;
-    // Each shade with its numbers of photos: 1–c0, c0+1–c1, … c4+1 and more.
+
     const key = c.concat([Infinity]).map((hi, i) => {
       const lo = i ? c[i - 1] + 1 : 1;
       return '<span class="hk"><span class="hd l' + (i + 1) + '"></span>' + (hi === Infinity ? lo + "+" : lo === hi ? lo : lo + "–" + hi) + "</span>";
@@ -2059,7 +1892,7 @@ const Stats = {
       if (!(this.byDay.get(k) || []).length) return;
       this.search(k, []);
     }));
-    // Searching a period: first day, last day, then Search (D32).
+
     const keep = (f) => { const top = $("main").scrollTop; f(); this.render(); $("main").scrollTop = top; };
     if ($("#st-mark")) $("#st-mark").onclick = () => keep(() => (this.sel = {}));
     if ($("#st-mark-cancel")) $("#st-mark-cancel").onclick = () => keep(() => (this.sel = null));
@@ -2067,8 +1900,6 @@ const Stats = {
     this.wireTabs(box);
   },
 
-  // Search from Stats: a day (From = To = day) or filter rows (an event), nothing else
-  // (place cleared, Random off: all the photos in time order). Back returns to Stats where it was.
   search(day, extra, to, place) {
     this.calScroll = $("main").scrollTop;
     this.lastDays = day ? [day, to || day] : null;
@@ -2083,9 +1914,7 @@ const Stats = {
     Search.run();
     $("main").scrollTop = 0;
   },
-  // A day tapped while choosing a period: the first, then the last (either order);
-  // the second opens Search on From = first, To = last. Making it an event goes
-  // through the bag, where photos can be left out (D32; until v91 it was named here).
+
   pick(k) {
     const top = $("main").scrollTop;
     if (!this.sel.a) {
@@ -2103,11 +1932,11 @@ const Stats = {
 
   tab() {
     const v = lsGet("photos_stats_tab");
-    // Before v101 the event list was the calendar's "Events only" switch.
+
     if ((!v || v === "calendar") && lsGet("photos_stats_evonly") === "1") return "events";
     return ["events", "people", "tags", "map"].includes(v) ? v : "calendar";
   },
-  // Each event's colour, the same on the calendar and in the list: by order of first day.
+
   evColours() {
     const evs = Array.from(Events.members(), ([name, rs]) => [name, (Events.span(rs) || [dateOf(byDate(rs)[0]) || "9"])[0]]);
     evs.sort((a, b) => a[1].localeCompare(b[1]) || a[0].localeCompare(b[0]));
@@ -2119,7 +1948,7 @@ const Stats = {
     for (const [name, rs] of Events.members()) {
       const sp = Events.span(rs);
       const rows = byDate(rs);
-      // Events whose photos have only a month or year sort by that.
+
       const start = sp ? sp[0].slice(0, 10) : (dateOf(rows[0]) || "");
       evs.push({ name, rows, start, end: sp ? sp[1].slice(0, 10) : start });
     }
@@ -2150,16 +1979,13 @@ const Stats = {
     this.wireFind(box, $$("[data-evi]", box).map((b) => [b, evs[parseInt(b.dataset.evi, 10)].name]), $$(".st-evs", box));
     this.wireTabs(box);
   },
-  // A find box over a list (events, people, tags, places): it hides the cards whose
-  // name does not hold every word typed (case and accents ignored). What was typed is
-  // kept per tab while the app is open.
+
   finds: {},
   findHtml(what) {
     return '<div class="st-find"><input type="search" id="st-find" placeholder="Find ' + what + '…" autocomplete="off" value="' +
       esc(this.finds[this.tab()] || "") + '"><span id="st-found" class="muted small"></span></div>';
   },
-  // cards: [element, name] pairs; groups: containers hidden when none of their cards shows
-  // (with the heading just before them); extra(shown set of names) for anything else.
+
   wireFind(box, cards, groups, extra) {
     const input = $("#st-find", box);
     if (!input) return;
@@ -2200,13 +2026,12 @@ const Stats = {
       $("main").scrollTop = 0;
     }));
   },
-  // Tags: each with its number of photos (a bar against the most used), the years it
-  // spans, most used first; tap one for its photos. Photos marked to delete do not count.
+
   renderTags() {
     const box = $("#stats-body");
     const m = new Map();
     const tagged = new Set();
-    // A person's tags count every photo of them (D39).
+
     for (const [tg, set] of Labels.tagPhotos()) {
       const rs = [];
       for (const h of set) {
@@ -2237,12 +2062,10 @@ const Stats = {
     this.wireFind(box, $$("[data-tag]", box).map((b) => [b, all[parseInt(b.dataset.tag, 10)][0]]));
     this.wireTabs(box);
   },
-  // Map (D28): a dot for each place with coordinates, sized by its photos; tap one for them.
-  // The world is drawn from world.js (no map service is called). ＋ − zoom, drag to move.
-  // Under it every place label, with or without coordinates. Photos marked to delete do not count.
+
   renderMap() {
     const box = $("#stats-body");
-    const places = new Map(); // place text -> {rows, lat, lon}
+    const places = new Map();
     for (const [h, s] of Labels.state) {
       if (!s.place || s.del) continue;
       const r = Index.byHash.get(h);
@@ -2273,7 +2096,7 @@ const Stats = {
         esc(k) + '</span><span class="st-bar"><span style="width:' + Math.max(2, Math.round(100 * p.rows.length / all[0][1].rows.length)) + '%"></span></span>' +
         '<span class="st-tagc">' + p.rows.length.toLocaleString() + '</span><span class="st-tagy muted small">' + (p.lat.length ? "📍 on the map" : "no coordinates") +
         "</span></button>").join("") + "</div>" : "");
-    // The view: centre and zoom (1 = the whole world, Antarctica cut), kept while on the tab.
+
     const v = this.mapView || (this.mapView = { cx: 180, cy: 79, z: 1 });
     const svg = $("#st-svg", box);
     const draw = () => {
@@ -2281,7 +2104,7 @@ const Stats = {
       v.cx = Math.min(360 - w / 2, Math.max(w / 2, v.cx));
       v.cy = Math.min(150 - hgt / 2, Math.max(8 + hgt / 2, v.cy));
       svg.setAttribute("viewBox", (v.cx - w / 2) + " " + (v.cy - hgt / 2) + " " + w + " " + hgt);
-      // Dots keep their size on screen: radius by photos, divided by the zoom.
+
       $$("circle", svg).forEach((c) => c.setAttribute("r", ((1.6 + Math.sqrt(dots[c.dataset.dot].n) * 0.5) / v.z).toFixed(3)));
     };
     draw();
@@ -2289,7 +2112,7 @@ const Stats = {
     $("#st-zin", box).onclick = () => zoom(2);
     $("#st-zout", box).onclick = () => zoom(0.5);
     $("#st-zfit", box).onclick = () => { v.cx = 180; v.cy = 79; v.z = 1; draw(); };
-    // Drag to move (a short tap on a dot opens it).
+
     let drag = null;
     svg.onpointerdown = (ev) => { drag = { x: ev.clientX, y: ev.clientY, cx: v.cx, cy: v.cy, moved: false }; svg.setPointerCapture(ev.pointerId); };
     svg.onpointermove = (ev) => {
@@ -2327,8 +2150,6 @@ const Stats = {
     this.wireFind(box, $$("[data-person]", box).map((b) => [b, this.people[parseInt(b.dataset.person, 10)][0]]));
   },
 
-  // Everyone named (faces, a face's own name, hand tags): their largest face with the
-  // number of photos on it, most photos first. Tap one: all their faces.
   peopleHtml() {
     const all = Array.from(People.everyone()).filter(([, p]) => p.photos.size).sort((a, b) => b[1].photos.size - a[1].photos.size || a[0].localeCompare(b[0]));
     if (!all.length) return "";
@@ -2341,20 +2162,19 @@ const Stats = {
   wirePeople(box) {
     $$("[data-person]", box).forEach((b) => {
       const [n, p] = this.people[parseInt(b.dataset.person, 10)];
-      // The largest face: the clearest picture of them.
+
       if (p.faces.length) People.drawFace($("canvas", b), p.faces.reduce((a, f) => (f[4] * f[5] > a[4] * a[5] ? f : a)));
       b.onclick = () => {
         this.person = n;
         this.shownFaces = 60;
-        this.scrollBack = $("main").scrollTop; // where the list was, for Back
+        this.scrollBack = $("main").scrollTop;
         UI.push({ view: "stats", person: n });
         this.renderPerson();
         $("main").scrollTop = 0;
       };
     });
   },
-  // One person: all their faces, oldest first; tap a face for its photo. Photos tagged by
-  // hand (no face) open from the button under them.
+
   renderPerson() {
     const box = $("#stats-body");
     const p = People.everyone().get(this.person);
@@ -2382,13 +2202,13 @@ const Stats = {
       b.onclick = () => UI.open(rows.findIndex((r) => r.h === f[0]), rows);
     });
     $("#st-back").onclick = () => history.back();
-    // Rename here = the Names sheet of the People task, this name chosen (a merge, with Undo).
+
     $("#st-rename").onclick = () => People.namesSheet(this.person, (to) => {
       this.person = to;
       if (history.state && history.state.person) history.replaceState(Object.assign({}, history.state, { person: to }), "");
       this.renderPerson();
     });
-    // The person's tags: one ptag event each, under the name as shown (merged names read through canon).
+
     $("#pt-form").onsubmit = (ev) => {
       ev.preventDefault();
       const t = ev.target.t.value.trim();
@@ -2398,7 +2218,7 @@ const Stats = {
       this.renderPerson();
     };
     $$("[data-untag]", box).forEach((b) => (b.onclick = () => {
-      // Off under every name merged into this one, so the tag really goes.
+
       const k = People.canon(this.person), t = b.dataset.untag;
       for (const [n, ts] of Labels.ptags) if (People.canon(n) === k && ts.has(t)) Labels.add({ h: "", p: "" }, "ptag", { name: n, tag: t, on: false });
       UI.tagOptions();
@@ -2409,32 +2229,21 @@ const Stats = {
   },
 };
 
-// The last day a date may be: "2012" -> 2012-12-31, "2012-02" -> 2012-02-29, a day itself.
 function lastDay(d) {
   if (d.length >= 10) return d.slice(0, 10);
   if (d.length === 7) return d + "-" + String(new Date(Date.UTC(+d.slice(0, 4), +d.slice(5, 7), 0)).getUTCDate()).padStart(2, "0");
   return d.slice(0, 4) + "-12-31";
 }
 
-// Rows by date (no date last), then path.
 function byDate(rows) {
   return rows.slice().sort((a, b) => (dateOf(a) || "9").localeCompare(dateOf(b) || "9") || a.p.localeCompare(b.p));
 }
 
-// -- thumbnails ----------------------------------------------------------------
-
-// -- rotation (D36) -------------------------------------------------------------
-//
-// A label says how far to turn a photo (clockwise) to show it upright. The file
-// is never changed: each picture is turned on a canvas when shown (only photos
-// with the label pay for it). Face boxes and hand spots stay stored on the
-// unturned photo; pt/box turn them for showing, back() turns a tap back.
 const Rot = {
-  memo: new Map(), // key -> turned data URL (the last 120)
+  memo: new Map(),
 
   of(h) { return (Labels.get(h) || EMPTY_LABELS).rot || 0; },
 
-  // The picture at `url` turned `deg` (a JPEG data URL); `url` itself at 0.
   async src(url, deg, key) {
     if (!url || !deg) return url;
     const k = deg + "|" + (key || url);
@@ -2460,16 +2269,15 @@ const Rot = {
     return out;
   },
 
-  // A point (0-1 from the top left of the unturned photo) on the turned one.
   pt(x, y, deg) {
     if (deg === 90) return [1 - y, x];
     if (deg === 180) return [1 - x, 1 - y];
     if (deg === 270) return [y, 1 - x];
     return [x, y];
   },
-  // A tap on the turned photo, as a point on the unturned one.
+
   back(x, y, deg) { return this.pt(x, y, (360 - deg) % 360); },
-  // A box [x, y, w, h] of the unturned photo on the turned one.
+
   box(x, y, w, h, deg) {
     if (deg === 90) return [1 - y - h, x, h, w];
     if (deg === 180) return [1 - x - w, 1 - y - h, w, h];
@@ -2479,13 +2287,10 @@ const Rot = {
 };
 
 const Thumbs = {
-  queue: new Map(), // path -> [img elements]
+  queue: new Map(),
   timer: null,
   memo: new Map(),
 
-  // size: a Dropbox thumbnail size; the default one is cached under the bare
-  // hash (as before), others under hash@size. Shown turned by its rotation
-  // label (D36) unless raw (face crops cut by the unturned photo's boxes).
   async want(img, row, size, raw) {
     size = size || "w256h256";
     const key = size === "w256h256" ? row.h : row.h + "@" + size;
@@ -2502,7 +2307,6 @@ const Thumbs = {
     this.timer = setTimeout(() => this.flush(), 60);
   },
 
-  // A thumbnail of this photo already on the phone (the list's or a face's), turned, or null.
   async cached(row) {
     for (const size of ["w640h480", "w256h256"]) {
       const mkey = row.p + "@" + size;
@@ -2515,7 +2319,7 @@ const Thumbs = {
   async flush() {
     const first = this.queue.values().next().value;
     if (!first) return;
-    // One request per size, up to 25 photos.
+
     const batch = Array.from(this.queue.entries()).filter(([, q]) => q.size === first.size).slice(0, 25);
     batch.forEach(([k]) => this.queue.delete(k));
     if (this.queue.size) this.timer = setTimeout(() => this.flush(), 60);
@@ -2539,24 +2343,20 @@ const Thumbs = {
   },
 };
 
-// -- UI ------------------------------------------------------------------------
-
 const UI = {
-  list: [],   // what the grid shows, for prev/next in the viewer
+  list: [],
   at: -1,
   observer: null,
 
   toast(msg) {
     const t = $("#toast");
     t.textContent = msg;
-    t.classList.toggle("top", !$("#sheet").hidden); // a sheet keeps its buttons at the bottom
+    t.classList.toggle("top", !$("#sheet").hidden);
     t.hidden = false;
     clearTimeout(this.toastTimer);
     this.toastTimer = setTimeout(() => (t.hidden = true), msg.length > 90 ? 6000 : 3500);
   },
 
-  // how: "start" (first page: replaces the entry), "back" (from the history),
-  // else a tap (a new entry when the page changes).
   show(view, how) {
     if (how === "start") {
       history.replaceState({ view }, "");
@@ -2566,11 +2366,11 @@ const UI = {
     }
     this.current = view;
     $$(".view").forEach((v) => (v.hidden = v.id !== "view-" + view));
-    // A task (Duplicates) is part of Label.
+
     const tab = view === "review" || view === "faces" || view === "dates" || view === "uploads" || view === "order" ? "label" : view;
     $$("nav button").forEach((b) => b.classList.toggle("on", b.dataset.view === tab));
     lsSet("photos_view", view);
-    // The bag is for Search: its button shows there and on the bag itself.
+
     $("#bagbtn").hidden = view !== "search" && view !== "bag";
     $("#bagbtn").classList.toggle("on", view === "bag");
     if (this.selMode) this.endSelect();
@@ -2583,16 +2383,14 @@ const UI = {
     if (view === "dates") Dates.render();
     if (view === "order") { Order.line = ""; Order.sel.clear(); Order.render(); }
     if (view === "stats") {
-      // A person's faces come back only by Back (their history entry); the menu shows the calendar.
+
       Stats.person = how === "back" && this.top ? this.top.person || null : null;
       Stats.render();
-      // Back from a day opened in Search: the calendar where it was.
+
       if (how === "back" && !Stats.person && Stats.calScroll != null) $("main").scrollTop = Stats.calScroll;
     }
   },
 
-  // Nothing in the header while labels save normally; ⚠ only when saving
-  // failed (tap: try again). The full state is on the settings page.
   syncBadge() {
     const b = $("#sync");
     b.hidden = !Labels.stuck();
@@ -2600,7 +2398,6 @@ const UI = {
     if (this.current === "settings") this.settings();
   },
 
-  // Label: the annotation tasks, one row each with what is left to do.
   labelTasks() {
     const open = Review.openCount();
     const peopleOpen = People.openCount();
@@ -2639,7 +2436,6 @@ const UI = {
     this.renderGrid($("#grid"), rows);
   },
 
-  // Photos per row in the grids (1-4), remembered on this phone.
   cols() {
     const n = parseInt(lsGet("photos_cols") || "3", 10);
     return n >= 1 && n <= 4 ? n : 3;
@@ -2668,7 +2464,6 @@ const UI = {
     if (Bag.has(r.h)) tile.insertAdjacentHTML("beforeend", '<span class="badge bag">👜</span>');
   },
 
-  // A grid of tiles; a tap opens the viewer, or picks the photo while selecting.
   renderGrid(g, rows) {
     g._rows = rows;
     const n = this.cols();
@@ -2697,7 +2492,7 @@ const UI = {
         this.drawSelbar();
       };
       tile.onclick = (ev) => {
-        // The 👜 on a tile takes that photo out of the bag (not while selecting).
+
         if (this.selMode !== g.id && ev.target.closest(".badge.bag")) {
           Bag.remove([rows[i]]);
           this.refreshTile(rows[i]);
@@ -2707,14 +2502,14 @@ const UI = {
         if (this.selMode !== g.id) return this.open(i, rows);
         pick();
       };
-      // Hold a photo: start selecting with it (or pick it, if already selecting).
+
       let timer = null, x0 = 0, y0 = 0;
       const cancel = () => clearTimeout(timer);
       tile.onpointerdown = (ev) => {
         x0 = ev.clientX;
         y0 = ev.clientY;
         timer = setTimeout(() => {
-          // The finger is lifted after this: that click is not a tap.
+
           this.swallowClick = Date.now() + 800;
           if (this.selMode !== g.id) this.startSelect(g.id);
           if (!this.sel.has(r.h)) pick();
@@ -2732,7 +2527,6 @@ const UI = {
     });
   },
 
-  // -- selecting photos in a grid -------------------------------------------
   startSelect(id) {
     if (this.selMode) this.endSelect();
     this.selMode = id;
@@ -2745,7 +2539,7 @@ const UI = {
     this.selMode = null;
     this.sel = new Set();
     if (!id) return;
-    // After the sheet watcher: a selection ending inside a page change keeps that change's entry.
+
     queueMicrotask(() => this.syncLayer());
     $("#sel-" + id).hidden = true;
     document.body.classList.remove("selecting");
@@ -2767,7 +2561,7 @@ const UI = {
     const bar = $("#sel-" + id);
     const n = this.sel.size;
     const found = (Search.found || []).length;
-    const pickGrid = id !== "bag-grid"; // Search's grid or Add photos': selections go into the bag
+    const pickGrid = id !== "bag-grid";
     const inBag = pickGrid ? this.selectedRows(id).filter((r) => Bag.has(r.h)).length : 0;
     bar.innerHTML = '<span class="muted">' + n + " selected</span>" +
       '<button type="button" data-s="all">All shown</button>' +
@@ -2808,7 +2602,6 @@ const UI = {
     }
   },
 
-  // -- the bag ----------------------------------------------------------------
   bagBadge() {
     $("#bagcount").textContent = Bag.count();
     if (!$("#viewer").hidden && this.list) this.drawBagButton();
@@ -2825,7 +2618,7 @@ const UI = {
     this.bagChanged = true;
     this.refreshTile(r);
   },
-  // Label → Add photos: pick files, then label them here (or all at once from the bag).
+
   renderUploads(msg) {
     const rows = Uploads.rows.filter((r) => !(Labels.get(r.h) || {}).del);
     sortRows(rows, "old");
@@ -2845,7 +2638,7 @@ const UI = {
       ? rows.length + (rows.length === 1 ? " photo" : " photos") + (hid ? " (and " + marked + ", hidden; Empty bag drops them)" : "")
       : hid ? "Nothing to show: the " + marked + " are hidden. Empty bag drops them." : "The bag is empty.";
     $$(".bag-actions [data-batch], [data-bset], [data-flag], #bag-del, #bag-gif").forEach((b) => (b.disabled = !rows.length));
-    // ♥ / 🕓? on all; once every photo has it, the same button takes it off all.
+
     $$("[data-flag]").forEach((b) => {
       const all = rows.length && rows.every((r) => (Labels.get(r.h) || EMPTY_LABELS)[b.dataset.flag]);
       b.textContent = BAG_FLAGS[b.dataset.flag][all ? 1 : 0];
@@ -2857,7 +2650,7 @@ const UI = {
     if (this.undoBatch) $("#bag-undo").textContent = "↶ Undo: " + this.undoBatch.what;
     this.renderGrid($("#bag-grid"), rows);
   },
-  // A tag or album added to (on) or removed from (off) every photo in the bag.
+
   batch(op, on) {
     const rows = Bag.rows();
     const K = {
@@ -2885,17 +2678,17 @@ const UI = {
       let v = $("input", f).value.trim();
       if (!v) return;
       if (op === "tag") v = v.toLowerCase();
-      // A person: the name as shown may be a merge target, so names reading as it count.
+
       const names = (r) => Array.from((Labels.get(r.h) || EMPTY_LABELS).people).filter((n) => People.canon(n) === People.canon(v));
       if (op === "person") return this.batchPerson(rows, v, on, names);
       const has = (r) => {
         const s = Labels.get(r.h);
         return !!(s && (op === "event" ? s.event === v : s[K.set].has(v)));
       };
-      // Only photos whose label changes get an event (and an undo).
+
       const change = rows.filter((r) => has(r) !== on);
       const fields = { [op]: v, on };
-      // Events: a photo is in one at most (it moves). Events may overlap in time (D31).
+
       const before = new Map(change.map((r) => [r.h, (Labels.get(r.h) || EMPTY_LABELS).event]));
       if (op === "event" && on && f.dataset.force !== v) {
         const moved = change.filter((r) => before.get(r.h));
@@ -2914,7 +2707,7 @@ const UI = {
       sheet.hidden = true;
       const what = (on ? "added " : "removed ") + noun + " “" + v + "” " + (on ? "to " : "from ") + change.length;
       this.undoBatch = change.length ? { op, fields: Object.assign({}, fields, { on: !on }), rows: change, what } : null;
-      // Undo of an event: each photo back in the event it was in before.
+
       if (op === "event" && on && change.length) this.undoBatch.restore = () => {
         const back = new Map();
         change.forEach((r) => { const b = before.get(r.h) || ""; if (!back.has(b)) back.set(b, []); back.get(b).push(r); });
@@ -2926,8 +2719,7 @@ const UI = {
       this.renderBag();
     };
   },
-  // A hand person tag on (or off) every photo in the bag. Off takes every name
-  // reading as it (merged names); Undo puts each back, with its spot.
+
   batchPerson(rows, v, on, names) {
     const change = rows.filter((r) => !!names(r).length !== on);
     let list, back;
@@ -2951,10 +2743,7 @@ const UI = {
     this.afterBatch();
     this.renderBag();
   },
-  // A date or a place set on (or cleared from) every photo in the bag. The photos
-  // had their own, so Undo puts back what each one had. A date also answers 🕓?
-  // (Undo flags it again). Checked first: one day for photos from different days
-  // (their days are lost). Dates may be bounds and places partial (D43).
+
   batchSet(kind) {
     const rows = Bag.rows();
     const sheet = $("#sheet");
@@ -3016,7 +2805,7 @@ const UI = {
       const fields = DateInput.read(f);
       if (typeof fields === "string") return this.toast(fields);
       const key = JSON.stringify(fields);
-      // A day (or finer) given to photos from several days: each loses its own.
+
       const full = days.filter((d) => d.length === 10);
       if (f.dataset.force !== key && !fields.rel && full.length > 1 && fields.d.length >= 10) {
         f.dataset.force = key;
@@ -3025,8 +2814,7 @@ const UI = {
       apply(fields, "set the date " + dateText({ date: fields.d, dateTo: fields.to, rel: fields.rel, approx: fields.approx }));
     };
   },
-  // ♥ or 🕓? on every photo in the bag (off when all have it). No question
-  // asked: only the photos that change get an event, and Undo reverses them.
+
   batchFlag(op) {
     const rows = Bag.rows();
     const has = (r) => !!(Labels.get(r.h) || EMPTY_LABELS)[op];
@@ -3039,8 +2827,7 @@ const UI = {
     this.afterBatch();
     this.renderBag();
   },
-  // 🗑 on every photo in the bag: a label only, nothing is deleted. They leave
-  // the bag view (and everything but Search with the box ticked); Undo brings them back.
+
   batchDel() {
     const rows = Bag.rows();
     const sheet = $("#sheet");
@@ -3064,8 +2851,7 @@ const UI = {
       this.renderBag();
     };
   },
-  // After a change to the whole bag the bag is emptied (the photos are done with),
-  // unless “Keep the bag after a change” is ticked. Undo puts them back in.
+
   keepBag() { return lsGet("photos_bag_keep") === "1"; },
   afterBatch() {
     if (!this.undoBatch || this.keepBag()) return;
@@ -3088,7 +2874,6 @@ const UI = {
     this.renderBag();
   },
 
-  // After a turn: the photo again in the viewer, its tiles, and Today if it shows it.
   rotated(r) {
     if (!$("#viewer").hidden && this.list[this.at] === r) this.drawViewer();
     ["#grid", "#bag-grid", "#up-grid"].forEach((id) => {
@@ -3100,9 +2885,6 @@ const UI = {
     if ((this.todayRows || []).some((x) => x.h === r.h)) this.today(false);
   },
 
-  // Re-draws the badges of the search tiles showing this photo after a label
-  // changes. A photo just marked to delete leaves the results (unless the
-  // search shows them) when the viewer closes, so swiping is not disturbed.
   refreshTile(r) {
     ["#grid", "#bag-grid", "#up-grid"].forEach((id) => {
       const g = $(id);
@@ -3112,8 +2894,6 @@ const UI = {
     });
   },
 
-  // After the viewer closes: photos marked to delete disappear from Today and
-  // from the search results (unless the search shows them).
   hideDeleted() {
     this.bagBadge();
     const showdel = Search.filters().showdel;
@@ -3121,15 +2901,14 @@ const UI = {
       const s = this.gridRows && Labels.get(this.gridRows[tile.dataset.i].h);
       tile.hidden = !!(s && s.del && !showdel);
     });
-    // Today re-draws when one of its photos is now marked (here or, after a
-    // sync, on another phone); the bag drops them too.
+
     const gone = (r) => (Labels.get(r.h) || {}).del;
     if (this.delChanged || (this.todayRows || []).some(gone)) {
       this.delChanged = false;
       this.today(false);
     }
     if (!$("#view-bag").hidden && $("#bag-grid")._rows && $("#bag-grid")._rows.some(gone)) this.bagChanged = true;
-    // Photos taken out of the bag while viewing it leave it now.
+
     if (this.bagChanged) {
       this.bagChanged = false;
       if (!$("#view-bag").hidden) this.renderBag();
@@ -3147,12 +2926,8 @@ const UI = {
     this.drawViewer();
   },
 
-  // Android's back gesture walks the browser history, so the viewer and each
-  // page switch get an entry: back closes the photo, then returns to the page
-  // before. Forms and selecting have no entry of their own: back dismisses
-  // them and puts the consumed entry back.
   push(state) {
-    // A page or photo opened from a sheet takes the sheet's entry: Back skips the sheet.
+
     if (this.layer) {
       this.layer = false;
       history.replaceState(state, "");
@@ -3162,18 +2937,13 @@ const UI = {
     this.top = state;
   },
 
-  // A sheet or selecting, over a page, has a history entry of its own, pushed
-  // when it opens from a tap: Back closes it, and closed by a button its entry is
-  // taken back. Entries are never added while handling Back: Chrome makes the
-  // back gesture skip entries added without a tap, and enough of them sent Back
-  // out of the app (a full reload) instead of closing a photo.
   layer: false,
   skipPop: false,
   overlay() { return !$("#sheet").hidden || !!this.selMode; },
   syncLayer() {
     const open = this.overlay();
     if (open && !this.layer) {
-      // Without a tap (a sheet at start, a long press) there is no entry: Back then leaves the page.
+
       if (navigator.userActivation && !navigator.userActivation.isActive) return;
       history.pushState(Object.assign({}, this.top, { layer: true }), "");
       this.layer = true;
@@ -3186,18 +2956,18 @@ const UI = {
   onBack(ev) {
     if (this.skipPop) { this.skipPop = false; return; }
     const st = ev.state || { view: "today" };
-    // Back over a sheet or selecting closes that (the sheet first) and stays on the page.
+
     if (this.layer) {
       this.layer = false;
       if (!$("#sheet").hidden) $("#sheet").hidden = true;
       else this.endSelect();
       return;
     }
-    // One opened without an entry closes too, and Back goes on.
+
     if (!$("#sheet").hidden) $("#sheet").hidden = true;
     if (this.selMode) this.endSelect();
     this.top = st;
-    // Back from a search started on a photo: the photo again, as it was.
+
     if (st.viewer && $("#viewer").hidden && this.photoReturn) {
       const pr = this.photoReturn;
       this.photoReturn = null;
@@ -3212,7 +2982,7 @@ const UI = {
     }
     if (!$("#viewer").hidden && !st.viewer) return this.closeNow();
     if (st.view && st.view !== this.current) this.show(st.view, "back");
-    // Stats: back from a person's faces to the calendar (or to another person).
+
     else if (st.view === "stats" && (st.person || null) !== Stats.person) {
       Stats.person = st.person || null;
       Stats.render();
@@ -3220,7 +2990,6 @@ const UI = {
     }
   },
 
-  // ✕ or Escape: the same as back, so the history stays in step.
   close() {
     if (this.top && this.top.viewer) history.back();
     else this.closeNow();
@@ -3258,8 +3027,7 @@ const UI = {
       }
       return;
     }
-    // At once: the small thumbnail already on the phone (blurred) or the stack of
-    // prints, with a note, until the big picture is loaded and decoded.
+
     media.innerHTML = '<div class="v-wait">' + Loader.svg(Loader.CARDS.length - 1) + '<span>Loading the photo…</span></div>';
     const small = await Thumbs.cached(r);
     if (this.list[this.at] !== r) return;
@@ -3276,17 +3044,16 @@ const UI = {
     img.alt = "";
     img.draggable = false;
     img.src = url;
-    try { await img.decode(); } catch (e) { /* shown anyway: the browser draws it when it can */ }
+    try { await img.decode(); } catch (e) {  }
     if (this.list[this.at] !== r) return;
     media.innerHTML = "";
     media.appendChild(img);
     Zoom.reset();
-    // The next photo, ready for a swipe.
+
     const nx = this.list[this.at + 1];
     if (nx && nx.k !== "video") this.bigUrl(nx);
   },
-  // The big preview (2048 px, turned), the last few kept in memory so going back and
-  // forth is instant; null when Dropbox has none.
+
   big: new Map(),
   async bigUrl(r) {
     const k = r.p + "@" + Rot.of(r.h);
@@ -3330,8 +3097,7 @@ const UI = {
     $$("[data-unevent]").forEach((b) => (b.onclick = () => this.label("event", { event: b.dataset.unevent, on: false })));
     $$("[data-unperson]").forEach((b) => (b.onclick = () => this.unperson(b.dataset.unperson)));
   },
-  // Remove a hand tag: the name as shown may be a merge target, so every name
-  // on the photo that reads as it goes.
+
   unperson(name) {
     const s = Labels.get(this.list[this.at].h);
     for (const n of s ? Array.from(s.people) : []) if (People.canon(n) === name) this.label("person", { name: n, on: false });
@@ -3340,7 +3106,7 @@ const UI = {
   label(op, fields) {
     const r = this.list[this.at];
     Labels.add(r, op, fields);
-    // A date set by hand answers "date looks wrong".
+
     if (op === "date" && fields.d && (Labels.get(r.h) || EMPTY_LABELS).baddate) Labels.add(r, "baddate", { on: false });
     this.drawInfo();
     this.refreshTile(r);
@@ -3351,8 +3117,6 @@ const UI = {
     }
   },
 
-  // Everything known about the photo, why it has its date, and one-tap date
-  // fixes from the evidence (a label, like typing it under Date).
   info() {
     const r = this.list[this.at];
     const s = Labels.get(r.h) || EMPTY_LABELS;
@@ -3364,7 +3128,7 @@ const UI = {
       .map(([k, v]) => [k, (v || "").slice(0, 10)])
       .filter(([, v]) => v && v !== (d || "").slice(0, 10));
     const sheet = $("#sheet");
-    // What can be changed, each with its button; the evidence and file details below.
+
     const ed = (k, v, btn) => "<span>" + esc(k) + "</span><span>" + v + "</span>" + (btn || "<span></span>");
     const btn = (kind, text) => '<button type="button" data-edit="' + kind + '">' + text + "</button>";
     const chips = (arr, cls, attr) => '<span class="chips">' + arr.map((t) => '<span class="chip ' + cls + '">' + esc(t) +
@@ -3433,10 +3197,10 @@ const UI = {
     sheet.hidden = false;
     const f = $("form", sheet);
     f.onsubmit = (ev) => { ev.preventDefault(); sheet.hidden = true; };
-    // A quarter turn clockwise per tap (D36); the sheet redraws with the photo turned.
+
     if ($("[data-rot]", f)) $("[data-rot]", f).onclick = () => { this.label("rot", { deg: (Rot.of(r.h) + 90) % 360 }); this.info(); };
     Thumbs.want($("#ph-fig img", f), r, "w640h480");
-    // + Person here: the next tap on the photo places the person (a dashed ring), then the name.
+
     $("#ph-add", f).onclick = () => {
       const fig = $("#ph-fig", f), on = !fig.classList.contains("picking");
       fig.classList.toggle("picking", on);
@@ -3451,13 +3215,13 @@ const UI = {
         return;
       }
       const b = $("img", fig).getBoundingClientRect();
-      // Stored on the unturned photo, so it stays right if the turn changes.
+
       const [ux, uy] = Rot.back(Math.min(1, Math.max(0, (ev.clientX - b.left) / b.width)),
         Math.min(1, Math.max(0, (ev.clientY - b.top) / b.height)), deg);
       const x = Math.round(ux * 1000) / 1000, y = Math.round(uy * 1000) / 1000;
       this.ask("person", () => this.info(), { x, y });
     };
-    // Editing from here comes back here.
+
     $$("[data-edit]", f).forEach((b) => (b.onclick = () => this.ask(b.dataset.edit, () => this.info())));
     $$("[data-i-untag]", f).forEach((b) => (b.onclick = () => { this.label("tag", { tag: b.dataset.iUntag, on: false }); this.info(); }));
     $$("[data-i-unevent]", f).forEach((b) => (b.onclick = () => { this.label("event", { event: b.dataset.iUnevent, on: false }); this.info(); }));
@@ -3469,8 +3233,6 @@ const UI = {
     }));
   },
 
-  // Search from this photo: its day (or month/year when that is all that is
-  // known) and any of the people in it, filled into Search and run.
   searchFrom() {
     const r = this.list[this.at];
     const d = (dateOf(r) || "").slice(0, 10);
@@ -3512,7 +3274,7 @@ const UI = {
     sheet.hidden = false;
     const f = $("form", sheet);
     $("[data-cancel]", f).onclick = () => (sheet.hidden = true);
-    // Copies and moments are usually wanted from any date; by meaning, around this day.
+
     $$("input[name=sim]", f).forEach((b) => (b.onchange = () => {
       const pick = $("input[name=day][value='" + (b.value === "subject" ? "around" : "") + "']", f) || $("input[name=day][value='']", f);
       if (b.value && pick) pick.checked = true;
@@ -3535,14 +3297,14 @@ const UI = {
       form.place.value = atPlace ? lab.place.place : "";
       Search.extra = who.map((n) => ({ key: "people", value: n }));
       tg.forEach((t) => Search.extra.push({ key: "tags", value: t }));
-      // One album filter at a time in Search: the first one picked.
+
       if (every) Search.extra.unshift({ key: "md", value: d.slice(5) });
       $$("[data-hevent]", f).filter((b) => b.checked).forEach((b) => Search.extra.push({ key: "event", value: b.dataset.hevent }));
       if (pick === "around") Search.setAround(d, parseInt(f.days.value, 10));
       if (sim) Search.extra.unshift({ key: "sim", value: r.h + ":" + sim });
       Search.drawChips();
       sheet.hidden = true;
-      // The viewer's history entry stays below the search: back returns to this photo.
+
       this.photoReturn = { list: this.list, at: this.at };
       this.closeNow();
       this.show("search");
@@ -3550,7 +3312,6 @@ const UI = {
     };
   },
 
-  // The original file, saved by the browser under its own name.
   async download() {
     const r = this.list[this.at];
     UI.toast("Downloading " + r.name + "…");
@@ -3568,8 +3329,6 @@ const UI = {
     }
   },
 
-  // A small form sheet for date / place / move / tag; then() runs when it closes
-  // (the Info sheet reopens itself that way).
   ask(kind, then, extra) {
     const r = this.list[this.at];
     const s = Labels.get(r.h) || {};
@@ -3596,7 +3355,7 @@ const UI = {
         ok: (f) => f.v && this.label("face", { n: extra.n, name: f.v, on: true }),
         clear: extra && ((s.faces && s.faces.has(extra.n)) || (s.unknown && s.unknown.has(extra.n)))
           ? () => this.label("face", { n: extra.n, name: "", on: false }) : null,
-        // Someone real but not known: not named, and out of the group it was put in.
+
         alt: ["Unknown person", () => this.label("face", { n: extra.n, name: "", unknown: true, on: true })],
       },
       album: {
@@ -3694,10 +3453,8 @@ const UI = {
     $("#dl-folders").innerHTML = opts(this.folders);
   },
 
-  // Fills the search form's fixed lists from the index.
   filterOptions() {
-    // The date pickers run from the first photo to the last.
-    // A date known only to the year or month counts from its first day to its last.
+
     const days = Index.rows.map((r) => r.d).filter(Boolean).map((d) => d.slice(0, 10)).sort();
     if (days.length) {
       const first = (days[0] + "-01-01").slice(0, 10);
@@ -3712,8 +3469,6 @@ const UI = {
     this.tagOptions();
   },
 
-  // Tags and albums change with labels: re-draw the rows' lists (unless one
-  // is being chosen right now).
   tagOptions() {
     if (!$("#addf-value").childElementCount) Search.drawChips();
   },
@@ -3725,16 +3480,6 @@ const UI = {
     Search.restore(f);
   },
 
-  // Today: the photos of this day from every earlier year, one per draw, the years
-  // taking turns (v122): each draw is the next year, and within a year the next of
-  // its photos, so every year comes up as often however many photos it has. A
-  // year with few photos starts them again while bigger years go on; a round ends
-  // when every photo was shown. Random order off: years oldest first, photos by
-  // time; on: years and photos shuffled, fixed for the day (a new shuffle each round).
-  // Each mode keeps its own place. A draw is opening the app or tapping Today
-  // (advance true or undefined); advance=false re-draws the photo shown (after
-  // a photo is marked to delete) if it is still there. Below it, one photo
-  // from each year on this day, the shown one marked.
   async today(advance) {
     const t = todayString();
     const byYear = Daily.years(t);
@@ -3750,9 +3495,7 @@ const UI = {
     let cur = {};
     try { cur = JSON.parse(lsGet(key) || "{}"); } catch (e) { cur = {}; }
     if (cur.t !== t) cur = { t, e: 0, i: -1, p: null };
-    // Draw n is year n % Y, and that year's photo number floor(n / Y) (from the start
-    // again once its photos run out); a round is Y times the biggest year's count.
-    // The varying part first: FNV mixes a change at the end of a string poorly ("2020".."2026" kept their order).
+
     const shuffle = (rows, salt) => rows.slice().sort((x, z) => hashString(x + "#" + salt) - hashString(z + "#" + salt));
     const roundOf = (e) => {
       const ys = rnd ? shuffle(Array.from(byYear.keys()), t + "#" + e + "y") : Array.from(byYear.keys()).sort();
@@ -3766,7 +3509,7 @@ const UI = {
     let round = roundOf(cur.e);
     const at = (n) => { const k = n % round.ys.length, rows = round.per[k]; return rows[Math.floor(n / round.ys.length) % rows.length]; };
     let i = cur.i;
-    // advance=false: the same draw again, if its photo is still the one there.
+
     if (!(advance === false && i >= 0 && i < round.n && at(i).p === cur.p)) {
       i += 1;
       if (i >= round.n) { cur.e += 1; i = 0; round = roundOf(cur.e); }
@@ -3780,7 +3523,7 @@ const UI = {
       (rnd ? " in random order" : " (oldest first)") + (round.ys.length > 1 ? ", tap ↻ for the next year" : all.length > 1 ? ", tap ↻ for the next" : "");
     const year = dateOf(r).slice(0, 4);
     this.dayPick.set(year, r);
-    // Each other year shows the photo it last showed today, unless that one is gone.
+
     const pickOf = (y) => {
       const rows = byYear.get(y);
       let x = this.dayPick.get(y);
@@ -3804,7 +3547,7 @@ const UI = {
     $("#daily-random", box).onchange = (ev) => { lsSet("todayRandom", ev.target.checked ? "1" : "0"); this.today(false); };
     $("#daily-next", box).onclick = () => this.today(true);
     await this.dailyPhoto(box, r);
-    // One photo from every year on this day, oldest first; the one above is marked.
+
     const strip = $("#daily-more");
     strip.innerHTML = "";
     const strip_ = Array.from(byYear.keys()).sort().map(pickOf);
@@ -3824,8 +3567,6 @@ const UI = {
     strip.appendChild(g);
   },
 
-  // Today's photo into its button: the loading stack until it is in; on a
-  // failure, the reason, and a tap tries again (else a tap opens the photo).
   async dailyPhoto(box, r) {
     const img = $("img", box);
     const wait = $(".photo-wait", box);
@@ -3843,7 +3584,6 @@ const UI = {
     $(".daily-photo", box).onclick = () => (failed ? this.today(false) : this.open(0, [r]));
   },
 
-  // No photo on this day in any year: a favourite, a place or a year instead.
   async todayFallback(t) {
     const pick = Daily.pick(t);
     this.todayRows = pick ? [pick.row] : [];
@@ -3889,7 +3629,8 @@ const UI = {
         row("Sync now", '<button id="s-sync">Sync</button>') +
         row("All labels as a file", '<button id="s-export">Download</button>')) +
       group("App", row("Version " + esc(CONFIG.APP_VERSION), '<button id="s-update">Check for update</button>') +
-        row("Data fields<small>What the app knows about each photo, and where it is kept</small>", '<button id="s-fields">Show</button>')) +
+        row("Data fields<small>What the app knows about each photo, and where it is kept</small>", '<button id="s-fields">Show</button>') +
+        row("Data map<small>Where the data lives and who may change it</small>", '<button id="s-map">Show</button>')) +
       (Backend.mock
         ? group("Dropbox", row('<span class="warn">Mock mode</span><small>Test data from the dev server, not Dropbox</small>', ""))
         : group("Dropbox",
@@ -3909,70 +3650,27 @@ const UI = {
       a.download = "photo-labels-" + todayString() + ".jsonl";
       a.click();
     };
-    $("#s-fields").onclick = () => this.fieldsSheet();
+    $("#s-fields").onclick = () => this.docSheet("fields.html");
+    $("#s-map").onclick = () => this.docSheet("map.html");
     const man = $("#s-dropbox");
     if (man) man.onclick = () => this.dropboxSheet();
   },
 
-  // ⚙ → Data fields: every field of the photo list and of a label event, and where each lives.
-  fieldsSheet() {
-    const dl = (pairs) => '<dl class="fields">' + pairs.map(([k, v]) => "<dt>" + esc(k) + "</dt><dd>" + esc(v) + "</dd>").join("") + "</dl>";
+  async docSheet(name) {
     const sheet = $("#sheet");
-    sheet.innerHTML = '<form class="info"><h3>Data fields</h3>' +
-      '<p class="muted small">Three kinds of data: the photo list (made by the nightly job, read only), the labels (made here, one log per phone) ' +
-      "and the machine files (duplicates, faces, meaning search; made on Pluto). Nothing here changes a photo file.</p>" +
-      "<h4>1. Photo list</h4>" +
-      '<p class="small">Dropbox <code>' + esc(CONFIG.INDEX_PATH) + "</code> (gzipped JSON <code>{v, built, cols, rows}</code>, one row per photo), " +
-      "built by <code>imgrepo/app_index.py</code>; this phone keeps a copy in IndexedDB until it changes. Now " +
-      Index.rows.length.toLocaleString() + " rows, built " + esc(String(Index.built).replace("T", " ").slice(0, 16)) + ".</p>" +
-      dl([
-        ["p", "Dropbox path"], ["h", "content hash (the photo's id everywhere)"], ["s", "size in bytes"],
-        ["d", "date shown: YYYY-MM-DD HH:MM, YYYY-MM-DD, YYYY-MM, YYYY or empty"],
-        ["ds", "where d came from: exif, video, name, folder, none"], ["k", "photo or video"],
-        ["pat", "file-name pattern"], ["dev", "device or app that named the file"], ["al", "album (undated folders only)"],
-        ["ex", "embedded date (EXIF / video), even if not trusted"], ["exs", "what the date check made of it (exif, suspicious, …)"],
-        ["exr", "why it was suspicious"], ["cam", "camera make and model"], ["nd", "date in the file name"],
-        ["cm", "file's modified time in Dropbox"], ["op", "where the file lived before filing (_manifest.json)"],
-        ["osrc", "how its folder date was found then"], ["fp", "64-bit picture fingerprint (dHash), similar search"],
-      ]) +
-      "<h4>2. Labels</h4>" +
-      '<p class="small">Append-only logs, one per phone (or computer): <code>/Apps/photo-labeler' + esc(CONFIG.EVENTS_DIR) + "/&lt;device&gt;.jsonl</code>, " +
-      "one JSON event per line; this phone also keeps its own in localStorage and the others' in IndexedDB. " +
-      "All logs are replayed in time order, the last event wins. Backed up nightly to git (<code>data/events/</code>). " +
-      "This phone: " + Labels.own.length.toLocaleString() + " events, " + Object.keys(Labels.others).length + " other logs.</p>" +
-      dl([
-        ["id", "device + time + random"], ["t", "when (ISO time)"], ["by", "the name set in ⚙ (or rule:<name> from the computer)"],
-        ["h, p", "the photo's hash and path (empty for person and review events)"], ["op", "the kind of change, below"],
-      ]) +
-      '<p class="small">Each op and its own fields:</p>' +
-      dl([
-        ["fav", "on: ♥"], ["del", "on: 🗑 (a label only, nothing deleted)"], ["baddate", "on: 🕓? date looks wrong"],
-        ["tag", "tag, on"], ["event", "event, on (one event per photo)"], ["album", "album, on: no longer made (D41, albums became events)"],
-        ["person", "name, on, x, y (spot 0-1, optional)"], ["face", "n (face number), name or unknown, on"],
-        ["ptag", "name, tag, on: a tag on a person"],
-        ["date", "d, to (range) or rel (after / before), approx: a date given by hand"],
-        ["place", "country, city, addr, lat, lon (each optional) + place (the same as one line)"],
-        ["rot", "deg: 0, 90, 180, 270 to show upright"], ["seq", "line, pos: place on a hand-made timeline"],
-        ["dup", "of, on: this is a copy of that photo"], ["move", "to: a folder wish (nothing is moved)"],
-        ["review", "ref, verdict (keep, merge, open, …), anchor, to: an answer to a machine claim"],
-      ]) +
-      "<h4>3. Machine files</h4>" +
-      '<p class="small">In the labels app folder, made on Pluto, read only here; without them the screen that uses them is empty.</p>' +
-      dl([
-        [CONFIG.ML_PATH, "duplicate claims (imgrepo/dups.py): Tasks → Duplicates"],
-        [CONFIG.FACES_PATH, "face clusters {clusters: [{id, faces: [[hash, n, x, y, w, h, size]]}], loose} (faces_cluster.py): People"],
-        [CONFIG.CLIP_META_PATH + " + .bin", "CLIP vectors (int8) and their hashes (clip.py): search by meaning"],
-      ]) +
-      "<h4>4. On this phone only</h4>" +
-      '<p class="small">Settings and the bag (localStorage <code>photos_*</code>), the thumbnails (IndexedDB). Not synced.</p>' +
-      '<div class="row"><button type="button" data-cancel>Close</button></div></form>';
+    sheet.innerHTML = '<form class="info doc"><p class="muted">Loading…</p></form>';
     sheet.hidden = false;
+    let text = "";
+    try { text = await Backend.readDoc(name); } catch (e) { text = ""; }
+    const live = name === "fields.html"
+      ? '<p class="muted small">This phone: ' + Index.rows.length.toLocaleString() + " photos in the list (built " +
+        esc(String(Index.built).replace("T", " ").slice(0, 16)) + "), " + Labels.own.length.toLocaleString() + " label events from here, " +
+        Object.keys(Labels.others).length + " other logs.</p>" : "";
+    sheet.innerHTML = '<form class="info doc">' + (text || '<p class="muted">Not found: run <code>python -m imgrepo.app_docs</code> on a computer.</p>') +
+      live + '<div class="row"><button type="button" data-cancel>Close</button></div></form>';
     $("[data-cancel]", sheet).onclick = () => (sheet.hidden = true);
   },
 
-  // Disconnect lives here, a screen away from the settings, so it is not hit by
-  // accident: the first tap only explains (toast), a second within a few
-  // seconds disconnects. Labels waiting to be saved are saved first.
   dropboxSheet() {
     const sheet = $("#sheet");
     sheet.innerHTML = '<form class="info"><h3>Dropbox connection</h3>' +
@@ -4002,18 +3700,11 @@ const UI = {
   },
 };
 
-// -- zoom in the viewer ---------------------------------------------------------
-//
-// Pinch to zoom (up to 6x), drag to move the zoomed photo any way, double tap
-// to zoom in at that point or back out. Not zoomed, a sideways swipe moves to
-// the next photo as before. The photo never leaves the screen: it is held so
-// an edge stops at the screen's edge.
-
 const Zoom = {
   s: 1, x: 0, y: 0,
   img() { return $("#v-media img"); },
   reset() { this.s = 1; this.x = 0; this.y = 0; this.apply(); },
-  // Keep the photo covering what it can of the screen.
+
   clamp() {
     const img = this.img(), box = $("#v-media");
     if (!img) return;
@@ -4026,12 +3717,12 @@ const Zoom = {
     const img = this.img();
     if (img) img.style.transform = this.s === 1 ? "" : "translate(" + this.x + "px," + this.y + "px) scale(" + this.s + ")";
   },
-  // A point on screen, relative to the middle of the viewer (where the photo's middle rests).
+
   rel(t) {
     const r = $("#v-media").getBoundingClientRect();
     return { x: t.clientX - r.left - r.width / 2, y: t.clientY - r.top - r.height / 2 };
   },
-  // Zoom to scale s keeping the photo point under screen point m still (from the state at start: s0, x0, y0, m0).
+
   zoomAt(s, m, st) {
     this.s = Math.max(1, Math.min(6, s));
     this.x = m.x - (st.m.x - st.x) * this.s / st.s;
@@ -4074,7 +3765,7 @@ const Zoom = {
     media.addEventListener("touchend", (e) => {
       if (!st) return;
       const was = st;
-      if (e.touches.length) { begin(e); return; } // a finger lifted mid pinch: go on with the other
+      if (e.touches.length) { begin(e); return; }
       st = null;
       if (was.mode === "swipe" && was.moved) {
         const dx = was.p.x - was.m.x;
@@ -4082,7 +3773,7 @@ const Zoom = {
         return;
       }
       if (was.mode === "pinch" || was.moved) return;
-      // A tap: two within 300 ms zoom in at that point, or back out.
+
       const now = Date.now();
       if (now - lastTap < 300) {
         lastTap = 0;
@@ -4115,17 +3806,11 @@ function askName(force) {
   };
 }
 
-// -- the Dates task: photos marked 🕓?, one at a time ------------------------------
-//
-// The answer is as much as the person knows: a year, a month, a day; "about"; or a
-// range ("between 2006 and 2007-03"). Help on the card: the evidence behind the date
-// shown, and the nearest photos from the same camera in its file numbering (a camera
-// numbers its photos in order, so a dated neighbour brackets this one).
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const Dates = {
   at: 0,
-  last: null, // the last answer saved: {d, to, approx}, offered as "Same as last"
-  undo: null, // the last photo answered: {r, before}
+  last: null,
+  undo: null,
 
   queue() {
     const q = Index.rows.filter((r) => {
@@ -4140,16 +3825,14 @@ const Dates = {
     q.forEach((r) => n.set(r.folder, (n.get(r.folder) || 0) + 1));
     return q.sort((a, b) => n.get(b.folder) - n.get(a.folder) || a.folder.localeCompare(b.folder) || a.name.localeCompare(b.name, undefined, { numeric: true }));
   },
-  // Off by default: folders with the most 🕓? photos first, by name in each (a series side by side).
+
   random() { return lsGet("photos_dt_random") === "1"; },
 
-  // "IMGP0349.JPG" -> ["IMGP", 349]; names without a number give null.
   numbered(name) {
     const m = name.match(/^(.*?)(\d{3,})\D*$/);
     return m ? [m[1].toLowerCase(), parseInt(m[2], 10)] : null;
   },
 
-  // Up to 3 dated photos on each side, same camera and same name pattern, by file number.
   neighbours(r) {
     const me = this.numbered(r.name);
     if (!me || !r.cam) return [];
@@ -4157,7 +3840,7 @@ const Dates = {
     for (const x of Index.rows) {
       if (x === r || x.cam !== r.cam) continue;
       const s = Labels.get(x.h);
-      if (s && s.baddate) continue; // its date is the question too
+      if (s && s.baddate) continue;
       const k = this.numbered(x.name);
       if (!k || k[0] !== me[0] || Math.abs(k[1] - me[1]) > 400) continue;
       const d = dateText(s) || dateOf(x);
@@ -4225,7 +3908,6 @@ const Dates = {
     this.wire(r);
   },
 
-  // The form as a date label, or a message saying what is wrong.
   read(f) {
     const y = f.y.value.trim(), m = f.m.value, d = f.d.value;
     if (!/^(18|19|20)\d\d$/.test(y)) return "Give at least the year (4 digits)";
@@ -4248,7 +3930,7 @@ const Dates = {
     Labels.add(r, "date", label);
     if (s.baddate) Labels.add(r, "baddate", { on: false });
     this.last = label;
-    this.render(); // the photo leaves the queue; the next one takes its place
+    this.render();
     Review.badge();
   },
 
@@ -4300,21 +3982,9 @@ const Dates = {
   },
 };
 
-// -- face clusters and the People task -------------------------------------------
-//
-// A cluster is a machine claim (imgrepo/faces_cluster.py, by auto_face_v1):
-// "these faces are one person". A person answers it with a "review" event,
-// ref "face:<cluster id>": verdict person (with a name and the faces that are
-// not that person), mixed (several people) or not_face. The cluster id is a
-// hash of its members, so it changes when clusters are rebuilt; the answer
-// also keeps the cluster's best face (anchor), and a rebuilt cluster with the
-// same best face counts as answered. Labels only: no photo is tagged, moved
-// or hidden by an answer.
-
 const FACE_VERDICTS = { person: "Named", mixed: "Several people", not_face: "Not faces", unknown: "Unknown people" };
 const FACE_PAGE = 30;
-// Faces filter cuts, on People.faceSize: a face box this share of the photo across.
-// At 0.1: about 10k of the 16.6k photos with a grouped face; at 0.2 about 5k (2026-12-03).
+
 const FACE_FORE = 0.1, FACE_CLOSE = 0.2;
 
 const People = {
@@ -4331,7 +4001,7 @@ const People = {
     let rev = null;
     try {
       rev = await Backend.facesRev();
-    } catch (e) { /* offline: the saved copy */ }
+    } catch (e) {  }
     const cached = await Store.get("kv", "faces");
     let bytes;
     if (cached && (rev === null || cached.rev === rev)) {
@@ -4347,17 +4017,15 @@ const People = {
     const data = JSON.parse(text);
     this.by = data.by || "";
     this.list = data.clusters || [];
-    // v2: the faces in no group (alone, or too small for grouping), same rows.
+
     this.loose = data.loose || [];
   },
-  // A name given to this one face in Details (op face), or "".
+
   faceName(f) {
     const s = Labels.get(f[0]);
     return (s && s.faces && s.faces.get(f[1])) || "";
   },
-  // hash -> size of the largest face, as the square root of its share of the
-  // photo (0.1 = a face box a tenth of the photo across). Faces whose group was
-  // answered "not faces" do not count, nor do faces named "not a face".
+
   faceSize() {
     if (this._fs && this._fsList === this.list && this._fsN === Labels.applied) return this._fs;
     const m = new Map();
@@ -4375,12 +4043,12 @@ const People = {
   },
 
   key(f) { return f[0] + ":" + f[1]; },
-  // A face marked "unknown person" (D37).
+
   isUnknown(f) {
     const s = Labels.get(f[0]);
     return !!(s && s.unknown && s.unknown.has(f[1]));
   },
-  // The faces still worth showing: photo in the list and not marked to delete.
+
   faces(c) {
     return c.faces.filter((f) => {
       const r = Index.byHash.get(f[0]);
@@ -4404,9 +4072,7 @@ const People = {
     this.anchors = null;
     return this.list.filter((c) => this.isOpen(c) && this.faces(c).length >= 3).length;
   },
-  // A name merged into another (event ref "name:<from>", verdict merge, to)
-  // reads as that other name everywhere: People, Search, suggestions. Chains
-  // are followed; a loop stops where it would repeat.
+
   canon(name) {
     const seen = new Set();
     let n = name;
@@ -4429,8 +4095,6 @@ const People = {
     Labels.add({ h: "", p: "" }, "review", { ref: "name:" + from, verdict: "open" });
   },
 
-  // The photos with a face of this person: every face of each group named
-  // so (or by a name merged into it), except the faces marked as not this person.
   photosOf(name) {
     this.anchors = null;
     name = this.canon(name);
@@ -4447,14 +4111,14 @@ const People = {
     }
     return out;
   },
-  // The people tagged by hand in one photo (canonical names), but those already named by a face.
+
   handIn(h) {
     const s = Labels.get(h);
     if (!s || !s.people.size) return [];
     const faced = new Set(this.namesIn(h));
     return Array.from(new Set(Array.from(s.people, (n) => this.canon(n)))).filter((n) => !faced.has(n)).sort((a, b) => a.localeCompare(b));
   },
-  // hash -> [[cluster, face]], built once per face file.
+
   byPhoto() {
     if (this._bp && this._bpList === this.list) return this._bp;
     const m = new Map();
@@ -4470,11 +4134,7 @@ const People = {
     this._bpList = this.list;
     return m;
   },
-  // The faces found in one photo, each with what its group was answered:
-  // named (label = the name), open (not answered yet), wrong (marked not that
-  // person), mixed, not_face.
-  // A name given to the face itself wins; loose faces (in no group) are open,
-  // marked small under the grouping size.
+
   facesIn(h) {
     return (this.byPhoto().get(h) || []).map(([c, f]) => {
       if (this.isUnknown(f)) return { f, state: "unknown", label: "unknown person" };
@@ -4487,8 +4147,7 @@ const People = {
         if ((rv.wrong || []).includes(this.key(f))) return { f, state: "wrong", label: "? (not " + this.canon(rv.name) + ")" };
         return { f, state: "named", label: this.canon(rv.name) };
       }
-      // A group answered "unknown" (D37 for a whole group): real faces of no one known;
-      // the faces marked wrong in it are left open.
+
       if (rv.verdict === "unknown") {
         if ((rv.wrong || []).includes(this.key(f))) return { f, state: "open", label: "?" };
         return { f, state: "unknown", label: "unknown person" };
@@ -4496,13 +4155,13 @@ const People = {
       return { f, state: rv.verdict, label: rv.verdict === "mixed" ? "several" : "not a face" };
     });
   },
-  // The people named in one photo (from the answered face groups), sorted.
+
   namesIn(h) {
     const out = new Set();
     for (const x of this.facesIn(h)) if (x.state.startsWith("named")) out.add(x.label);
     return Array.from(out).sort((a, b) => a.localeCompare(b));
   },
-  // Names by use: how many groups were given each (merged names counted as their target).
+
   nameUse() {
     const n = new Map();
     for (const [ref, e] of Labels.reviews) {
@@ -4516,8 +4175,7 @@ const People = {
     }
     return n;
   },
-  // Up to 8 names for what is typed: names starting with it first, then names
-  // with a word starting with it, then any containing it; most used first in each.
+
   suggest(typed) {
     const use = this.nameUse();
     const t = typed.trim().toLowerCase();
@@ -4543,8 +4201,7 @@ const People = {
     this.anchors = null;
     const q = this.list.filter((c) => this.faces(c).length >= 3 && (this.tab === "open") === this.isOpen(c));
     if (this.tab === "done") q.sort((a, b) => this.answer(b).t.localeCompare(this.answer(a).t));
-    // Random (open list only): a shuffle kept until it is turned off and on again,
-    // so ‹ › walk the same order. Off: largest first, as in the file.
+
     else if (this.random()) {
       const seed = taskSeed("photos_pp_seed");
       q.sort((a, b) => hashString(seed + a.id) - hashString(seed + b.id));
@@ -4552,11 +4209,10 @@ const People = {
     this.queue = q;
     this.at = Math.max(0, Math.min(this.at, q.length - 1));
   },
-  random() { return lsGet("photos_pp_random") === "1"; }, // off by default: largest group first
-  // Photo switch (on unless turned off): a tap opens the face's photo (to tell who it is);
-  // off, a tap marks the face as not this person.
+  random() { return lsGet("photos_pp_random") === "1"; },
+
   tapPhoto() { return lsGet("photos_pp_tap") !== "mark"; },
-  // Faces per row, chosen on the screen and kept on this phone.
+
   cols() {
     const n = parseInt(lsGet("photos_pp_cols") || "4", 10);
     return n >= 2 && n <= 6 ? n : 4;
@@ -4572,7 +4228,7 @@ const People = {
     Review.badge();
     const body = $("#faces-body");
     const n = this.queue.length;
-    // One row: back, which list, where in it, names, undo.
+
     let html = '<div class="pp-head"><button id="pp-back" aria-label="Back to the tasks">‹ Tasks</button>' +
       '<select id="pp-tab" aria-label="Show">' +
       '<option value="open"' + (this.tab === "open" ? " selected" : "") + ">Needs review</option>" +
@@ -4621,7 +4277,7 @@ const People = {
         '<button id="pp-reopen">↶ Undo this answer</button>' +
         '<button id="pp-skip"' + (this.at < this.queue.length - 1 ? "" : " disabled") + ' aria-label="Next">›</button></div></div>';
     } else {
-      // Pinned to the bottom of the screen, so it is there however far the faces scroll.
+
       html += '<div class="pp-bar"><div class="pp-sugg" id="pp-sugg"></div>' +
         '<form id="pp-form" class="pp-row"><input id="pp-name" placeholder="Who is this?" autocomplete="off" enterkeyhint="done">' +
         '<button type="submit" class="primary">Name it</button></form>' +
@@ -4632,13 +4288,12 @@ const People = {
     return html + "</div>";
   },
 
-  // Each face cut from its photo's thumbnail, a square around the box.
   drawFaces() {
     const c = this.queue[this.at];
     const fs = this.faces(c).slice(0, this.shown);
     $$("#faces-body .face").forEach((b) => this.drawFace($("canvas", b), fs[parseInt(b.dataset.face, 10)]));
   },
-  // One face (a row [hash, n, x, y, w, h, ...]) onto a canvas: a square around its box.
+
   drawFace(cv, f) {
     const img = new Image();
     img.onload = () => {
@@ -4653,9 +4308,7 @@ const People = {
     };
     Thumbs.want(img, Index.byHash.get(f[0]), "w640h480", true);
   },
-  // Every named person at once (Stats): canonical name -> {photos: Set of hashes, faces: [face rows]}.
-  // The same rules as photosOf (group answers less the faces marked wrong, a face's own name,
-  // hand tags without a face); photos marked to delete left out. Kept until labels or faces change.
+
   everyone() {
     if (this._ev && this._evList === this.list && this._evN === Labels.applied) return this._ev;
     const m = new Map();
@@ -4687,9 +4340,6 @@ const People = {
     return m;
   },
 
-  // Names…: merge one name into another (pedro_baby into Pedro), or rename
-  // by merging into a new name; the merges so far, each with Undo.
-  // From Stats (pick = a name): that name is chosen, and done(new name) runs after the merge.
   namesSheet(pick, done) {
     const sheet = $("#sheet");
     const names = this.names();
@@ -4710,13 +4360,13 @@ const People = {
     sheet.hidden = false;
     const f = $("form", sheet);
     $("[data-cancel]", f).onclick = () => (sheet.hidden = true);
-    // The People task redraws only when it is open (the sheet may come from Stats).
+
     const redraw = () => { if (UI.current === "faces") this.render(); };
     $$("[data-unmerge]", f).forEach((b) => (b.onclick = () => {
       this.unmerge(b.dataset.unmerge);
       this.namesSheet(pick, done);
       redraw();
-      // Back on the name taken back when the one shown is gone (renamed and undone).
+
       if (done && pick) done(this.everyone().has(this.canon(pick)) ? this.canon(pick) : this.canon(b.dataset.unmerge));
     }));
     if (pick) f.to.focus();
@@ -4725,7 +4375,7 @@ const People = {
       const from = f.from.value, to = f.to.value.trim();
       if (!from || !to) return;
       if (to === from) return UI.toast("Same name");
-      // Merging into a name that already leads back here would make a loop.
+
       if (this.canon(to) === from) return UI.toast(to + " is already merged into " + from);
       this.merge(from, to);
       UI.toast(from + " merged into " + this.canon(to));
@@ -4755,7 +4405,7 @@ const People = {
     const c = this.list.find((x) => x.id === id);
     if (!c) return;
     const rv = this.answer(c);
-    // The open answer goes on the ref the answer was given on, so it replaces it.
+
     Labels.add(Index.byHash.get(c.faces[0][0]), "review", { ref: rv ? rv.ref : "face:" + c.id, verdict: "open", anchor: this.key(c.faces[0]) });
     this.last = null;
     this.render();
@@ -4780,7 +4430,7 @@ const People = {
       const fs = this.faces(this.queue[this.at]);
       const i = parseInt(b.dataset.face, 10);
       if (this.tapPhoto()) {
-        // The photos of the faces on screen, so swiping walks this group.
+
         const rows = [], at = new Map();
         fs.slice(0, this.shown).forEach((g) => {
           const r = Index.byHash.get(g[0]);
@@ -4820,33 +4470,26 @@ const People = {
   },
 };
 
-// -- Order task: photos put in time order by hand (D38) -------------------------
-//
-// Scanned photos rarely have a date, but their order is often known. A timeline is
-// a list of groups, oldest at the top; a group is photos of about the same time.
-// Each photo on one is a label {op: "seq", line, pos}: the photos with the same pos
-// make a group, groups go by pos. Only the order is kept (no date is written): the
-// dated photos on the line show the range each group must fall in.
 const Order = {
   line: "",
-  sel: new Set(), // hashes picked, moved together
-  undo: null, // {what, list: [[row, seq before]]}
+  sel: new Set(),
+  undo: null,
   drag: null,
   press: null,
-  cur: null, // the unsorted photo in the tray
+  cur: null,
   curAt: 0,
   trayOff: false,
 
   newId() { return "t" + Date.now().toString(36); },
   seq(r) { return (Labels.get(r.h) || EMPTY_LABELS).seq || null; },
-  // A date that can bound the groups around it: a hand date, else the photo's own unless marked 🕓?.
+
   known(r) {
     const s = Labels.get(r.h) || EMPTY_LABELS;
     if (s.date) return s.rel ? "" : s.date.slice(0, 10);
     if (s.baddate || !r.d) return "";
     return r.d.slice(0, 10);
   },
-  // Every timeline: id -> number of photos on it.
+
   lines() {
     const m = new Map();
     for (const s of Labels.state.values()) if (s.seq && !s.del) m.set(s.seq.line, (m.get(s.seq.line) || 0) + 1);
@@ -4856,8 +4499,7 @@ const Order = {
     const t = parseInt(id.slice(1), 36);
     return "Timeline of " + (isFinite(t) ? new Date(t).toLocaleDateString() : id) + " (" + n + ")";
   },
-  // Which timeline to show: the one kept, if the bag has photos on it (or the bag is empty);
-  // else the one with most of the bag's photos; else a new one.
+
   pickLine(bag) {
     if (this.line) return;
     const on = new Map();
@@ -4878,7 +4520,7 @@ const Order = {
     }
     const gs = Array.from(by, ([pos, rows]) => ({ pos, rows: rows.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })) }))
       .sort((a, b) => a.pos - b.pos);
-    // lo: the latest date known above a group; hi: the earliest below it.
+
     const ds = gs.map((g) => g.rows.map((r) => this.known(r)).filter(Boolean).sort());
     let run = "";
     gs.forEach((g, i) => { g.dates = ds[i]; g.lo = run; const d = ds[i][ds[i].length - 1]; if (d && d > run) run = d; });
@@ -4886,14 +4528,10 @@ const Order = {
     for (let i = gs.length - 1; i >= 0; i--) { gs[i].hi = run; const d = ds[i][0]; if (d && (!run || d < run)) run = d; }
     return gs;
   },
-  // a before b, for dates known to different precision ("1985" is not before "1985-06").
+
   before(a, b) { return a < b && !b.startsWith(a); },
   short(d) { return d.slice(0, 7); },
 
-  // One photo across, big enough to tell what it is (v115: five a row was too small).
-  // Between the photos, the temporal marks: each group starts with a mark (its dates,
-  // or the range the dated photos around it leave). The unsorted photos come one at a
-  // time in the tray below; ⤵ Here or ＋ puts that one (or the photos picked above).
   render() {
     const box = $("#order-body");
     const bag = Bag.rows();
@@ -4954,7 +4592,7 @@ const Order = {
   },
 
   selRows() { return Array.from(this.sel, (h) => Index.byHash.get(h)).filter(Boolean); },
-  // What ⤵ Here and ＋ move: the photos picked on the timeline, else the tray's photo.
+
   subject() {
     if (this.sel.size) return this.selRows();
     const r = this.cur && Index.byHash.get(this.cur);
@@ -4968,7 +4606,6 @@ const Order = {
     $("#order-body").classList.toggle("picking", n > 0);
   },
 
-  // Writes [row, fields] seq labels at once; Undo puts back what each photo had.
   write(list, what) {
     if (!list.length) return;
     this.undo = { what, list: list.map(([r]) => [r, this.seq(r)]) };
@@ -4989,8 +4626,7 @@ const Order = {
   into(rows, i) {
     this.write(rows.map((r) => [r, { line: this.line, pos: this.gs[i].pos }]), "into a group");
   },
-  // A new group in the gap k (0 = above the first group): halfway between its neighbours,
-  // or, after many splits, every group numbered again 1024 apart.
+
   newGroup(rows, k) {
     const gs = this.gs, moving = new Set(rows.map((r) => r.h));
     if (!gs.length) return this.write(rows.map((r) => [r, { line: this.line, pos: 0 }]), "new group");
@@ -5009,7 +4645,7 @@ const Order = {
   out(rows) {
     this.write(rows.filter((r) => { const q = this.seq(r); return q && q.line === this.line; }).map((r) => [r, { line: "" }]), "unsorted");
   },
-  // The photos in the order shown (timeline, then unsorted), from this one.
+
   openAt(h) {
     const rows = this.gs.flatMap((g) => g.rows).concat(this.unsorted);
     const i = rows.findIndex((r) => r.h === h);
@@ -5024,7 +4660,7 @@ const Order = {
       t.onclick = () => {
         if (this.dragged) { this.dragged = false; return; }
         const h = t.dataset.h;
-        // The tray's photo opens big; a photo on the timeline is picked (to move it).
+
         if (t.classList.contains("or-tray-p")) return this.openAt(h);
         this.sel.has(h) ? this.sel.delete(h) : this.sel.add(h);
         t.classList.toggle("sel", this.sel.has(h));
@@ -5051,7 +4687,6 @@ const Order = {
     $("#or-out").onclick = () => this.out(this.selRows());
   },
 
-  // Hold a photo (no moving) to drag it, with the others picked if it is one of them.
   startDrag(p) {
     if (this.press !== p) return;
     this.press = null;
@@ -5101,7 +4736,7 @@ const Order = {
     else if (d.over.dataset.g != null) this.into(d.rows, +d.over.dataset.g);
     else this.out(d.rows);
   },
-  // Once, at start: the moves and ends of a press or drag, wherever the finger goes.
+
   init() {
     window.addEventListener("pointermove", (ev) => {
       if (this.drag) return this.moveDrag(ev.clientX, ev.clientY);
@@ -5114,30 +4749,21 @@ const Order = {
     };
     window.addEventListener("pointerup", end(true));
     window.addEventListener("pointercancel", end(false));
-    // While dragging the page must not scroll under the finger.
+
     window.addEventListener("touchmove", (ev) => { if (this.drag) ev.preventDefault(); }, { passive: false });
   },
 };
 
-// -- machine claims and the Copies screen --------------------------------------
-//
-// A claim is made by a machine (imgrepo/dups.py): "these photos are the same
-// picture". It is never a fact until a person answers it. The answer is a
-// "review" event (who, when, verdict, keeper, which copies); approving also
-// labels each extra photo "copy of the keeper" (dup) and "to delete" (del).
-// Labels only: nothing is moved, hidden or deleted. A wrong claim is kept with
-// its answer, for diagnosis and training.
-
 const Claims = {
   list: [],
-  byHash: new Map(), // photo hash -> claims that mention it
+  byHash: new Map(),
   by: "",
 
   async load() {
     let rev = null;
     try {
       rev = await Backend.mlRev();
-    } catch (e) { /* offline: the saved copy */ }
+    } catch (e) {  }
     const cached = await Store.get("kv", "ml");
     let bytes;
     if (cached && (rev === null || cached.rev === rev)) {
@@ -5164,14 +4790,14 @@ const Claims = {
 const VERDICTS = { same: "Same picture", different: "Different", burst: "Burst or similar, not a copy", keep: "Keep both", trash: "All trash" };
 
 const Review = {
-  tab: "open",   // "open": needs review, "done": answered
-  order: "big", // big (default): most photos first; random; close: most alike first; far: least
+  tab: "open",
+  order: "big",
   at: 0,
   queue: [],
   keep: null,
   diff: new Set(),
   last: null,
-  bulk: null, // the claims the last "all bursts" answered, for its Undo
+  bulk: null,
 
   rows(c) {
     return c.members.map((h) => Index.byHash.get(h)).filter(Boolean);
@@ -5198,7 +4824,7 @@ const Review = {
   },
   badge() {
     const n = this.openCount() + People.openCount() + Dates.queue().length;
-    // Short (3.6k), so the menu fits a phone with the bag button showing.
+
     $("#rvcount").textContent = n ? (n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1) + "k" : String(n)) : "";
     if (UI.current === "label") UI.labelTasks();
   },
@@ -5286,7 +4912,7 @@ const Review = {
       this.render();
     };
     if ($("#rv-undo")) $("#rv-undo").onclick = () => (this.bulk ? this.reopenAll() : this.reopen(this.last));
-    // Every claim still open answered "Keep both" (burst) at once: two taps, as it is many.
+
     let armed = 0;
     if ($("#rv-allburst")) $("#rv-allburst").onclick = (ev) => {
       if (Date.now() - armed > 5000) {
@@ -5314,7 +4940,7 @@ const Review = {
     }
     $("#rv-same").onclick = () => this.decide("same");
     $("#rv-different").onclick = () => this.decide("different");
-    // Bursts and edits (sepia, crops...): both stay, only the answer is recorded.
+
     $("#rv-keep").onclick = () => this.decide("keep");
     $("#rv-trash").onclick = () => this.decide("trash");
     $("#rv-prev").onclick = () => { this.at--; this.keep = null; this.diff.clear(); this.render(); };
@@ -5332,8 +4958,7 @@ const Review = {
       UI.toast("Every copy is marked 'not the same': use Different");
       return;
     }
-    // "trash": the whole group is junk (screenshots of documents...): every photo, keeper
-    // included, gets 🗑 and no copy label.
+
     const trashed = (verdict === "trash" ? rows : same).filter((r) => !(Labels.get(r.h) || EMPTY_LABELS).del);
     if (same.length) Labels.addMany(same, "dup", { of: keepH, ref: c.id, on: true });
     if (trashed.length) Labels.addMany(trashed, "del", { on: true, ref: c.id });
@@ -5344,11 +4969,10 @@ const Review = {
     this.bulk = null;
     this.keep = null;
     this.diff.clear();
-    // No toast here: it covered the buttons for 3.5 s; the count and "Undo last" show the answer.
+
     this.render();
   },
 
-  // "Keep both" on every open claim: only answers, no labels; one batch, so Undo takes them all back.
   allBurst() {
     const batch = "app-" + Date.now().toString(36);
     const list = this.queue.filter((c) => this.isOpen(c)).map((c) => {
@@ -5374,7 +4998,6 @@ const Review = {
     this.render();
   },
 
-  // Takes back an answer: the labels it added go, and the claim is open again.
   reopen(id) {
     const rv = Labels.reviews.get(id);
     const c = Claims.list.find((x) => x.id === id);
@@ -5388,7 +5011,6 @@ const Review = {
   },
 };
 
-// "Failed to fetch" is the browser's word for no connection.
 function friendlyError(e) {
   return /failed to fetch|networkerror|load failed/i.test(e.message || "") ? "no connection to Dropbox" : e.message;
 }
@@ -5413,24 +5035,16 @@ async function syncNow(loud) {
   }
 }
 
-// -- loading picture ---------------------------------------------------------
-//
-// The app icon's stack of prints, filling up: one print lands per step done,
-// and the next one keeps dropping onto the stack while its step runs. The last
-// print (with the picture) lands when everything is ready.
 const Loader = {
-  // [x, y, angle, colour] of each print, bottom first (icon-source.svg).
+
   CARDS: [[32.2, 38.8, -0.5, "#f8f5ee"], [33, 36.7, 1, "#d3c7ad"], [31.5, 34.6, -1.8, "#f4efe4"],
     [33.3, 32.5, 0.6, "#ddd2bc"], [32.1, 30.4, -1.4, "#efe7d6"], [33.4, 28.3, 1.6, "#d8cdb5"],
     [31.8, 26.2, -0.8, "#f1ebde"], [33.1, 24.1, 1.2, "#e6dcc7"], [32.5, 22, -1, "#f8f5ee"]],
 
-  // A picture on every print: [sky, sun or moon, hills], mirrored every other
-  // print; the top one is the icon's own.
   SCENES: [["#f7c59f", "#fff3c4", "#7a4e3a"], ["#2c3e66", "#f4f1de", "#14213d"], ["#bfe3c0", "#ffe066", "#2f7d32"],
     ["#ffd6e0", "#ff8fab", "#6d597a"], ["#a2d2ff", "#ffffff", "#3d5a80"], ["#e9c46a", "#f4a261", "#264653"],
     ["#cdeac0", "#f9c74f", "#577590"], ["#f4a259", "#ffe8a3", "#5b3a29"], ["#9fd0e0", "#f2b84b", "#1f5a55"]],
 
-  // The picture with `done` prints landed (of 9) and the next one dropping.
   svg(done) {
     const cards = this.CARDS.map(([x, y, a, c], i) => {
       const cx = x + 21.5, cy = y + 21.5;
@@ -5447,7 +5061,6 @@ const Loader = {
       cards + "</svg>";
   },
 
-  // Start-up screen: step i of `steps` (0-based), with what is happening below.
   step(i, steps, text) {
     const box = $("#status");
     const done = Math.min(this.CARDS.length - 1, Math.round(i * (this.CARDS.length - 1) / steps));
@@ -5457,15 +5070,12 @@ const Loader = {
     $(".ldr-sub", box).textContent = "Step " + Math.min(i + 1, steps) + " of " + steps;
   },
 
-  // Start-up failed: the message and a button to start again.
   fail(text) {
     const box = $("#status");
     box.innerHTML = '<p class="warn">' + esc(text) + '</p><button class="primary" id="ldr-retry">Try again</button>';
     $("#ldr-retry").onclick = () => location.reload();
   },
 };
-
-// -- start ---------------------------------------------------------------------
 
 function connectScreen() {
   const box = $("#connect");
@@ -5480,18 +5090,15 @@ function connectScreen() {
   $$("[data-k]", box).forEach((b) => (b.onclick = () => Auth[b.dataset.k].startLogin()));
 }
 
-// Chrome's "Desktop site" lays the page out 980 px wide and shrinks it: say so.
 function checkDesktopMode() {
-  // Compare with the screen's side in the page's own orientation: an app opened
-  // in landscape is wide without being a desktop site. Checked again on resize.
+
   const coarse = window.matchMedia("(pointer: coarse)").matches;
   const banner = $("#desktop-mode");
   const wide = window.innerWidth > window.innerHeight;
   const side = wide ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height);
   banner.hidden = !(coarse && window.innerWidth > 1.5 * side);
   if (banner.hidden) return;
-  // Chrome keeps "Desktop site" per site (all of ramon-astudillo.github.io)
-  // and applies it to apps added to the home screen too.
+
   banner.textContent = "Chrome shows this site as a desktop site, so everything is tiny. In Chrome: ⋮ → Settings → " +
     "Site settings → Desktop site: remove this site from the list (or turn Desktop site off), then reopen the app.";
 }
@@ -5538,8 +5145,7 @@ async function start() {
   UI.syncBadge();
   UI.bagBadge();
   UI.colPickers();
-  // With the logs kept from last time the app opens on them and syncs behind;
-  // the first time on a phone it waits for them.
+
   if (await Labels.loadCache()) {
     UI.tagOptions();
     syncNow(false).then(() => {
@@ -5562,8 +5168,7 @@ async function start() {
     UI.toast("Face groups: " + friendlyError(e));
   }
   Loader.step(5, STEPS, "Getting today's photo…");
-  // CLIP vectors (about 20 MB the first time): in the background, then the
-  // search offers Shows / Describe, and a search that needs them runs again.
+
   Clip.load().then(() => {
     if (!Clip.ready) return;
     Search.drawChips();
@@ -5573,7 +5178,7 @@ async function start() {
   Review.badge();
   UI.tagOptions();
   UI.restoreFilters();
-  // The start-up screen stays until today's photo is in (or its failure is shown there).
+
   await UI.today();
   Loader.step(6, STEPS, "Ready");
   $("#status").hidden = true;
@@ -5591,14 +5196,14 @@ function wire() {
     ev.preventDefault();
     Search.run();
   };
-  // Clear all: dates, place and the added filters (order and Random stay).
+
   $("#filters").onreset = () => setTimeout(() => {
     Search.extra = [];
     Search.drawChips();
     Search.drawClear();
     Search.run();
   }, 0);
-  // Any change searches again (the place box on Enter or leaving it).
+
   ["from", "to", "place"].forEach((n) => ($("#filters")[n].onchange = () => {
     Search.drawChips();
     Search.run();
@@ -5635,8 +5240,7 @@ function wire() {
     $$("#grid .tile").forEach((tl) => UI.tileBadges(tl, $("#grid")._rows[tl.dataset.i]));
   };
   window.addEventListener("popstate", (ev) => UI.onBack(ev));
-  // The page never scrolls (only <main> does): whatever moved it (the keyboard closing,
-  // a field brought into view) is put back once no field is being typed in.
+
   const typing = () => { const el = document.activeElement; return !!el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName); };
   const unshift = () => { if (!typing() && (window.scrollY || window.scrollX)) window.scrollTo(0, 0); };
   window.addEventListener("scroll", unshift);
@@ -5644,7 +5248,7 @@ function wire() {
   if (window.visualViewport) window.visualViewport.addEventListener("resize", () => setTimeout(unshift, 150));
   Order.init();
   $("#bag-order").onclick = () => UI.show("order");
-  // Every sheet opening or closing, however it happens, keeps its history entry in step.
+
   new MutationObserver(() => UI.syncLayer()).observe($("#sheet"), { attributes: true, attributeFilter: ["hidden"] });
   document.addEventListener("click", (ev) => {
     if (UI.swallowClick && Date.now() < UI.swallowClick) {
@@ -5712,7 +5316,7 @@ function wire() {
     const s = Labels.get(UI.list[UI.at].h);
     UI.label("del", { on: !(s && s.del) });
   };
-  // A quarter turn clockwise per tap; four taps bring it back (D36).
+
   $("#v-download").onclick = () => UI.download();
   $$("[data-ask]").forEach((b) => (b.onclick = () => UI.ask(b.dataset.ask)));
   document.addEventListener("keydown", (ev) => {
@@ -5735,7 +5339,7 @@ if ("serviceWorker" in navigator && !new URLSearchParams(location.search).has("m
   navigator.serviceWorker.register("sw.js").catch(() => {});
 }
 if (MIXED && !sessionStorage.getItem("photos_heal")) {
-  // Files of different versions: start over from the server, once per session.
+
   sessionStorage.setItem("photos_heal", "1");
   document.body.insertAdjacentHTML("afterbegin", '<p style="padding:16px">Updating the app…</p>');
   dropOwnCaches().finally(reloadFresh);

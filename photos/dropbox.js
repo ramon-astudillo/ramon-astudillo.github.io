@@ -1,13 +1,3 @@
-// Dropbox access for the photo app: two OAuth2 PKCE logins (no SDK).
-//
-//   viewer  - Full Dropbox, READ-ONLY scopes: the index, thumbnails, photos.
-//   labels  - App folder, read/write: the label logs, nothing else.
-//
-// The page never calls a Dropbox endpoint that moves, deletes or writes
-// outside the labels app folder; with the viewer token Dropbox would refuse
-// it anyway. Backend (below) is what app.js uses; Mock is the same interface
-// against webapp/dev_server.py, for testing without Dropbox.
-
 function makeAuth(name, appKey) {
   const LS_REFRESH = "photos_" + name + "_refresh_token";
   const SS_VERIFIER = "photos_" + name + "_pkce_verifier";
@@ -46,8 +36,6 @@ function makeAuth(name, appKey) {
     window.location.assign("https://www.dropbox.com/oauth2/authorize?" + params);
   }
 
-  // Exchanges ?code= when this login's state came back. The code is
-  // single-use, so the URL is cleaned before the exchange.
   async function finishLogin(code) {
     const verifier = sessionStorage.getItem(SS_VERIFIER);
     sessionStorage.removeItem(SS_VERIFIER);
@@ -95,7 +83,6 @@ const Auth = {
   viewer: makeAuth("viewer", CONFIG.VIEWER_APP_KEY),
   labels: makeAuth("labels", CONFIG.LABELS_APP_KEY),
 
-  // Call once on load: finishes whichever login just redirected back.
   async handleRedirect() {
     const url = new URL(window.location.href);
     const code = url.searchParams.get("code");
@@ -111,11 +98,6 @@ const Auth = {
   },
 };
 
-// -- Dropbox calls -------------------------------------------------------------
-
-// A fetch that tries again (after 0.8 s, then 2.5 s) when the network drops the
-// request before any answer ("Failed to fetch" on a phone). Only for calls that
-// change nothing on Dropbox, so a repeat is harmless.
 async function readFetch(url, opts) {
   const waits = [800, 2500];
   for (let i = 0; ; i++) {
@@ -143,7 +125,7 @@ async function rpc(auth, endpoint, args) {
 async function contentCall(auth, endpoint, args, body) {
   const headers = {
     Authorization: "Bearer " + (await auth.getToken()),
-    // Non-ASCII in this header must be escaped (Dropbox docs, "HTTP headers").
+
     "Dropbox-API-Arg": JSON.stringify(args).replace(/[\u007f-￿]/g,
       (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0")),
   };
@@ -154,16 +136,11 @@ async function contentCall(auth, endpoint, args, body) {
   return resp;
 }
 
-// Testing on the phone over USB (adb reverse): the page is opened as
-// localhost, and the photo list comes from webapp/dev_server.py instead of
-// Dropbox. Photos and labels still use the real Dropbox. Never true on the
-// published page.
 const LOCAL_INDEX = ["localhost", "127.0.0.1"].includes(location.hostname);
 
 const DropboxBackend = {
   mock: false,
 
-  // The index file's revision, to skip re-downloading an unchanged one.
   async indexRev() {
     if (LOCAL_INDEX) return (await (await fetch("mock/index-rev")).text()) || null;
     const r = await rpc(Auth.viewer, "files/get_metadata", { path: CONFIG.INDEX_PATH });
@@ -177,7 +154,6 @@ const DropboxBackend = {
     return resp.arrayBuffer();
   },
 
-  // Machine claims file (imgrepo/dups.py): revision (null: no file) and bytes.
   async mlRev() {
     if (LOCAL_INDEX) return (await (await fetch("mock/ml-rev")).text()) || null;
     const r = await rpc(Auth.labels, "files/get_metadata", { path: CONFIG.ML_PATH });
@@ -191,7 +167,6 @@ const DropboxBackend = {
     return resp.arrayBuffer();
   },
 
-  // Face clusters file (imgrepo/faces_cluster.py): revision (null: no file) and bytes.
   async facesRev() {
     if (LOCAL_INDEX) return (await (await fetch("mock/faces-rev")).text()) || null;
     const r = await rpc(Auth.labels, "files/get_metadata", { path: CONFIG.FACES_PATH });
@@ -205,7 +180,6 @@ const DropboxBackend = {
     return resp.arrayBuffer();
   },
 
-  // CLIP files (imgrepo/clip.py): one revision for both (null: none), then each file's bytes.
   async clipRev() {
     if (LOCAL_INDEX) return (await (await fetch("mock/clip-rev")).text()) || null;
     const a = await rpc(Auth.labels, "files/get_metadata", { path: CONFIG.CLIP_META_PATH });
@@ -220,7 +194,6 @@ const DropboxBackend = {
     return resp.arrayBuffer();
   },
 
-  // paths -> { path: dataURL or null }, up to 25 per call.
   async thumbs(paths, size) {
     const out = {};
     const resp = await readFetch("https://content.dropboxapi.com/2/files/get_thumbnail_batch", {
@@ -238,14 +211,12 @@ const DropboxBackend = {
     return out;
   },
 
-  // A 4-hour link to the original file (photos too big for a thumbnail, videos).
   async link(path) {
     const r = await rpc(Auth.viewer, "files/get_temporary_link", { path });
     if (r.error) throw new Error("Could not open " + path);
     return r.link;
   },
 
-  // The original file, as a Blob (read-only token: files/download).
   async download(path) {
     const resp = await contentCall(Auth.viewer, "files/download", { path });
     if (!resp) throw new Error("not found on Dropbox");
@@ -254,7 +225,7 @@ const DropboxBackend = {
 
   async listEventFiles() {
     const r = await rpc(Auth.labels, "files/list_folder", { path: CONFIG.EVENTS_DIR });
-    if (r.error) return []; // folder not made yet: no labels anywhere
+    if (r.error) return [];
     let entries = r.entries;
     let page = r;
     while (page.has_more) {
@@ -269,15 +240,16 @@ const DropboxBackend = {
     return resp ? resp.text() : "";
   },
 
-  // Only this phone's own log, overwritten whole (it only ever grows).
+  async readDoc(name) {
+    const resp = await contentCall(Auth.labels, "files/download", { path: CONFIG.DOCS_DIR + "/" + name });
+    return resp ? resp.text() : "";
+  },
+
   async writeEvents(name, text) {
     await contentCall(Auth.labels, "files/upload",
       { path: CONFIG.EVENTS_DIR + "/" + name, mode: "overwrite", mute: true }, text);
   },
 
-  // A photo from this phone into the labels app folder (D35): never overwrites
-  // (a same name gets " (1)"). Big files go in 8 MB parts. Returns Dropbox's
-  // metadata (path_display, content_hash, size).
   async upload(file, onPart) {
     const path = CONFIG.UPLOADS_DIR + "/" + file.name;
     const commit = { path, mode: "add", autorename: true, mute: true,
@@ -302,13 +274,11 @@ const DropboxBackend = {
     return resp.json();
   },
 
-  // Photos waiting to be filed tonight (app uploads, _staging/manual_add), read
-  // with the viewer token (Full Dropbox, read only).
   async listWaiting() {
     const out = [];
     for (const folder of CONFIG.WAITING_FOLDERS) {
       let page = await rpc(Auth.viewer, "files/list_folder", { path: folder, recursive: true });
-      if (page.error) continue; // not made yet
+      if (page.error) continue;
       for (;;) {
         page.entries.filter((e) => e[".tag"] === "file").forEach((e) => out.push(e));
         if (!page.has_more) break;
@@ -319,9 +289,12 @@ const DropboxBackend = {
   },
 };
 
-// Same interface, served by webapp/dev_server.py (?mock in the URL).
 const MockBackend = {
   mock: true,
+  async readDoc(name) {
+    const r = await fetch("mock/doc?name=" + encodeURIComponent(name));
+    return r.ok ? r.text() : "";
+  },
   async indexRev() {
     return (await (await fetch("mock/index-rev")).text()) || null;
   },
