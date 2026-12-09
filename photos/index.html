@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="123">
+<html lang="en" data-v="124">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -537,6 +537,7 @@
         <button id="bag-undo" hidden>↶ Undo last change</button>
         <button id="bag-empty">Empty bag</button>
       </div>
+      <label class="small muted"><input type="checkbox" id="bag-keep" style="width:auto"> Keep the bag after a change (off: the bag empties once a change is made; Undo refills it)</label>
       <div class="resultbar"><span id="bag-count" class="muted"></span></div>
       <div class="selbar" id="sel-bag-grid" hidden></div>
       <div id="bag-grid" class="grid"></div>

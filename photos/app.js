@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "123";
+const APP_JS_VERSION = "124";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -2741,6 +2741,7 @@ const UI = {
       b.textContent = BAG_FLAGS[b.dataset.flag][all ? 1 : 0];
     });
     $("#bag-empty").disabled = !Bag.set.size;
+    $("#bag-keep").checked = this.keepBag();
     this.bagBadge();
     $("#bag-undo").hidden = !this.undoBatch;
     if (this.undoBatch) $("#bag-undo").textContent = "↶ Undo: " + this.undoBatch.what;
@@ -2811,6 +2812,7 @@ const UI = {
       };
       this.toast(what + " photos" + (rows.length > change.length ? " (" + (rows.length - change.length) + " already " + (on ? "had it)" : "did not)") : ""));
       this.tagOptions();
+      this.afterBatch();
       this.renderBag();
     };
   },
@@ -2836,6 +2838,7 @@ const UI = {
     const what = (on ? "tagged " : "removed ") + "“" + v + "” " + (on ? "on " : "from ") + change.length;
     this.undoBatch = change.length ? { op: "person", rows: change, what, restore: () => Labels.addEach(back) } : null;
     this.toast(what + " photos" + (rows.length > change.length ? " (" + (rows.length - change.length) + " already " + (on ? "had it)" : "did not)") : ""));
+    this.afterBatch();
     this.renderBag();
   },
   // A date or a place set on (or cleared from) every photo in the bag. The photos
@@ -2892,6 +2895,7 @@ const UI = {
       const what = label + " on " + rows.length;
       this.undoBatch = { op: kind, rows, what, restore: () => Labels.addEach(back) };
       this.toast(what + " photos");
+      this.afterBatch();
       this.renderBag();
     };
     $("[data-clear]", f).onclick = () => apply(kind === "date" ? { d: "" } : { place: "" }, kind === "date" ? "cleared the date" : "cleared the place");
@@ -2940,6 +2944,7 @@ const UI = {
     const what = (on ? "" : "un") + BAG_FLAGS[op][2] + " " + change.length;
     this.undoBatch = change.length ? { op, fields: { on: !on }, rows: change, what } : null;
     this.toast(what + " photos");
+    this.afterBatch();
     this.renderBag();
   },
   // 🗑 on every photo in the bag: a label only, nothing is deleted. They leave
@@ -2963,14 +2968,24 @@ const UI = {
       this.toast(what + " photos");
       this.delChanged = true;
       this.hideDeleted();
+      this.afterBatch();
       this.renderBag();
     };
+  },
+  // After a change to the whole bag the bag is emptied (the photos are done with),
+  // unless “Keep the bag after a change” is ticked. Undo puts them back in.
+  keepBag() { return lsGet("photos_bag_keep") === "1"; },
+  afterBatch() {
+    if (!this.undoBatch || this.keepBag()) return;
+    this.undoBatch.bag = Bag.hashes.slice();
+    Bag.clear();
   },
   undoLast() {
     const u = this.undoBatch;
     if (!u) return;
     if (u.restore) u.restore();
     else Labels.addMany(u.rows, u.op, u.fields);
+    if (u.bag) { u.bag.forEach((h) => Bag.set.add(h)); Bag.save(); }
     this.undoBatch = null;
     if (u.op === "del") {
       this.delChanged = true;
@@ -5521,6 +5536,7 @@ function wire() {
     UI.toast(n + " put in the bag: set the date, people or event on all from there.");
     UI.show("bag");
   };
+  $("#bag-keep").onchange = (ev) => lsSet("photos_bag_keep", ev.target.checked ? "1" : "0");
   $("#bag-empty").onclick = () => {
     const b = $("#bag-empty");
     if (!b.classList.contains("on")) {
