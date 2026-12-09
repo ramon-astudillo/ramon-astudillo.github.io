@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "125";
+const APP_JS_VERSION = "126";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -895,7 +895,6 @@ function dateOf(row) {
 // than once (all must hold); text: typed; flag: no value; neg: the row's ≠
 // button flips it to "not" (photos that match it are left out).
 const FIELDS = [
-  { key: "lab", name: "Album", neg: true },
   { key: "tags", name: "Tag", neg: true, multi: true },
   // Named in the People task (several: all of them in the photo).
   { key: "people", name: "Person", neg: true, multi: true },
@@ -930,8 +929,7 @@ const LABEL_TEST = {
   date: (s) => !!(s && s.date),
   place: (s) => !!(s && s.place),
   tagged: (s) => !!(s && s.tags.size),
-  albumed: (s) => !!(s && s.albums.size),
-  none: (s) => !(s && (s.fav || s.del || s.baddate || s.tags.size || s.albums.size || s.event || s.people.size || s.date || s.place || s.move)),
+  none: (s) => !(s && (s.fav || s.del || s.baddate || s.tags.size || s.event || s.people.size || s.date || s.place || s.move)),
 };
 
 // Date evidence filter values: test on an index row.
@@ -998,7 +996,7 @@ const Search = {
       // 🗑 photos count only for 🗑 (the search hides them otherwise).
       const t = (v) => (r) => { const s = lab(r); return (v === "del" || !(s && s.del)) && LABEL_TEST[v](s); };
       return fixed([["fav", "♥ Favourites"], ["del", "🗑 Marked to delete"], ["baddate", "🕓? Date looks wrong"],
-        ["date", "Date set by hand"], ["place", "With a place"], ["tagged", "Tagged"], ["albumed", "In an album"], ["none", "No labels"]]
+        ["date", "Date set by hand"], ["place", "With a place"], ["tagged", "Tagged"], ["none", "No labels"]]
         .map(([v, tx]) => [v, tx, t(v)]));
     }
     if (key === "album") return fixed([["dated", "Dated folders only", (r) => !r.al]]).concat(counted(most(tally((r) => [r.al])), "Undated folder: "));
@@ -1207,8 +1205,6 @@ const Search = {
       if (tagSets && !tagSets.every((set) => set.has(r.h))) return false;
       if (people.length && !people.every((set) => set.has(r.h))) return false;
       if (sims.length && !sims.every((set) => set.has(r.h))) return false;
-      // The "No album" option: photos in no album.
-      if (f.lab === NO_ALBUM ? s && s.albums.size : f.lab && !(s && s.albums.has(f.lab))) return false;
       if (f.ev && EV_TEST[f.ev] && !EV_TEST[f.ev](r)) return false;
       if (place && !(s && s.place && s.place.place.toLowerCase().includes(place))) return false;
       if (f.label && LABEL_TEST[f.label] && !LABEL_TEST[f.label](s)) return false;
@@ -3230,14 +3226,11 @@ const UI = {
       '<div class="chips">' + People.namesIn(r.h).map((n) => '<span class="chip person" title="Face found">👤 ' + esc(n) + "</span>").join("") +
       People.handIn(r.h).map((n) => '<span class="chip person hand" title="Tagged by hand, no face">👤 ' + esc(n) +
         ' <button data-unperson="' + esc(n) + '" aria-label="remove">×</button></span>').join("") +
-      Array.from(s.albums).sort().map((t) =>
-        '<span class="chip album">📒 ' + esc(t) + ' <button data-unalbum="' + esc(t) + '" aria-label="remove">×</button></span>').join("") +
       (s.event ? '<span class="chip event">🎉 ' + esc(s.event) + ' <button data-unevent="' + esc(s.event) + '" aria-label="remove">×</button></span>' : "") +
       Array.from(s.tags).sort().map((t) =>
         '<span class="chip">' + esc(t) + ' <button data-untag="' + esc(t) + '" aria-label="remove">×</button></span>').join("") + "</div>" +
       (s.last ? '<div class="muted small">Last change: ' + esc(s.last.by) + ", " + esc(new Date(s.last.t).toLocaleString()) + "</div>" : "");
     $$("[data-untag]").forEach((b) => (b.onclick = () => this.label("tag", { tag: b.dataset.untag, on: false })));
-    $$("[data-unalbum]").forEach((b) => (b.onclick = () => this.label("album", { album: b.dataset.unalbum, on: false })));
     $$("[data-unevent]").forEach((b) => (b.onclick = () => this.label("event", { event: b.dataset.unevent, on: false })));
     $$("[data-unperson]").forEach((b) => (b.onclick = () => this.unperson(b.dataset.unperson)));
   },
@@ -3301,7 +3294,6 @@ const UI = {
       ed("Place", s.place ? esc(s.place.place) : none, btn("place", s.place ? "Edit" : "Add")) +
       (r.k === "video" ? "" : ed("Turned", s.rot ? s.rot + "° clockwise" : none, '<button type="button" data-rot>↻ Turn</button>')) +
       ed("Tags", s.tags.size ? chips(Array.from(s.tags).sort(), "", "data-i-untag") : none, btn("tag", "+ Add")) +
-      ed("Albums", s.albums.size ? chips(Array.from(s.albums).sort(), "album", "data-i-unalbum") : none, btn("album", "+ Add")) +
       ed("Event", s.event ? chips([s.event], "event", "data-i-unevent") : none, btn("event", s.event ? "Change" : "+ Add")) +
       ed("People", faced.length || hand.length ? '<span class="chips">' +
         faced.map((n) => '<span class="chip person" title="Face found">' + esc(n) + "</span>").join("") +
@@ -3370,7 +3362,6 @@ const UI = {
     // Editing from here comes back here.
     $$("[data-edit]", f).forEach((b) => (b.onclick = () => this.ask(b.dataset.edit, () => this.info())));
     $$("[data-i-untag]", f).forEach((b) => (b.onclick = () => { this.label("tag", { tag: b.dataset.iUntag, on: false }); this.info(); }));
-    $$("[data-i-unalbum]", f).forEach((b) => (b.onclick = () => { this.label("album", { album: b.dataset.iUnalbum, on: false }); this.info(); }));
     $$("[data-i-unevent]", f).forEach((b) => (b.onclick = () => { this.label("event", { event: b.dataset.iUnevent, on: false }); this.info(); }));
     $$("[data-i-unperson]", f).forEach((b) => (b.onclick = () => { this.unperson(b.dataset.iUnperson); this.info(); }));
     $$("[data-fix]", f).forEach((b) => (b.onclick = () => {
@@ -3389,7 +3380,7 @@ const UI = {
     let from = "", to = "", what = "";
     const lab = Labels.get(r.h) || EMPTY_LABELS;
     const handEv = lab.event ? [lab.event] : [];
-    const tags = Array.from(lab.tags).sort(), albums = Array.from(lab.albums).sort();
+    const tags = Array.from(lab.tags).sort();
     if (d.length === 10) { from = to = d; what = "This day, " + d; }
     else if (d.length === 7) {
       from = d + "-01"; to = d + "-" + String(new Date(+d.slice(0, 4), +d.slice(5, 7), 0).getDate()).padStart(2, "0"); what = "This month, " + d;
@@ -3406,9 +3397,8 @@ const UI = {
       (people.length ? "" : '<p class="muted small">No people named in this photo.</p>') +
       handEv.map((n) => '<label><input type="checkbox" data-hevent="' + esc(n) + '"> In event ' + esc(n) + "</label>").join("") +
       tags.map((t) => '<label><input type="checkbox" data-stag="' + esc(t) + '"> Tagged ' + esc(t) + "</label>").join("") +
-      albums.map((t) => '<label><input type="checkbox" data-salbum="' + esc(t) + '"> In album ' + esc(t) + "</label>").join("") +
       (lab.place ? '<label><input type="checkbox" data-splace> At ' + esc(lab.place.place) + "</label>" : "") +
-      (handEv.length || tags.length || albums.length || lab.place ? "" : '<p class="muted small">No event, tags, album or place on this photo.</p>') + "</div>" +
+      (handEv.length || tags.length || lab.place ? "" : '<p class="muted small">No event, tags or place on this photo.</p>') + "</div>" +
       (r.fi >= 0 ? (() => {
         const n = Sim.counts(r);
         return '<h4>Similar to this photo</h4><div class="sf-opts">' +
@@ -3430,8 +3420,6 @@ const UI = {
       if (b.value && pick) pick.checked = true;
     }));
     if (f.days) f.days.onchange = () => ($("input[name=day][value=around]", f).checked = true);
-    // Search takes one album: ticking one unticks the others.
-    $$("[data-salbum]", f).forEach((b) => (b.onchange = () => b.checked && $$("[data-salbum]", f).forEach((o) => o !== b && (o.checked = false))));
     f.onsubmit = (ev) => {
       ev.preventDefault();
       const sim = f.sim ? f.sim.value : "";
@@ -3440,9 +3428,8 @@ const UI = {
       const who = $$("[data-person]", f).filter((b) => b.checked).map((b) => b.dataset.person);
       const evs = $$("[data-hevent]", f).filter((b) => b.checked).length;
       const tg = $$("[data-stag]", f).filter((b) => b.checked).map((b) => b.dataset.stag);
-      const al = $$("[data-salbum]", f).filter((b) => b.checked).map((b) => b.dataset.salbum);
       const atPlace = !!($("[data-splace]", f) && $("[data-splace]", f).checked);
-      if (!pick && !who.length && !sim && !evs && !tg.length && !al.length && !atPlace) return UI.toast("Pick a date, a person, a label or similar");
+      if (!pick && !who.length && !sim && !evs && !tg.length && !atPlace) return UI.toast("Pick a date, a person, a label or similar");
       const form = $("#filters");
       form.from.value = day ? from : "";
       form.to.value = day ? to : "";
@@ -3451,7 +3438,6 @@ const UI = {
       Search.extra = who.map((n) => ({ key: "people", value: n }));
       tg.forEach((t) => Search.extra.push({ key: "tags", value: t }));
       // One album filter at a time in Search: the first one picked.
-      if (al.length) Search.extra.push({ key: "lab", value: al[0] });
       if (every) Search.extra.unshift({ key: "md", value: d.slice(5) });
       $$("[data-hevent]", f).filter((b) => b.checked).forEach((b) => Search.extra.push({ key: "event", value: b.dataset.hevent }));
       if (pick === "around") Search.setAround(d, parseInt(f.days.value, 10));
@@ -3786,7 +3772,7 @@ const UI = {
     const box = $("#settings-body");
     const linked = (a) => (a.isLinked() ? "connected" : "not connected");
     let n = 0;
-    for (const s of Labels.state.values()) if (s.fav || s.del || s.tags.size || s.albums.size || s.event || s.people.size || s.date || s.place || s.move) n++;
+    for (const s of Labels.state.values()) if (s.fav || s.del || s.tags.size || s.event || s.people.size || s.date || s.place || s.move) n++;
     const row = (k, v, extra) => '<div class="srow' + (extra || "") + '"><span class="k">' + k + '</span><span class="v">' + v + "</span></div>";
     const group = (title, rows) => '<div class="sgroup"><h3>' + esc(title) + '</h3><div class="scard">' + rows + "</div></div>";
     const saved = Labels.syncError && !Labels.stuck()
@@ -3863,7 +3849,7 @@ const UI = {
       '<p class="small">Each op and its own fields:</p>' +
       dl([
         ["fav", "on: ♥"], ["del", "on: 🗑 (a label only, nothing deleted)"], ["baddate", "on: 🕓? date looks wrong"],
-        ["tag", "tag, on"], ["album", "album, on"], ["event", "event, on (one event per photo)"],
+        ["tag", "tag, on"], ["event", "event, on (one event per photo)"], ["album", "album, on: no longer made (D41, albums became events)"],
         ["person", "name, on, x, y (spot 0-1, optional)"], ["face", "n (face number), name or unknown, on"],
         ["ptag", "name, tag, on: a tag on a person"],
         ["date", "d, to (range), approx: a date given by hand"], ["place", "place (A > B > C), lat, lon"],
