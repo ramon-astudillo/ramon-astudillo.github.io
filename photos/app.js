@@ -7,7 +7,7 @@ const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend :
 // The same number in index.html, config.js and here: a mix (files of two
 // versions from the caches) breaks the page, so it is replaced, once.
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "124";
+const APP_JS_VERSION = "125";
 
 // Only this app's service worker and caches (Shared TODO lives on the same site).
 const OWN_SCOPE = new URL("./", location.href).href;
@@ -3804,7 +3804,8 @@ const UI = {
         saved +
         row("Sync now", '<button id="s-sync">Sync</button>') +
         row("All labels as a file", '<button id="s-export">Download</button>')) +
-      group("App", row("Version " + esc(CONFIG.APP_VERSION), '<button id="s-update">Check for update</button>')) +
+      group("App", row("Version " + esc(CONFIG.APP_VERSION), '<button id="s-update">Check for update</button>') +
+        row("Data fields<small>What the app knows about each photo, and where it is kept</small>", '<button id="s-fields">Show</button>')) +
       (Backend.mock
         ? group("Dropbox", row('<span class="warn">Mock mode</span><small>Test data from the dev server, not Dropbox</small>', ""))
         : group("Dropbox",
@@ -3824,8 +3825,64 @@ const UI = {
       a.download = "photo-labels-" + todayString() + ".jsonl";
       a.click();
     };
+    $("#s-fields").onclick = () => this.fieldsSheet();
     const man = $("#s-dropbox");
     if (man) man.onclick = () => this.dropboxSheet();
+  },
+
+  // ⚙ → Data fields: every field of the photo list and of a label event, and where each lives.
+  fieldsSheet() {
+    const dl = (pairs) => '<dl class="fields">' + pairs.map(([k, v]) => "<dt>" + esc(k) + "</dt><dd>" + esc(v) + "</dd>").join("") + "</dl>";
+    const sheet = $("#sheet");
+    sheet.innerHTML = '<form class="info"><h3>Data fields</h3>' +
+      '<p class="muted small">Three kinds of data: the photo list (made by the nightly job, read only), the labels (made here, one log per phone) ' +
+      "and the machine files (duplicates, faces, meaning search; made on Pluto). Nothing here changes a photo file.</p>" +
+      "<h4>1. Photo list</h4>" +
+      '<p class="small">Dropbox <code>' + esc(CONFIG.INDEX_PATH) + "</code> (gzipped JSON <code>{v, built, cols, rows}</code>, one row per photo), " +
+      "built by <code>imgrepo/app_index.py</code>; this phone keeps a copy in IndexedDB until it changes. Now " +
+      Index.rows.length.toLocaleString() + " rows, built " + esc(String(Index.built).replace("T", " ").slice(0, 16)) + ".</p>" +
+      dl([
+        ["p", "Dropbox path"], ["h", "content hash (the photo's id everywhere)"], ["s", "size in bytes"],
+        ["d", "date shown: YYYY-MM-DD HH:MM, YYYY-MM-DD, YYYY-MM, YYYY or empty"],
+        ["ds", "where d came from: exif, video, name, folder, none"], ["k", "photo or video"],
+        ["pat", "file-name pattern"], ["dev", "device or app that named the file"], ["al", "album (undated folders only)"],
+        ["ex", "embedded date (EXIF / video), even if not trusted"], ["exs", "what the date check made of it (exif, suspicious, …)"],
+        ["exr", "why it was suspicious"], ["cam", "camera make and model"], ["nd", "date in the file name"],
+        ["cm", "file's modified time in Dropbox"], ["op", "where the file lived before filing (_manifest.json)"],
+        ["osrc", "how its folder date was found then"], ["fp", "64-bit picture fingerprint (dHash), similar search"],
+      ]) +
+      "<h4>2. Labels</h4>" +
+      '<p class="small">Append-only logs, one per phone (or computer): <code>/Apps/photo-labeler' + esc(CONFIG.EVENTS_DIR) + "/&lt;device&gt;.jsonl</code>, " +
+      "one JSON event per line; this phone also keeps its own in localStorage and the others' in IndexedDB. " +
+      "All logs are replayed in time order, the last event wins. Backed up nightly to git (<code>data/events/</code>). " +
+      "This phone: " + Labels.own.length.toLocaleString() + " events, " + Object.keys(Labels.others).length + " other logs.</p>" +
+      dl([
+        ["id", "device + time + random"], ["t", "when (ISO time)"], ["by", "the name set in ⚙ (or rule:<name> from the computer)"],
+        ["h, p", "the photo's hash and path (empty for person and review events)"], ["op", "the kind of change, below"],
+      ]) +
+      '<p class="small">Each op and its own fields:</p>' +
+      dl([
+        ["fav", "on: ♥"], ["del", "on: 🗑 (a label only, nothing deleted)"], ["baddate", "on: 🕓? date looks wrong"],
+        ["tag", "tag, on"], ["album", "album, on"], ["event", "event, on (one event per photo)"],
+        ["person", "name, on, x, y (spot 0-1, optional)"], ["face", "n (face number), name or unknown, on"],
+        ["ptag", "name, tag, on: a tag on a person"],
+        ["date", "d, to (range), approx: a date given by hand"], ["place", "place (A > B > C), lat, lon"],
+        ["rot", "deg: 0, 90, 180, 270 to show upright"], ["seq", "line, pos: place on a hand-made timeline"],
+        ["dup", "of, on: this is a copy of that photo"], ["move", "to: a folder wish (nothing is moved)"],
+        ["review", "ref, verdict (keep, merge, open, …), anchor, to: an answer to a machine claim"],
+      ]) +
+      "<h4>3. Machine files</h4>" +
+      '<p class="small">In the labels app folder, made on Pluto, read only here; without them the screen that uses them is empty.</p>' +
+      dl([
+        [CONFIG.ML_PATH, "duplicate claims (imgrepo/dups.py): Tasks → Duplicates"],
+        [CONFIG.FACES_PATH, "face clusters {clusters: [{id, faces: [[hash, n, x, y, w, h, size]]}], loose} (faces_cluster.py): People"],
+        [CONFIG.CLIP_META_PATH + " + .bin", "CLIP vectors (int8) and their hashes (clip.py): search by meaning"],
+      ]) +
+      "<h4>4. On this phone only</h4>" +
+      '<p class="small">Settings and the bag (localStorage <code>photos_*</code>), the thumbnails (IndexedDB). Not synced.</p>' +
+      '<div class="row"><button type="button" data-cancel>Close</button></div></form>';
+    sheet.hidden = false;
+    $("[data-cancel]", sheet).onclick = () => (sheet.hidden = true);
   },
 
   // Disconnect lives here, a screen away from the settings, so it is not hit by
