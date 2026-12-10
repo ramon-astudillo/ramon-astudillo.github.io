@@ -254,7 +254,9 @@
 
       /* Photo bands between stages of the CV (_includes/cv-band.html): the
          same effect as the banner, the photo slower than the page. The photo
-         is 140% of the band, so it can travel 20% of the band each way */
+         is half a window taller than the band and travels that half window
+         while the band crosses the window: about 0.4 of the scroll speed
+         (the banner moves at 0.5). A travel in % of the band was too small to see */
       .cv-band {
         position: relative;
         /* clip, not hidden: hidden would make the band a scroll container
@@ -270,10 +272,10 @@
       }
       .cv-band-bg {
         position: absolute;
-        top: -20%;
+        top: -25vh;
         left: 0;
         width: 100%;
-        height: 140%;
+        height: calc(100% + 50vh);
         background-size: cover;
         background-repeat: no-repeat;
       }
@@ -306,8 +308,8 @@
         .cv-band-place { font-size: 0.9rem; }
       }
       @keyframes band-parallax {
-        from { transform: translateY(-14%); }
-        to { transform: translateY(14%); }
+        from { transform: translateY(-25vh); }
+        to { transform: translateY(25vh); }
       }
       @supports (animation-timeline: view()) {
         @media (prefers-reduced-motion: no-preference) {
@@ -361,8 +363,8 @@
           var y = Math.min(window.scrollY, 400) * 0.5;
           bg.style.transform = 'translateY(' + y + 'px)';
         }
-        /* The CV photo bands: -14% of the photo when the band enters at the
-           bottom of the window, +14% when it leaves at the top */
+        /* The CV photo bands: -25vh when the band enters at the bottom of
+           the window, +25vh when it leaves at the top */
         var bands = document.querySelectorAll('.cv-band');
         function placeBands() {
           var vh = window.innerHeight;
@@ -370,7 +372,7 @@
             var r = bands[i].getBoundingClientRect();
             var t = (vh - r.top) / (vh + r.height);
             t = Math.max(0, Math.min(1, t));
-            bands[i].firstElementChild.style.transform = 'translateY(' + (-14 + 28 * t) + '%)';
+            bands[i].firstElementChild.style.transform = 'translateY(' + (-25 + 50 * t) * vh / 100 + 'px)';
           }
         }
         window.addEventListener('scroll', function () {
