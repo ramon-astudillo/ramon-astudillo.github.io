@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "130";
+const APP_JS_VERSION = "131";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -1970,6 +1970,23 @@ const Stats = {
     $("main").scrollTop = 0;
   },
 
+  showDay(d, dTo) {
+    const day = d.slice(0, 10);
+    let span = null;
+    if (day.length === 10) span = [day, dTo && dTo.slice(0, 10) > day ? dTo.slice(0, 10) : day];
+    else if (day.length === 7) span = [day + "-01", lastDay(day)];
+    lsSet("photos_stats_tab", "calendar");
+    lsSet("photos_stats_evonly", "0");
+    this.person = null;
+    this.sel = null;
+    this.year = day.slice(0, 4);
+    this.lastDays = span;
+    UI.show("stats");
+    const cell = span && $('#stats-body [data-day="' + span[0] + '"]');
+    if (cell) cell.scrollIntoView({ block: "center" });
+    else $("main").scrollTop = 0;
+  },
+
   pick(k) {
     const top = $("main").scrollTop;
     if (!this.sel.a) {
@@ -3205,7 +3222,8 @@ const UI = {
       '<div class="ph-tools"><span class="muted small" id="ph-hint">Boxes: faces found (yellow: not named yet). Tap a box to name that face. Dashed rings: people placed by hand.</span>' +
       '<button type="button" id="ph-add">+ Person here</button></div>' +
       "<h4>Labels</h4><div class=\"edit\">" +
-      ed("Date", esc(dateText(s) || d || "unknown") + (s.date ? ' <span class="muted">(set by hand)</span>' : ""), btn("date", "Edit")) +
+      ed("Date", esc(dateText(s) || d || "unknown") + (s.date ? ' <span class="muted">(set by hand)</span>' : ""),
+        '<span class="btns">' + btn("date", "Edit") + (dateOf(r) ? '<button type="button" data-cal title="This day on the Notes calendar">📅</button>' : "") + "</span>") +
       ed("Place", s.place ? esc(s.place.place) : none, btn("place", s.place ? "Edit" : "Add")) +
       (r.k === "video" ? "" : ed("Turned", s.rot ? s.rot + "° clockwise" : none, '<button type="button" data-rot>↻ Turn</button>')) +
       ed("Tags", s.tags.size ? chips(Array.from(s.tags).sort(), "", "data-i-untag") : none, btn("tag", "+ Add")) +
@@ -3278,6 +3296,7 @@ const UI = {
     };
 
     $$("[data-edit]", f).forEach((b) => (b.onclick = () => this.ask(b.dataset.edit, () => this.info())));
+    if ($("[data-cal]", f)) $("[data-cal]", f).onclick = () => this.calendarFrom();
     $$("[data-i-untag]", f).forEach((b) => (b.onclick = () => { this.label("tag", { tag: b.dataset.iUntag, on: false }); this.info(); }));
     $$("[data-i-unevent]", f).forEach((b) => (b.onclick = () => { this.label("event", { event: b.dataset.iUnevent, on: false }); this.info(); }));
     $$("[data-i-unperson]", f).forEach((b) => (b.onclick = () => { this.unperson(b.dataset.iUnperson); this.info(); }));
@@ -3301,7 +3320,9 @@ const UI = {
       from = d + "-01"; to = d + "-" + String(new Date(+d.slice(0, 4), +d.slice(5, 7), 0).getDate()).padStart(2, "0"); what = "This month, " + d;
     } else if (d.length === 4) { from = d + "-01-01"; to = d + "-12-31"; what = "This year, " + d; }
     const sheet = $("#sheet");
-    sheet.innerHTML = '<form class="info"><h3>Search from this photo</h3><div class="sf-opts">' +
+    sheet.innerHTML = '<form class="info"><h3>Search from this photo</h3>' +
+      (d ? '<p><button type="button" data-cal>📅 ' + (d.length === 10 ? "This day" : d.length === 7 ? "This month" : "This year") + " on the calendar</button></p>" : "") +
+      '<div class="sf-opts">' +
       (what ? '<label><input type="radio" name="day" value="day" checked> ' + esc(what) + "</label>" +
         (d.length === 10 ? '<label><input type="radio" name="day" value="every"> This day every year, ' + esc(d.slice(5)) + "</label>" : "") +
         (d.length === 10 ? '<label class="sf-around"><input type="radio" name="day" value="around"> Around this day, ± ' +
@@ -3329,6 +3350,7 @@ const UI = {
     sheet.hidden = false;
     const f = $("form", sheet);
     $("[data-cancel]", f).onclick = () => (sheet.hidden = true);
+    if ($("[data-cal]", f)) $("[data-cal]", f).onclick = () => this.calendarFrom();
 
     $$("input[name=sim]", f).forEach((b) => (b.onchange = () => {
       const pick = $("input[name=day][value='" + (b.value === "subject" ? "around" : "") + "']", f) || $("input[name=day][value='']", f);
@@ -3365,6 +3387,17 @@ const UI = {
       this.show("search");
       Search.run();
     };
+  },
+
+  calendarFrom() {
+    const r = this.list[this.at];
+    const s = Labels.get(r.h);
+    const d = dateOf(r) || "";
+    if (!d) return UI.toast("No date known for this photo");
+    $("#sheet").hidden = true;
+    this.photoReturn = { list: this.list, at: this.at };
+    this.closeNow();
+    Stats.showDay(d, s && s.date && s.dateTo);
   },
 
   async download() {
