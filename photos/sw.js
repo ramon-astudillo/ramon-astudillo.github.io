@@ -1,4 +1,4 @@
-const CACHE_NAME = "photos-shell-v128";
+const CACHE_NAME = "photos-shell-v129";
 const SHELL_FILES = ["./", "./index.html", "./config.js", "./dropbox.js", "./world.js", "./app.js",
   "./manifest.json", "./icon-192.png", "./icon-512.png"];
 

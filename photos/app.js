@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "128";
+const APP_JS_VERSION = "129";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -74,6 +74,29 @@ const Index = {
   byHash: new Map(),
   built: "",
 
+  fresh: null,
+
+  async compareWithLast(rev) {
+    if (rev === null) return;
+    const last = await Store.get("kv", "seen");
+    if (last && last.rev === rev) return;
+    if (last) {
+      const old = new Set(last.keys.split(","));
+      const added = this.rows.filter((r) => !old.has(r.h.slice(0, 12)));
+      const videos = added.filter((r) => r.k === "video").length;
+      if (added.length) this.fresh = { photos: added.length - videos, videos, since: last.built || "" };
+    }
+    await Store.put("kv", "seen", { rev, built: this.built, keys: this.rows.map((r) => r.h.slice(0, 12)).join(",") });
+  },
+
+  freshText() {
+    const f = this.fresh;
+    if (!f) return "";
+    const n = (k, one, many) => (k ? k + " new " + (k === 1 ? one : many) : "");
+    return [n(f.photos, "photo", "photos"), n(f.videos, "video", "videos")].filter(Boolean).join(", ") +
+      (f.since ? " since the list of " + f.since.slice(0, 10) : " since last time");
+  },
+
   async load(onStatus) {
     let rev = null;
     try {
@@ -111,6 +134,7 @@ const Index = {
       };
     });
     this.byHash = new Map(this.rows.map((r) => [r.h, r]));
+    await this.compareWithLast(rev);
 
     this.hasFp = "fp" in col;
     this.fpHi = new Uint32Array(this.rows.length);
@@ -5064,10 +5088,11 @@ const Loader = {
   step(i, steps, text) {
     const box = $("#status");
     const done = Math.min(this.CARDS.length - 1, Math.round(i * (this.CARDS.length - 1) / steps));
-    if (!$(".ldr", box)) box.innerHTML = this.svg(done) + '<div class="ldr-text"></div><div class="ldr-sub muted"></div>';
+    if (!$(".ldr", box)) box.innerHTML = this.svg(done) + '<div class="ldr-text"></div><div class="ldr-sub muted"></div><div class="ldr-new"></div>';
     else $$(".ldr .card", box).forEach((g, k) => { g.classList.toggle("in", k < done); g.classList.toggle("next", k === done); });
     $(".ldr-text", box).textContent = text;
     $(".ldr-sub", box).textContent = "Step " + Math.min(i + 1, steps) + " of " + steps;
+    $(".ldr-new", box).textContent = Index.freshText();
   },
 
   fail(text) {
@@ -5182,6 +5207,7 @@ async function start() {
   await UI.today();
   Loader.step(6, STEPS, "Ready");
   $("#status").hidden = true;
+  if (Index.fresh) UI.toast(Index.freshText());
   $("#app").hidden = false;
   Search.run();
   UI.show(lsGet("photos_view") === "search" ? "search" : "today", "start");

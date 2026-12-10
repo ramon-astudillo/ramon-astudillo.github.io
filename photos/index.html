@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="128">
+<html lang="en" data-v="129">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -173,6 +173,8 @@
     overflow-y: auto; box-sizing: border-box; }
   #status .ldr-text { font-size: 16px; }
   #status .ldr-sub { font-size: 13px; margin-top: 4px; }
+  #status .ldr-new { font-size: 15px; font-weight: 600; margin-top: 10px; color: var(--accent); }
+  #status .ldr-new:empty { display: none; }
   .daily-photo { position: relative; }
   .photo-wait { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
     gap: 8px; padding: 16px; color: var(--muted); font-size: 14px; }
