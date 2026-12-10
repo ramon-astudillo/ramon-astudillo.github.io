@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "131";
+const APP_JS_VERSION = "133";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -173,7 +173,8 @@ const Uploads = {
     this.rows = entries.filter((e) => !Index.byHash.has(e.content_hash) || old.has(Index.byHash.get(e.content_hash)))
       .map((e) => this.row(e));
     old.forEach((r) => { if (Index.byHash.get(r.h) === r) Index.byHash.delete(r.h); });
-    this.rows.forEach((r) => { Index.rows.push(r); Index.byHash.set(r.h, r); });
+
+    this.rows.forEach((r) => Index.byHash.set(r.h, r));
   },
 
   row(e) {
@@ -199,7 +200,6 @@ const Uploads = {
       if (known) { done.push(known); continue; }
       const r = this.row({ ...md, name: md.name || md.path_display.split("/").pop() });
       this.rows.push(r);
-      Index.rows.push(r);
       Index.byHash.set(r.h, r);
       done.push(r);
     }
@@ -5336,6 +5336,17 @@ function wire() {
   window.addEventListener("scroll", unshift);
   document.addEventListener("focusout", () => setTimeout(unshift, 150));
   if (window.visualViewport) window.visualViewport.addEventListener("resize", () => setTimeout(unshift, 150));
+
+  if (window.visualViewport) {
+    const vp = document.querySelector('meta[name="viewport"]');
+    const unzoom = () => {
+      if (window.visualViewport.scale <= 1.02 || !vp) return;
+      const keep = vp.content;
+      vp.content = "width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no";
+      setTimeout(() => { vp.content = keep; window.scrollTo(0, 0); }, 100);
+    };
+    window.visualViewport.addEventListener("resize", () => setTimeout(unzoom, 300));
+  }
   Order.init();
   $("#bag-order").onclick = () => UI.show("order");
 
