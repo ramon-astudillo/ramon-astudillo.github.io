@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "129";
+const APP_JS_VERSION = "130";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -76,17 +76,25 @@ const Index = {
 
   fresh: null,
 
+  freshKeys: new Set(),
+
   async compareWithLast(rev) {
     if (rev === null) return;
     const last = await Store.get("kv", "seen");
-    if (last && last.rev === rev) return;
+    if (last && last.rev === rev) {
+      this.freshKeys = new Set(last.added ? last.added.split(",") : []);
+      return;
+    }
+    let added = [];
     if (last) {
       const old = new Set(last.keys.split(","));
-      const added = this.rows.filter((r) => !old.has(r.h.slice(0, 12)));
+      added = this.rows.filter((r) => !old.has(r.h.slice(0, 12)));
       const videos = added.filter((r) => r.k === "video").length;
       if (added.length) this.fresh = { photos: added.length - videos, videos, since: last.built || "" };
     }
-    await Store.put("kv", "seen", { rev, built: this.built, keys: this.rows.map((r) => r.h.slice(0, 12)).join(",") });
+    this.freshKeys = new Set(added.map((r) => r.h.slice(0, 12)));
+    await Store.put("kv", "seen", { rev, built: this.built, keys: this.rows.map((r) => r.h.slice(0, 12)).join(","),
+      added: Array.from(this.freshKeys).join(","), since: last ? last.built || "" : "" });
   },
 
   freshText() {
@@ -129,6 +137,8 @@ const Index = {
 
         ex: r[col.ex] || "", exs: r[col.exs] || "", exr: r[col.exr] || "", cam: r[col.cam] || "",
         nd: r[col.nd] || "", cm: r[col.cm] || "", op: r[col.op] || "", osrc: r[col.osrc] || "",
+
+        ad: r[col.ad] || "",
         name: p.slice(p.lastIndexOf("/") + 1),
         folder: p.slice(0, p.lastIndexOf("/")),
       };
@@ -933,6 +943,11 @@ function dateOf(row) {
   return (s && s.date) || row.d;
 }
 
+function monthOf(row) {
+  const d = dateOf(row) || "";
+  return d.length >= 7 ? d.slice(0, 7) : d.slice(0, 4) || "No date";
+}
+
 const FIELDS = [
   { key: "tags", name: "Tag", neg: true, multi: true },
 
@@ -944,6 +959,10 @@ const FIELDS = [
   { key: "undated", name: "Date unknown", flag: true },
   { key: "pat", name: "Name pattern", neg: true },
   { key: "dev", name: "Device", neg: true },
+
+  { key: "added", name: "Added" },
+
+  { key: "ym", name: "Month" },
   { key: "regex", name: "File name", neg: true, text: "Regex, e.g. ^/Pictures/2014/0[78]" },
 
   { key: "sim", name: "Similar to", photo: true },
@@ -1048,6 +1067,15 @@ const Search = {
       return fixed([["close", "Close-up", (r) => size(r) >= FACE_CLOSE], ["fore", "Person in the foreground", (r) => size(r) >= FACE_FORE],
         ["any", "Any face found", (r) => size(r) > 0], ["none", "No face found", (r) => !size(r)]]);
     }
+    if (key === "added") {
+      const latest = rows.reduce((c, r) => c + (Index.freshKeys.has(r.h.slice(0, 12)) ? 1 : 0), 0);
+
+      const days = Array.from(tally((r) => [r.ad])).sort((a, b) => b[0].localeCompare(a[0])).slice(0, 60);
+      let run = 0;
+      const since = days.map(([d, n]) => ["d:" + d, "Since " + d + " (" + (run += n).toLocaleString() + ")"]);
+      return (latest ? [["latest", "New in the latest list (" + latest.toLocaleString() + ")"]] : []).concat(since);
+    }
+    if (key === "ym") return counted(Array.from(tally((r) => [monthOf(r)])).sort((a, b) => b[0].localeCompare(a[0])));
     if (key === "pat") return counted(most(tally((r) => [r.pat])));
     if (key === "dev") return counted(most(tally((r) => [r.dev])));
     return [];
@@ -1227,6 +1255,9 @@ const Search = {
       if (f.pat && r.pat !== f.pat) return false;
       if (f.dev && r.dev !== f.dev) return false;
       if (f.kind && r.k !== f.kind) return false;
+      if (f.added && !(f.added === "latest" ? Index.freshKeys.has(r.h.slice(0, 12))
+        : f.added.startsWith("d:") && r.ad >= f.added.slice(2))) return false;
+      if (f.ym && monthOf(r) !== f.ym) return false;
       if (tagSets && !tagSets.every((set) => set.has(r.h))) return false;
       if (people.length && !people.every((set) => set.has(r.h))) return false;
       if (sims.length && !sims.every((set) => set.has(r.h))) return false;
@@ -5207,7 +5238,7 @@ async function start() {
   await UI.today();
   Loader.step(6, STEPS, "Ready");
   $("#status").hidden = true;
-  if (Index.fresh) UI.toast(Index.freshText());
+  if (Index.fresh) UI.toast(Index.freshText() + " · Search → Added to see them");
   $("#app").hidden = false;
   Search.run();
   UI.show(lsGet("photos_view") === "search" ? "search" : "today", "start");
