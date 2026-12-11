@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "133";
+const APP_JS_VERSION = "134";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -2734,8 +2734,22 @@ const UI = {
     const noun = op;
     if (op === "person") $("#dl-people").innerHTML = People.names().map((n) => '<option value="' + esc(n) + '">').join("");
     const sheet = $("#sheet");
+
+    let pick = "";
+    if (!on) {
+      const n = new Map();
+      for (const r of rows) {
+        const s = Labels.get(r.h) || EMPTY_LABELS;
+        const vals = op === "event" ? (s.event ? [s.event] : []) : op === "person" ? Array.from(new Set(Array.from(s.people).map((x) => People.canon(x)))) : Array.from(s[K.set]);
+        vals.forEach((x) => n.set(x, (n.get(x) || 0) + 1));
+      }
+      const list = Array.from(n).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+      pick = list.length
+        ? '<select name="v">' + list.map(([x, c]) => '<option value="' + esc(x) + '">' + esc(x) + " (" + c + " of " + rows.length + ")</option>").join("") + "</select>"
+        : '<p class="muted">None of these photos has ' + (op === "event" ? "an event" : op === "person" ? "a person tagged by hand" : "a " + noun) + '.</p><input name="v" type="hidden" value="">';
+    }
     sheet.innerHTML = '<form><h3>' + esc((on ? K.add : "Remove " + noun + " from all ") + rows.length + " photos") + "</h3>" +
-      '<input name="v" list="' + K.dl + '" placeholder="' + K.ph + '" autocomplete="off">' +
+      (on ? '<input name="v" list="' + K.dl + '" placeholder="' + K.ph + '" autocomplete="off">' : pick) +
       '<p class="muted small">One label change per photo; “Undo” in the bag reverses it.' +
       (op === "person" ? " Hand tags only (the whole photo, no spot): faces named in Tasks → People stay." : "") + "</p>" +
       '<div class="row"><button type="submit" class="primary">' + (on ? "Add" : "Remove") + "</button>" +
@@ -2743,13 +2757,14 @@ const UI = {
     this.datalists();
     sheet.hidden = false;
     const f = $("form", sheet);
-    $("input", f).focus();
+    if (on) $("input", f).focus();
+    if (!on && !f.v.value) $("button[type=submit]", f).disabled = true;
     $("[data-cancel]", f).onclick = () => (sheet.hidden = true);
     f.onsubmit = (ev) => {
       ev.preventDefault();
-      let v = $("input", f).value.trim();
+      let v = f.v.value.trim();
       if (!v) return;
-      if (op === "tag") v = v.toLowerCase();
+      if (op === "tag" && on) v = v.toLowerCase();
 
       const names = (r) => Array.from((Labels.get(r.h) || EMPTY_LABELS).people).filter((n) => People.canon(n) === People.canon(v));
       if (op === "person") return this.batchPerson(rows, v, on, names);
