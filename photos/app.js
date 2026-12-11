@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "134";
+const APP_JS_VERSION = "135";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -3108,7 +3108,19 @@ const UI = {
         const link = await Backend.link(r.p);
         if (this.list[this.at] !== r) return;
         media.innerHTML = '<video controls playsinline preload="metadata"></video>';
-        $("video", media).src = link;
+        const v = $("video", media);
+
+        const cannot = () => {
+          if (this.list[this.at] !== r) return;
+          const ext = (r.p.match(/\.([^./]+)$/) || ["", "this"])[1].toUpperCase();
+          media.innerHTML = '<div class="loading">This phone\'s browser cannot play ' + esc(ext) +
+            ' videos.<br><br><button id="v-orig">Download the video</button>' +
+            '<br><span class="small">It opens in a video app such as VLC.</span></div>';
+          $("#v-orig").onclick = () => window.open(link, "_blank");
+        };
+        v.onerror = cannot;
+        v.onloadedmetadata = () => { if (!v.videoWidth) cannot(); };
+        v.src = link;
       } catch (e) {
         media.innerHTML = '<div class="loading">' + esc(e.message) + "</div>";
       }
