@@ -60,7 +60,7 @@
   {% else %}<audio controls preload="metadata" src="{{ ep.media_url | escape }}#t={{ clip.start | default: clip.t | plus: 0 }}"></audio>{% endif %}
   {% if clip.quote %}<p class="transcript">{% if clip.before != "" %}…{{ clip.before | escape }} {% endif %}<mark>{{ clip.quote | escape }}</mark>{% if clip.after != "" %} {{ clip.after | escape }}…{% endif %}</p>{% endif %}
   {% if clip.note and clip.note != "" %}<p class="note">{{ clip.note | escape }}</p>{% endif %}
-  <footer>▶ {{ clip.time | escape }} · <a href="{{ '/notes/audio/' | append: page.podcast | relative_url }}">all notes on this episode</a> · <a href="{{ '/notes/#audio' | relative_url }}">all audio notes</a> · <a href="{{ '/' | relative_url }}">Ramón Astudillo</a></footer>
+  <footer>{% if ep.date and ep.date != "" %}{{ ep.date | date: "%-d %b %Y" }} · {% endif %}▶ {{ clip.time | escape }} · <a href="{{ '/notes/audio/' | append: page.podcast | relative_url }}">all notes on this episode</a> · <a href="{{ '/notes/#audio' | relative_url }}">all audio notes</a> · <a href="{{ '/' | relative_url }}">Ramón Astudillo</a></footer>
 </main>
 <aside class="siblings">
   <h2>This episode</h2>

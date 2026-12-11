@@ -20,6 +20,8 @@
     main { max-width: 40rem; margin: 2rem auto; padding: 0 16px; }
     h1 { font-size: 1.5rem; line-height: 1.25; }
     .comment { white-space: pre-wrap; }
+    .quote { margin: 1.5rem 0; padding: 0 0 0 1rem; border-left: 4px solid #ffd43b; font: 1.15rem/1.5 Georgia, serif; }
+    .quote .by { font: 14px system-ui, sans-serif; color: var(--muted); margin-top: 0.4rem; }
     a { color: var(--accent); }
     .card { display: block; border: 1px solid var(--line); border-radius: 10px; overflow: hidden;
       text-decoration: none; color: inherit; margin: 1.5rem 0; }
@@ -34,6 +36,8 @@
 <main>
   <h1>{{ page.title | escape }}</h1>
   {% if page.comment and page.comment != "" %}<p class="comment">{{ page.comment | escape }}</p>{% endif %}
+  {% if page.quote and page.quote != "" %}<blockquote class="quote">“{{ page.quote | escape }}”{% if page.author != "" or page.orig_date != "" %}
+    <div class="by">{% if page.author != "" %}— {{ page.author | escape }}{% endif %}{% if page.author != "" and page.orig_date != "" %}, {% endif %}{% if page.orig_date != "" %}{{ page.orig_date | date: "%-d %b %Y" }}{% endif %}</div>{% endif %}</blockquote>{% endif %}
   <a class="card" href="{{ page.link | escape }}">
     {% if page.image and page.image != "" %}<img src="{{ page.image | escape }}" alt="">{% endif %}
     <div><div class="site">{{ page.site_name | escape }}</div><div class="url">{{ page.link | escape }}</div></div>
