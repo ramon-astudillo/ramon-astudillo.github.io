@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "140";
+const APP_JS_VERSION = "141";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -2248,7 +2248,7 @@ const Stats = {
         const pool = dated.length ? dated : p.faces;
         People.drawFace($("canvas", b), pool.reduce((a, f) => {
           const c = dated.length ? dt(f).localeCompare(dt(a)) : 0;
-          return c < 0 || (c === 0 && f[4] * f[5] > a[4] * a[5]) ? f : a;
+          return c > 0 || (c === 0 && f[4] * f[5] > a[4] * a[5]) ? f : a;
         }));
       }
       b.onclick = () => {
