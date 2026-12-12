@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="143">
+<html lang="en" data-v="144">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -71,9 +71,21 @@
   .or-t img { display: block; width: 100%; object-fit: contain; -webkit-user-drag: none; pointer-events: none; }
   .or-big img { height: min(62vh, 120vw); }
   .or-tray-p img { height: 30vh; }
-  .or-faces { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-  .or-t canvas { display: block; width: 100%; aspect-ratio: 1; -webkit-user-drag: none; pointer-events: none; }
-  .or-tray-p { width: min(32vh, 60vw); margin: 0 auto; }
+  .of-chain { border: 1px solid var(--line); border-radius: 8px; padding: 6px; margin: 8px 0; background: var(--card); }
+  .of-level { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; }
+  .of-older { font-size: 12px; color: var(--muted); text-align: center; margin: 4px 0; }
+  .of-same { display: flex; flex-wrap: wrap; gap: 4px; padding: 3px; border: 2px dashed var(--accent); border-radius: 8px; }
+  .of-t { position: relative; width: 84px; height: 84px; padding: 0; border: 0; border-radius: 6px; overflow: hidden; background: #111; touch-action: manipulation;
+    -webkit-touch-callout: none; user-select: none; }
+  .of-t canvas { display: block; width: 100%; height: 100%; pointer-events: none; }
+  .of-t .or-d { position: absolute; left: 2px; bottom: 2px; font-size: 10px; padding: 0 3px; border-radius: 3px; background: rgba(0,0,0,.65); color: #fff; }
+  .of-t .or-d.bad { background: #e03131; }
+  .of-t .or-d.range { background: rgba(30,60,140,.8); }
+  .of-t.over { outline: 3px solid var(--accent); outline-offset: -3px; }
+  .of-pool { margin-top: 12px; }
+  .of-pool.over { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
+  .of-pair { display: flex; gap: 8px; }
+  .of-pair canvas { width: 50%; aspect-ratio: 1; border-radius: 8px; }
   .or-ghost canvas { width: 100%; height: 100%; }
   .or-t.sel { outline: 4px solid var(--accent); outline-offset: -4px; }
   .or-t .or-d { position: absolute; left: 6px; bottom: 6px; font-size: 13px; padding: 1px 6px; border-radius: 4px; background: rgba(0,0,0,.65); color: #fff; }

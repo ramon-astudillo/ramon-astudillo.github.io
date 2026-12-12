@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "143";
+const APP_JS_VERSION = "144";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -524,6 +524,7 @@ const Labels = {
   reviews: new Map(),
   ptags: new Map(),
   rels: new Map(),
+  fages: new Map(),
   state: new Map(),
   dirty: false,
   saving: null,
@@ -665,6 +666,7 @@ const Labels = {
     this.reviews = new Map();
     this.ptags = new Map();
     this.rels = new Map();
+    this.fages = new Map();
     let all = this.own;
     for (const k in this.others) all = all.concat(this.others[k]);
     all.sort(byTime).forEach((e) => this.applyOne(e));
@@ -686,6 +688,11 @@ const Labels = {
       if (!this.ptags.has(e.name)) this.ptags.set(e.name, new Set());
       const ts = this.ptags.get(e.name);
       if (e.on) ts.add(e.tag); else ts.delete(e.tag);
+      return;
+    }
+
+    if (e.op === "fage") {
+      this.fages.set(e.a + "|" + e.b, e.rel || "");
       return;
     }
 
@@ -2349,7 +2356,7 @@ const Stats = {
       b.onclick = () => UI.open(rows.findIndex((r) => r.h === f[0]), rows);
     });
     $("#st-back").onclick = () => history.back();
-    $("#st-order").onclick = () => { Order.person = People.canon(this.person); Order.cur = null; Order.curAt = 0; Order.undo = null; UI.show("order"); };
+    $("#st-order").onclick = () => { Order.person = People.canon(this.person); Order.undo = null; Order.poolShown = 60; UI.show("order"); };
 
     $("#st-rename").onclick = () => People.namesSheet(this.person, (to) => {
       this.person = to;
@@ -2561,8 +2568,8 @@ const UI = {
       '<button class="srow" data-task="dates"><span class="k">Dates<small>Photos marked 🕓? (date looks wrong): give what you know, ' +
       "a year, a month, a range or “about”.</small></span><span class=\"v\">" +
       (datesOpen ? '<span class="count">' + datesOpen.toLocaleString() + "</span>" : "done") + "</span></button>" +
-      '<button class="srow" data-task="order"><span class="k">Order in time<small>One person\'s faces from youngest to oldest, in groups; ' +
-      "dated photos bound the rest, so scans get a range.</small></span><span class=\"v\">⇅</span></button>" +
+      '<button class="srow" data-task="order"><span class="k">Order in time<small>Drag one face of a person onto another and say which is younger; ' +
+      "dated photos then bound the rest, so scans get a range.</small></span><span class=\"v\">⇅</span></button>" +
       '<button class="srow" data-task="uploads"><span class="k">Add photos<small>Upload photos from this phone straight to the library. ' +
       "Give their date, people and event now; they are filed tonight.</small></span><span class=\"v\">" +
       (Uploads.rows.length ? '<span class="count">' + Uploads.rows.length.toLocaleString() + "</span> waiting" : "⬆") + "</span></button>" +
@@ -4720,18 +4727,8 @@ const Order = {
   undo: null,
   drag: null,
   press: null,
-  cur: null,
-  curAt: 0,
-  trayOff: false,
+  poolShown: 60,
 
-  place(f) {
-    const s = Labels.get(f[0]);
-    return (s && s.fseq && s.fseq.get(f[1])) || null;
-  },
-  onLine(f) {
-    const q = this.place(f);
-    return !!q && People.canon(q.line) === this.person;
-  },
   row(f) { return Index.byHash.get(f[0]); },
 
   known(f) {
@@ -4741,6 +4738,9 @@ const Order = {
     if (s.baddate || !r || !r.d) return "";
     return r.d.slice(0, 10);
   },
+
+  before(a, b) { return a < b && !b.startsWith(a); },
+  short(d) { return d.slice(0, 7); },
 
   choices() {
     return Array.from(People.everyone()).filter(([, p]) => p.faces.length >= 2)
@@ -4752,157 +4752,196 @@ const Order = {
     const kept = People.canon(lsGet("photos_or_person") || "");
     this.person = all.some(([n]) => n === kept) ? kept : all.length ? all[0][0] : "";
   },
-  faces() {
-    const p = People.everyone().get(this.person);
-    return p ? p.faces.filter((f) => this.row(f)) : [];
-  },
-  groups(fs) {
-    const by = new Map();
-    for (const f of fs) {
-      if (!this.onLine(f)) continue;
-      const pos = this.place(f).pos;
-      if (!by.has(pos)) by.set(pos, []);
-      by.get(pos).push(f);
+  pairKey(a, b) { return a < b ? a + "|" + b : b + "|" + a; },
+
+  graph(skip) {
+    const parent = new Map();
+    const find = (k) => {
+      while (parent.get(k) !== k) { parent.set(k, parent.get(parent.get(k))); k = parent.get(k); }
+      return k;
+    };
+    const add = (k) => { if (!parent.has(k)) parent.set(k, k); };
+    const pairs = [];
+    for (const [pk, rel] of Labels.fages) {
+      if (!rel || pk === skip) continue;
+      const [a, b] = pk.split("|");
+      if (!this.byKey.has(a) || !this.byKey.has(b)) continue;
+      add(a); add(b);
+      if (rel === "same") parent.set(find(a), find(b));
+      else pairs.push(rel === "younger" ? [a, b] : [b, a]);
     }
-    const gs = Array.from(by, ([pos, faces]) => ({ pos, faces: faces.sort((a, b) => (this.known(a) || "9").localeCompare(this.known(b) || "9")) }))
-      .sort((a, b) => a.pos - b.pos);
-
-    const ds = gs.map((g) => g.faces.map((f) => this.known(f)).filter(Boolean).sort());
-    let run = "";
-    gs.forEach((g, i) => { g.dates = ds[i]; g.lo = run; const d = ds[i][ds[i].length - 1]; if (d && d > run) run = d; });
-    run = "";
-    for (let i = gs.length - 1; i >= 0; i--) { gs[i].hi = run; const d = ds[i][0]; if (d && (!run || d < run)) run = d; }
-    return gs;
+    const older = new Map(), younger = new Map(), members = new Map();
+    const link = (m, x, y) => { if (!m.has(x)) m.set(x, new Set()); m.get(x).add(y); };
+    for (const [y, o] of pairs) { link(older, find(y), find(o)); link(younger, find(o), find(y)); }
+    for (const k of parent.keys()) { const r = find(k); if (!members.has(r)) members.set(r, []); members.get(r).push(k); }
+    return { find, older, younger, members, has: (k) => parent.has(k) };
   },
 
-  before(a, b) { return a < b && !b.startsWith(a); },
-  short(d) { return d.slice(0, 7); },
+  reach(m, r) {
+    const seen = new Set(), todo = [r];
+    while (todo.length) for (const x of m.get(todo.pop()) || []) if (!seen.has(x)) { seen.add(x); todo.push(x); }
+    return seen;
+  },
+
+  clash(a, b, rel) {
+    if (!rel) return "";
+    const g = this.graph(this.pairKey(a, b));
+    if (!g.has(a) || !g.has(b)) return "";
+    const ra = g.find(a), rb = g.find(b);
+    const aOlder = this.reach(g.older, rb).has(ra), bOlder = this.reach(g.older, ra).has(rb);
+    if (rel === "younger" && (ra === rb || aOlder)) return ra === rb ? "they are already the same age" : "it is already known to be older";
+    if (rel === "older" && (ra === rb || bOlder)) return ra === rb ? "they are already the same age" : "it is already known to be younger";
+    if (rel === "same" && (aOlder || bOlder)) return "one is already known to be older";
+    return "";
+  },
+
+  layout() {
+    const g = this.graph();
+    const reps = Array.from(g.members.keys());
+    const comp = new Map();
+    const chains = [];
+    for (const r of reps) {
+      if (comp.has(r)) continue;
+      const c = [], todo = [r];
+      comp.set(r, c);
+      while (todo.length) {
+        const x = todo.pop();
+        c.push(x);
+        for (const m of [g.older, g.younger]) for (const y of m.get(x) || []) if (!comp.has(y)) { comp.set(y, c); todo.push(y); }
+      }
+      chains.push(c);
+    }
+    const level = new Map();
+    const lv = (x) => {
+      if (level.has(x)) return level.get(x);
+      level.set(x, 0);
+      let l = 0;
+      for (const y of g.younger.get(x) || []) l = Math.max(l, lv(y) + 1);
+      level.set(x, l);
+      return l;
+    };
+
+    const dates = (rs) => Array.from(rs).flatMap((x) => g.members.get(x).map((k) => this.known(this.byKey.get(k)))).filter(Boolean).sort();
+    const bound = new Map();
+    for (const r of reps) {
+      const lo = dates(this.reach(g.younger, r)), hi = dates(this.reach(g.older, r));
+      bound.set(r, { lo: lo.length ? lo[lo.length - 1] : "", hi: hi.length ? hi[0] : "" });
+    }
+    const out = chains.map((c) => {
+      const levels = [];
+      for (const r of c) { const l = lv(r); (levels[l] = levels[l] || []).push(r); }
+      return levels.filter(Boolean);
+    }).sort((a, b) => b.flat().length - a.flat().length);
+    return { g, chains: out, bound };
+  },
 
   render() {
     const box = $("#order-body");
     const all = this.choices();
     this.pick(all);
-    const fs = this.faces();
+    const p = People.everyone().get(this.person);
+    const fs = p ? p.faces.filter((f) => this.row(f)) : [];
     this.byKey = new Map(fs.map((f) => [People.key(f), f]));
-    const gs = this.groups(fs);
-    this.gs = gs;
-    const unsorted = fs.filter((f) => !this.onLine(f))
+    const { g, chains, bound } = this.layout();
+    const linked = new Set(Array.from(g.members.values()).flat());
+    const pool = fs.filter((f) => !linked.has(People.key(f)))
       .sort((a, b) => !!this.known(a) - !!this.known(b) || (this.known(a) || "").localeCompare(this.known(b) || "") || a[0].localeCompare(b[0]));
-    this.unsorted = unsorted;
-    let ci = unsorted.findIndex((f) => People.key(f) === this.cur);
-    if (ci < 0) ci = Math.min(this.curAt || 0, unsorted.length - 1);
-    const cur = unsorted[ci] || null;
-    this.cur = cur ? People.key(cur) : null;
-    this.curAt = Math.max(0, ci);
-    const tile = (f, g, cls) => {
-      const d = this.known(f), k = People.key(f);
-      const bad = g && d && ((g.lo && this.before(d, g.lo)) || (g.hi && this.before(g.hi, d)));
-      return '<button class="or-t ' + cls + (this.sel.has(k) ? " sel" : "") + '" data-k="' + esc(k) + '"><canvas width="256" height="256"></canvas>' +
-        (d ? '<span class="or-d' + (bad ? " bad" : "") + '">' + (bad ? "⚠ " : "📅 ") + esc(this.short(d)) + "</span>" : "") + "</button>";
+    const tile = (k, bd) => {
+      const f = this.byKey.get(k), d = this.known(f);
+      const bad = bd && d && ((bd.lo && this.before(d, bd.lo)) || (bd.hi && this.before(bd.hi, d)));
+      let tag = "";
+      if (d) tag = '<span class="or-d' + (bad ? " bad" : "") + '">' + (bad ? "⚠ " : "📅 ") + esc(this.short(d)) + "</span>";
+      else if (bd && (bd.lo || bd.hi)) tag = '<span class="or-d range">' + (bd.lo && bd.hi ? esc(this.short(bd.lo)) + "…" + esc(this.short(bd.hi))
+        : bd.lo ? "after " + esc(this.short(bd.lo)) : "before " + esc(this.short(bd.hi))) + "</span>";
+      return '<button class="of-t" data-k="' + esc(k) + '"><canvas width="168" height="168"></canvas>' + tag + "</button>";
     };
-    const when = (g) => {
-      if (g.dates.length) {
-        const a = this.short(g.dates[0]), b = this.short(g.dates[g.dates.length - 1]);
-        return "📅 " + esc(a === b ? a : a + " – " + b);
-      }
-      return g.lo && g.hi ? esc(this.short(g.lo)) + " … " + esc(this.short(g.hi))
-        : g.lo ? "after " + esc(this.short(g.lo)) : g.hi ? "before " + esc(this.short(g.hi)) : '<span class="muted">no date known</span>';
+    const cls = (r) => {
+      const ks = g.members.get(r).slice().sort((a, b) => (this.known(this.byKey.get(a)) || "9").localeCompare(this.known(this.byKey.get(b)) || "9"));
+      const t = ks.map((k) => tile(k, bound.get(r))).join("");
+      return ks.length > 1 ? '<div class="of-same" title="Same age">' + t + "</div>" : t;
     };
-    const zone = (k) => '<button class="or-zone" data-zone="' + k + '">＋ ' + (gs.length ? "new group here" : "start the timeline with the face below") + "</button>";
-    let list = zone(0);
-    gs.forEach((g, i) => {
-      list += '<div class="or-g" data-g="' + i + '"><div class="or-mark"><span class="or-when">' + when(g) + '</span><span class="muted small">' +
-        g.faces.length + (g.faces.length === 1 ? " face" : " faces") + "</span>" +
-        '<button data-here="' + i + '" class="or-here">⤵ Here</button><button data-up="' + i + '" aria-label="Younger"' + (i ? "" : " disabled") + ">▲</button>" +
-        '<button data-down="' + i + '" aria-label="Older"' + (i < gs.length - 1 ? "" : " disabled") + ">▼</button></div>" +
-        '<div class="or-faces">' + g.faces.map((f) => tile(f, g, "or-big")).join("") + "</div></div>" + zone(i + 1);
-    });
+    this.order = chains.flatMap((c) => c.flatMap((l) => l.flatMap((r) => g.members.get(r)))).concat(pool.slice(0, this.poolShown).map((f) => People.key(f)));
     box.innerHTML = '<div class="or-head"><button class="rv-back" id="or-back">‹ Tasks</button><select id="or-person" aria-label="Person">' +
-      (all.length ? all.map(([n, p]) => '<option value="' + esc(n) + '"' + (n === this.person ? " selected" : "") + ">" + esc(n) + " (" +
-        p.faces.length.toLocaleString() + " faces)</option>").join("") : '<option value="">No one named yet</option>') + "</select>" +
+      (all.length ? all.map(([n, q]) => '<option value="' + esc(n) + '"' + (n === this.person ? " selected" : "") + ">" + esc(n) + " (" +
+        q.faces.length.toLocaleString() + " faces)</option>").join("") : '<option value="">No one named yet</option>') + "</select>" +
       (this.undo ? '<button id="or-undo" aria-label="Undo">↶</button>' : "") + "</div>" +
-      '<p class="muted small">Experimental. One person\'s faces, youngest at the top; a group = about the same age. Each group starts with its dates (📅) ' +
-      "or the range the dated photos around it leave. ⤵ Here or ＋ puts the face in the tray below, or the faces you tap above (to move them). " +
-      "Hold and drag works too. Only the order is kept.</p>" +
-      '<div class="or-list">' + list + "</div>" +
-      '<div class="or-tray' + (this.trayOff ? " off" : "") + '"><div class="or-bar"><b id="or-what"></b>' +
-      '<button id="or-prev" aria-label="Previous unsorted"' + (ci > 0 ? "" : " disabled") + ">‹</button>" +
-      '<button id="or-next" aria-label="Next unsorted"' + (ci < unsorted.length - 1 ? "" : " disabled") + ">›</button>" +
-      '<button id="or-out">Unsort</button><button id="or-clear">Clear</button>' +
-      '<button id="or-fold" aria-label="Hide or show the tray">' + (this.trayOff ? "▴" : "▾") + "</button></div>" +
-      '<div class="or-cur">' + (cur ? tile(cur, null, "or-tray-p") : '<p class="muted small">' +
-        (fs.length ? "Every face of " + esc(this.person) + " is on the timeline." : "Name people in Tasks → People first.") + "</p>") + "</div></div>";
-    $$(".or-t", box).forEach((t) => People.drawFace($("canvas", t), this.byKey.get(t.dataset.k)));
+      '<p class="muted small">Experimental. Hold a face and drag it onto another, then say which is younger. Only what you answer is kept: ' +
+      "faces never compared have no known age difference. Tap a face for its photo. Undated faces show the range their dated neighbours leave.</p>" +
+      chains.map((c) => '<div class="of-chain">' + c.map((l) => '<div class="of-level">' + l.map(cls).join("") + "</div>")
+        .join('<div class="of-older">▼ older</div>') + "</div>").join("") +
+      '<div class="of-pool"><h4>Not ordered: ' + pool.length.toLocaleString() + " faces" +
+      (chains.length ? ' <span class="muted small">(drop a face here to take back all its answers)</span>' : "") + "</h4>" +
+      '<div class="of-level">' + pool.slice(0, this.poolShown).map((f) => tile(People.key(f), null)).join("") + "</div>" +
+      (pool.length > this.poolShown ? '<p><button id="of-more">Show ' + Math.min(60, pool.length - this.poolShown) + " more (" +
+        (pool.length - this.poolShown).toLocaleString() + " left)</button></p>" : "") + "</div>";
+    $$(".of-t", box).forEach((t) => People.drawFace($("canvas", t), this.byKey.get(t.dataset.k)));
     this.wire(box);
-    this.selInfo();
   },
 
-  selFaces() { return Array.from(this.sel, (k) => this.byKey.get(k)).filter(Boolean); },
-
-  subject() {
-    if (this.sel.size) return this.selFaces();
-    const f = this.cur && this.byKey.get(this.cur);
-    return f ? [f] : [];
-  },
-  selInfo() {
-    const n = this.sel.size, u = this.unsorted.length;
-    $("#or-what").textContent = n ? n + " picked above" : u ? "Unsorted " + (this.curAt + 1) + " of " + u : "Unsorted: none";
-    $("#or-out").hidden = !n;
-    $("#or-clear").hidden = !n;
-    $("#order-body").classList.toggle("picking", n > 0);
+  openAt(k) {
+    const rows = [], at = new Map();
+    for (const x of this.order) {
+      const r = this.row(this.byKey.get(x));
+      if (r && !at.has(r.h)) { at.set(r.h, rows.length); rows.push(r); }
+    }
+    const f = this.byKey.get(k);
+    if (f && at.has(f[0])) UI.open(at.get(f[0]), rows);
   },
 
-  labels(list) {
-    return list.map(([f, q]) => [this.row(f), "fseq", { n: f[1], line: q ? q.line : "", pos: q && q.line ? q.pos : 0 }]);
-  },
-  write(list, what) {
+  write(list) {
     if (!list.length) return;
-    this.undo = { what, list: list.map(([f]) => [f, this.place(f)]) };
+    this.undo = list.map(([pk]) => [pk, Labels.fages.get(pk) || ""]);
+    this.put(list);
+  },
+  put(list) {
     const top = $("main").scrollTop;
-    Labels.addEach(this.labels(list));
+    Labels.addEach(list.map(([pk, rel]) => {
+      const [a, b] = pk.split("|");
+      return [this.row(this.byKey.get(a)) || Index.byHash.get(a.split(":")[0]), "fage", { a, b, rel }];
+    }));
     lsSet("photos_or_person", this.person);
-    this.sel.clear();
     this.render();
     $("main").scrollTop = top;
   },
   undoIt() {
     if (!this.undo) return;
-    const list = this.undo.list;
+    const list = this.undo;
     this.undo = null;
-    Labels.addEach(this.labels(list));
-    this.render();
-  },
-  into(faces, i) {
-    this.write(faces.map((f) => [f, { line: this.person, pos: this.gs[i].pos }]), "into a group");
+    this.put(list);
   },
 
-  newGroup(faces, k) {
-    const gs = this.gs, moving = new Set(faces.map((f) => People.key(f)));
-    if (!gs.length) return this.write(faces.map((f) => [f, { line: this.person, pos: 0 }]), "new group");
-    const a = k > 0 ? gs[k - 1].pos : gs[0].pos - 2;
-    const b = k < gs.length ? gs[k].pos : gs[gs.length - 1].pos + 2;
-    if (b - a > 1e-6) return this.write(faces.map((f) => [f, { line: this.person, pos: (a + b) / 2 }]), "new group");
+  answer(a, b, rel) {
+    const why = this.clash(a, b, rel);
+    if (why) return UI.toast("Not saved: " + why);
+    const pk = this.pairKey(a, b);
+    const norm = !rel || rel === "same" || a < b ? rel : rel === "younger" ? "older" : "younger";
+    if ((Labels.fages.get(pk) || "") === norm) return;
+    this.write([[pk, norm]]);
+  },
+  forget(k) {
     const list = [];
-    gs.forEach((g, i) => g.faces.forEach((f) => { if (!moving.has(People.key(f))) list.push([f, { line: this.person, pos: (i + (i >= k ? 1 : 0)) * 1024 }]); }));
-    faces.forEach((f) => list.push([f, { line: this.person, pos: k * 1024 }]));
-    this.write(list, "new group");
-  },
-  swap(i, j) {
-    const a = this.gs[i], b = this.gs[j];
-    this.write(a.faces.map((f) => [f, { line: this.person, pos: b.pos }]).concat(b.faces.map((f) => [f, { line: this.person, pos: a.pos }])), "group moved");
-  },
-  out(faces) {
-    this.write(faces.filter((f) => this.onLine(f)).map((f) => [f, null]), "unsorted");
+    for (const [pk, rel] of Labels.fages) if (rel && pk.split("|").includes(k)) list.push([pk, ""]);
+    if (!list.length) return;
+    this.write(list);
+    UI.toast("Took back " + list.length + (list.length === 1 ? " answer" : " answers"));
   },
 
-  openAt(k) {
-    const rows = [], at = new Map();
-    for (const f of this.gs.flatMap((g) => g.faces).concat(this.unsorted)) {
-      const r = this.row(f);
-      if (r && !at.has(r.h)) { at.set(r.h, rows.length); rows.push(r); }
-    }
-    const f = this.byKey.get(k);
-    if (f && at.has(f[0])) UI.open(at.get(f[0]), rows);
+  ask(a, b) {
+    const sheet = $("#sheet");
+    const now = Labels.fages.get(this.pairKey(a, b)) || "";
+    const cur = !now || now === "same" || a < b ? now : now === "younger" ? "older" : "younger";
+    const btn = (rel, text) => '<button type="button" data-rel="' + rel + '"' + (rel === cur ? ' class="primary"' : "") + ">" + text + "</button>";
+    sheet.innerHTML = '<form class="info"><h3>' + esc(this.person) + ": the face you dragged is…</h3>" +
+      '<div class="of-pair"><canvas width="256" height="256"></canvas><canvas width="256" height="256"></canvas></div>' +
+      '<p class="muted small">Left: the face you dragged. Right: the one you dropped it on.</p>' +
+      '<div class="row">' + btn("younger", "Younger") + btn("same", "Same age") + btn("older", "Older") + "</div>" +
+      '<div class="row">' + (cur ? btn("", "Not known") : "") + '<button type="button" data-cancel>Cancel</button></div></form>';
+    sheet.hidden = false;
+    const cv = $$(".of-pair canvas", sheet);
+    People.drawFace(cv[0], this.byKey.get(a));
+    People.drawFace(cv[1], this.byKey.get(b));
+    $("[data-cancel]", sheet).onclick = () => (sheet.hidden = true);
+    $$("[data-rel]", sheet).forEach((x) => (x.onclick = () => { sheet.hidden = true; this.answer(a, b, x.dataset.rel); }));
   },
 
   wire(box) {
@@ -4910,20 +4949,16 @@ const Order = {
     $("#or-person").onchange = (ev) => {
       this.person = ev.target.value;
       lsSet("photos_or_person", this.person);
-      this.sel.clear(); this.undo = null; this.cur = null; this.curAt = 0;
+      this.undo = null; this.poolShown = 60;
       this.render();
       $("main").scrollTop = 0;
     };
     if ($("#or-undo")) $("#or-undo").onclick = () => this.undoIt();
-    $$(".or-t", box).forEach((t) => {
+    if ($("#of-more")) $("#of-more").onclick = () => { this.poolShown += 60; const top = $("main").scrollTop; this.render(); $("main").scrollTop = top; };
+    $$(".of-t", box).forEach((t) => {
       t.onclick = () => {
         if (this.dragged) { this.dragged = false; return; }
-        const k = t.dataset.k;
-
-        if (t.classList.contains("or-tray-p")) return this.openAt(k);
-        this.sel.has(k) ? this.sel.delete(k) : this.sel.add(k);
-        t.classList.toggle("sel", this.sel.has(k));
-        this.selInfo();
+        this.openAt(t.dataset.k);
       };
       t.oncontextmenu = (ev) => ev.preventDefault();
       t.onpointerdown = (ev) => {
@@ -4934,39 +4969,24 @@ const Order = {
         this.press = p;
       };
     });
-    $$("[data-here]", box).forEach((b) => (b.onclick = () => this.into(this.subject(), +b.dataset.here)));
-    $$("[data-zone]", box).forEach((b) => (b.onclick = () => this.newGroup(this.subject(), +b.dataset.zone)));
-    $$("[data-up]", box).forEach((b) => (b.onclick = () => this.swap(+b.dataset.up, +b.dataset.up - 1)));
-    $$("[data-down]", box).forEach((b) => (b.onclick = () => this.swap(+b.dataset.down, +b.dataset.down + 1)));
-    const step = (d) => { this.curAt += d; this.cur = this.unsorted[this.curAt] ? People.key(this.unsorted[this.curAt]) : null; const top = $("main").scrollTop; this.render(); $("main").scrollTop = top; };
-    $("#or-prev").onclick = () => step(-1);
-    $("#or-next").onclick = () => step(1);
-    $("#or-fold").onclick = () => { this.trayOff = !this.trayOff; const top = $("main").scrollTop; this.render(); $("main").scrollTop = top; };
-    $("#or-clear").onclick = () => { this.sel.clear(); $$(".or-t.sel", box).forEach((t) => t.classList.remove("sel")); this.selInfo(); };
-    $("#or-out").onclick = () => this.out(this.selFaces());
   },
 
   startDrag(p) {
     if (this.press !== p) return;
     this.press = null;
-    if (!this.sel.has(p.k)) { this.sel.clear(); this.sel.add(p.k); }
-    const faces = this.selFaces();
     const g = document.createElement("div");
     g.className = "or-ghost";
-    g.innerHTML = '<canvas width="128" height="128"></canvas>' + (faces.length > 1 ? "<b>" + faces.length + "</b>" : "");
+    g.innerHTML = '<canvas width="128" height="128"></canvas>';
     People.drawFace($("canvas", g), this.byKey.get(p.k));
     document.body.appendChild(g);
-    this.drag = { faces, ghost: g, x: p.x, y: p.y, over: null };
-    $$(".or-t", $("#order-body")).forEach((t) => t.classList.toggle("sel", this.sel.has(t.dataset.k)));
-    this.selInfo();
+    this.drag = { k: p.k, ghost: g, x: p.x, y: p.y, over: null };
     if (navigator.vibrate) navigator.vibrate(15);
     this.moveDrag(p.x, p.y);
     const scroll = () => {
       if (!this.drag) return;
-      const main = $("main"), y = this.drag.y, top = main.getBoundingClientRect().top;
-      const trayTop = $(".or-tray").getBoundingClientRect().top;
-      if (y < top + 60) main.scrollTop -= 10;
-      else if (y > trayTop - 50 && y < trayTop) main.scrollTop += 10;
+      const main = $("main"), y = this.drag.y, rc = main.getBoundingClientRect();
+      if (y < rc.top + 60) main.scrollTop -= 12;
+      else if (y > rc.bottom - 60) main.scrollTop += 12;
       requestAnimationFrame(scroll);
     };
     requestAnimationFrame(scroll);
@@ -4976,7 +4996,8 @@ const Order = {
     d.x = x; d.y = y;
     d.ghost.style.transform = "translate(" + (x - 36) + "px," + (y - 36) + "px)";
     const el = document.elementFromPoint(x, y);
-    const over = el && el.closest("[data-zone], .or-g, .or-tray");
+    let over = el && el.closest(".of-t, .of-pool");
+    if (over && over.dataset.k === d.k) over = null;
     if (over !== d.over) {
       if (d.over) d.over.classList.remove("over");
       if (over) over.classList.add("over");
@@ -4991,9 +5012,8 @@ const Order = {
     this.dragged = true;
     setTimeout(() => (this.dragged = false), 400);
     if (!drop || !d.over) return;
-    if (d.over.dataset.zone != null) this.newGroup(d.faces, +d.over.dataset.zone);
-    else if (d.over.dataset.g != null) this.into(d.faces, +d.over.dataset.g);
-    else this.out(d.faces);
+    if (d.over.dataset.k) this.ask(d.k, d.over.dataset.k);
+    else this.forget(d.k);
   },
 
   init() {
