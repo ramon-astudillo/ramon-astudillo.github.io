@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "151";
+const APP_JS_VERSION = "152";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -453,9 +453,8 @@ const Clip = {
       const c = new Float32Array(this.dim);
       let k = 0;
       for (const h of Bag.set) {
-        const i = this.rows.get(h);
-        if (i === undefined) continue;
-        const v = this.unit(Float32Array.from(this.vec.subarray(i * this.dim, (i + 1) * this.dim)));
+        const v = this.photoVec(h);
+        if (!v) continue;
         for (let j = 0; j < this.dim; j++) c[j] += v[j];
         k++;
       }
@@ -1369,6 +1368,8 @@ const Search = {
 
     $("#bag-all").hidden = !found.length;
     $("#like-again").hidden = !f.like;
+    this.emptyNote = !(f.like && !found.length) ? "" : "Nothing: " + Bag.count() + " in the bag, the closest " + (f.close || "1") + "% of the library, other filters kept: " +
+      (Search.extra.filter((x) => x.key !== "like").map((x) => x.key + (x.value ? "=" + x.value : "")).join(", ") || "none");
     $("#bag-all").textContent = "👜 Bag all " + found.length.toLocaleString();
     let shown = found;
     let note;
@@ -1435,7 +1436,7 @@ const Search = {
   showBatch(i, scroll) {
     const pages = this.pages || [];
     if (!pages.length) {
-      $("#result-count").textContent = "0 photos";
+      $("#result-count").textContent = this.emptyNote || "0 photos";
       return UI.grid([]);
     }
     i = Math.max(0, Math.min(pages.length - 1, i));
@@ -5591,17 +5592,22 @@ function wire() {
   $("#batch-next").onclick = () => Search.showBatch(Search.page + 1, true);
   $("#bagbtn").onclick = () => UI.show("bag");
 
-  const likeBag = () => {
+  const likeBag = (fromBag) => {
     if (!Clip.ready) return UI.toast("Search by meaning is not ready yet (the photo vectors come from Pluto).");
     if (!Bag.count()) return UI.toast("The bag is empty: put some photos in it first.");
-    if (!Search.extra.some((x) => x.key === "like")) Search.extra.push({ key: "like" });
+    const withVec = Array.from(Bag.set).filter((h) => Clip.photoVec(h)).length;
+    if (!withVec) return UI.toast("None of the " + Bag.count() + " bagged photos has a meaning vector yet (new photos, videos).");
+
+    if (fromBag) { Search.extra = [{ key: "like" }]; $("#closeness").value = "1"; }
+    else if (!Search.extra.some((x) => x.key === "like")) Search.extra.push({ key: "like" });
+    UI.toast(withVec + " of " + Bag.count() + " bagged photos used" + (fromBag ? "" : "; other filters kept"));
     Search.drawChips();
     UI.show("search");
     Search.run();
     $("main").scrollTop = 0;
   };
-  $("#bag-like").onclick = likeBag;
-  $("#like-again").onclick = likeBag;
+  $("#bag-like").onclick = () => likeBag(true);
+  $("#like-again").onclick = () => likeBag(false);
   $("#bag-all").onclick = () => {
     const rows = Search.found || [];
     const k = Bag.add(rows);
