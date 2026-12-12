@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "139";
+const APP_JS_VERSION = "140";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -2242,7 +2242,15 @@ const Stats = {
     $$("[data-person]", box).forEach((b) => {
       const [n, p] = this.people[parseInt(b.dataset.person, 10)];
 
-      if (p.faces.length) People.drawFace($("canvas", b), p.faces.reduce((a, f) => (f[4] * f[5] > a[4] * a[5] ? f : a)));
+      if (p.faces.length) {
+        const dt = (f) => dateOf(Index.byHash.get(f[0])) || "";
+        const dated = p.faces.filter((f) => dt(f));
+        const pool = dated.length ? dated : p.faces;
+        People.drawFace($("canvas", b), pool.reduce((a, f) => {
+          const c = dated.length ? dt(f).localeCompare(dt(a)) : 0;
+          return c < 0 || (c === 0 && f[4] * f[5] > a[4] * a[5]) ? f : a;
+        }));
+      }
       b.onclick = () => {
         this.person = n;
         this.shownFaces = 60;
