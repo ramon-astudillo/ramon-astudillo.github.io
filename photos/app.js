@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "148";
+const APP_JS_VERSION = "149";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -4870,7 +4870,7 @@ const Order = {
       (this.undo ? '<button id="or-undo" aria-label="Undo">↶</button>' : "") + "</div>" +
       '<p class="muted small">Experimental. Youngest first. Hold a face and drop it where it belongs: it is then older than the face before it ' +
       "and younger than the one after. Framed faces were moved; the place of the others means nothing (undated first, then by date). " +
-      "Tap a face for its photo; with Select on, taps pick faces and holding one drags them all, in their order; " +
+      "Tap a face for its photo. A long press picks a face (Select turns on); then taps pick more and holding one drags them all, in their order; " +
       "≈ Can't tell marks the picked faces as a bunch whose order cannot be told (a tap then picks the whole bunch). " + this.seq.filter((k) => Labels.fpri.has(k) && L.moved.has(k)).length.toLocaleString() + " moved.</p>" +
       '<div class="of-bar"><label class="switch small"><input type="checkbox" id="of-select"' + (this.selecting ? " checked" : "") +
         '><span class="track"></span>Select</label><span class="muted small" id="of-count">' + this.selInfo() + "</span>" +
@@ -4956,6 +4956,18 @@ const Order = {
     this.write([], [], ks.filter((k) => Labels.fbunch.has(k)).map((k) => [k, ""]));
   },
 
+  toggle(k) {
+    const b = Labels.fbunch.get(k), box = $("#order-body");
+    const ks = b ? this.seq.filter((x) => Labels.fbunch.get(x) === b) : [k];
+    const on = !this.sel.has(k);
+    for (const x of ks) {
+      on ? this.sel.add(x) : this.sel.delete(x);
+      const el = $('.of-t[data-k="' + CSS.escape(x) + '"]', box);
+      if (el) el.classList.toggle("sel", on);
+    }
+    this.selBar();
+  },
+
   selBar() {
     const ks = Array.from(this.sel);
     $("#of-count").textContent = this.selInfo();
@@ -4990,15 +5002,7 @@ const Order = {
       t.onclick = () => {
         if (this.dragged) { this.dragged = false; return; }
         if (!this.selecting) return this.openAt(t.dataset.k);
-        const k = t.dataset.k, b = Labels.fbunch.get(k);
-        const ks = b ? this.seq.filter((x) => Labels.fbunch.get(x) === b) : [k];
-        const on = !this.sel.has(k);
-        for (const x of ks) {
-          on ? this.sel.add(x) : this.sel.delete(x);
-          const el = $('.of-t[data-k="' + CSS.escape(x) + '"]', box);
-          if (el) el.classList.toggle("sel", on);
-        }
-        this.selBar();
+        this.toggle(t.dataset.k);
       };
       t.oncontextmenu = (ev) => ev.preventDefault();
       t.onpointerdown = (ev) => {
@@ -5023,7 +5027,7 @@ const Order = {
     const srcs = ks.map((k) => $('.of-t[data-k="' + CSS.escape(k) + '"]', $("#order-body"))).filter(Boolean);
     srcs.forEach((t) => t.classList.add("lifted"));
     $("#order-body").classList.add("dragging");
-    this.drag = { ks, moving: new Set(ks), ghost: g, x: p.x, y: p.y, at: null, mark: null, srcs };
+    this.drag = { ks, moving: new Set(ks), ghost: g, x: p.x, y: p.y, x0: p.x, y0: p.y, at: null, mark: null, srcs, k: p.k };
     if (navigator.vibrate) navigator.vibrate(15);
     this.moveDrag(p.x, p.y);
     const scroll = () => {
@@ -5062,6 +5066,11 @@ const Order = {
     $("#order-body").classList.remove("dragging");
     this.dragged = true;
     setTimeout(() => (this.dragged = false), 400);
+
+    if (drop && Math.abs(d.x - d.x0) + Math.abs(d.y - d.y0) < 12) {
+      if (!this.selecting) { this.selecting = true; $("#of-select").checked = true; }
+      return this.toggle(d.k);
+    }
     if (!drop || d.at === null) return;
     if (d.at === "forget") this.forget(d.ks);
     else this.place(d.ks, d.at);
