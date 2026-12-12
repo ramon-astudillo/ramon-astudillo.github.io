@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "144";
+const APP_JS_VERSION = "145";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -5066,7 +5066,7 @@ const Claims = {
   },
 };
 
-const VERDICTS = { same: "Same picture", different: "Different", burst: "Burst or similar, not a copy", keep: "Keep both", trash: "All trash" };
+const VERDICTS = { same: "Keep ★ (the rest are copies)", different: "Different", burst: "Burst", keep: "Burst", trash: "All trash" };
 
 const Review = {
   tab: "open",
@@ -5171,8 +5171,8 @@ const Review = {
         '<div class="rv-actions"><button id="rv-reopen">↶ Undo this answer</button></div>';
     } else {
       foot = '<p class="muted small">Suggested by ' + esc(c.by) + ": " + esc(c.why) + ". The other photos get the labels copy and 🗑 (nothing is moved or deleted).</p>" +
-        '<div class="rv-actions"><button id="rv-same" class="primary">✓ Same picture</button>' +
-        '<button id="rv-different">✗ Different</button><button id="rv-keep">≈ Keep both</button></div>' +
+        '<div class="rv-actions"><button id="rv-same" class="primary">★ Keep ★</button>' +
+        '<button id="rv-burst">≈ Burst</button><button id="rv-different">✗ Different</button></div>' +
         '<div class="rv-actions"><button id="rv-prev"' + (this.at ? "" : " disabled") + '>‹ Back</button>' +
         '<button id="rv-trash">🗑 All trash</button>' +
         '<button id="rv-skip"' + (this.at < this.queue.length - 1 ? "" : " disabled") + ">Skip ›</button></div>";
@@ -5196,7 +5196,7 @@ const Review = {
     if ($("#rv-allburst")) $("#rv-allburst").onclick = (ev) => {
       if (Date.now() - armed > 5000) {
         armed = Date.now();
-        ev.target.textContent = "Tap again: " + this.queue.length.toLocaleString() + " answered “Keep both”";
+        ev.target.textContent = "Tap again: " + this.queue.length.toLocaleString() + " answered “Burst”";
         setTimeout(() => { if ($("#rv-allburst") && Date.now() - armed >= 5000) ev.target.textContent = "≈ All " + this.queue.length.toLocaleString() + " left are bursts"; }, 5100);
         return;
       }
@@ -5220,7 +5220,7 @@ const Review = {
     $("#rv-same").onclick = () => this.decide("same");
     $("#rv-different").onclick = () => this.decide("different");
 
-    $("#rv-keep").onclick = () => this.decide("keep");
+    $("#rv-burst").onclick = () => this.decide("burst");
     $("#rv-trash").onclick = () => this.decide("trash");
     $("#rv-prev").onclick = () => { this.at--; this.keep = null; this.diff.clear(); this.render(); };
     $("#rv-skip").onclick = () => { this.at++; this.keep = null; this.diff.clear(); this.render(); };
@@ -5256,17 +5256,17 @@ const Review = {
     const batch = "app-" + Date.now().toString(36);
     const list = this.queue.filter((c) => this.isOpen(c)).map((c) => {
       const keepH = this.rows(c)[0].h;
-      return [Index.byHash.get(keepH), "review", { ref: c.id, verdict: "keep", keep: keepH, same: [], diff: [], trashed: [], bulk: "all-burst", batch }];
+      return [Index.byHash.get(keepH), "review", { ref: c.id, verdict: "burst", keep: keepH, same: [], diff: [], trashed: [], bulk: "all-burst", batch }];
     });
     Labels.addEach(list);
     this.bulk = list.map(([, , f]) => f.ref);
     this.last = null;
     this.at = 0;
-    UI.toast(list.length.toLocaleString() + " groups answered “Keep both”");
+    UI.toast(list.length.toLocaleString() + " groups answered “Burst”");
     this.render();
   },
   reopenAll() {
-    const ids = (this.bulk || []).filter((id) => { const rv = Labels.reviews.get(id); return rv && rv.verdict === "keep"; });
+    const ids = (this.bulk || []).filter((id) => { const rv = Labels.reviews.get(id); return rv && (rv.verdict === "burst" || rv.verdict === "keep"); });
     Labels.addEach(ids.map((id) => {
       const rv = Labels.reviews.get(id);
       const c = Claims.list.find((x) => x.id === id);
