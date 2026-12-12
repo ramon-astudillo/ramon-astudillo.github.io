@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "141";
+const APP_JS_VERSION = "142";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -2318,10 +2318,12 @@ const Stats = {
     const box = $("#stats-body");
     const p = People.everyone().get(this.person);
     if (!p) { this.person = null; return this.render(); }
-    const fs = p.faces.slice().sort((a, b) => (dateOf(Index.byHash.get(a[0])) || "").localeCompare(dateOf(Index.byHash.get(b[0])) || ""));
+    const newest = (a, b) => (b || "").localeCompare(a || "") || (!a) - (!b);
+    const fs = p.faces.slice().sort((a, b) => newest(dateOf(Index.byHash.get(a[0])), dateOf(Index.byHash.get(b[0]))));
     const shown = fs.slice(0, this.shownFaces);
     const withFace = new Set(fs.map((f) => f[0]));
-    const handOnly = byDate(Array.from(p.photos).filter((h) => !withFace.has(h)).map((h) => Index.byHash.get(h)).filter(Boolean));
+    const handOnly = Array.from(p.photos).filter((h) => !withFace.has(h)).map((h) => Index.byHash.get(h)).filter(Boolean)
+      .sort((a, b) => newest(dateOf(a), dateOf(b)));
     const rows = [];
     const seen = new Set();
     for (const f of fs) if (!seen.has(f[0])) { seen.add(f[0]); rows.push(Index.byHash.get(f[0])); }
@@ -2332,7 +2334,7 @@ const Stats = {
         '<form id="pt-form" class="pt-add"><input name="t" list="dl-tags" placeholder="Add a tag, e.g. family" autocomplete="off"><button>＋ Tag</button></form></div>' +
       '<p class="muted small">These tags are on the person: searching one finds every photo of them.</p>' +
       this.familyHtml() +
-      '<p class="muted small">' + p.photos.size.toLocaleString() + " photos · " + fs.length.toLocaleString() + " faces, oldest first · tap a face for its photo</p>" +
+      '<p class="muted small">' + p.photos.size.toLocaleString() + " photos · " + fs.length.toLocaleString() + " faces, newest first · tap a face for its photo</p>" +
       '<div class="faces" style="grid-template-columns:repeat(4,1fr)">' + shown.map((f, i) => '<button class="face" data-sf="' + i + '" aria-label="Face"><canvas width="200" height="200"></canvas></button>').join("") + "</div>" +
       (shown.length < fs.length ? '<p><button id="st-more">Show ' + Math.min(60, fs.length - shown.length) + " more (" + (fs.length - shown.length).toLocaleString() + " left)</button></p>" : "") +
       (handOnly.length ? '<p><button id="st-hand">' + handOnly.length.toLocaleString() + " more tagged by hand (no face)</button></p>" : "");
