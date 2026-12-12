@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "137";
+const APP_JS_VERSION = "138";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -523,6 +523,7 @@ const Labels = {
   others: {},
   reviews: new Map(),
   ptags: new Map(),
+  rels: new Map(),
   state: new Map(),
   dirty: false,
   saving: null,
@@ -663,6 +664,7 @@ const Labels = {
     this.state = new Map();
     this.reviews = new Map();
     this.ptags = new Map();
+    this.rels = new Map();
     let all = this.own;
     for (const k in this.others) all = all.concat(this.others[k]);
     all.sort(byTime).forEach((e) => this.applyOne(e));
@@ -684,6 +686,11 @@ const Labels = {
       if (!this.ptags.has(e.name)) this.ptags.set(e.name, new Set());
       const ts = this.ptags.get(e.name);
       if (e.on) ts.add(e.tag); else ts.delete(e.tag);
+      return;
+    }
+
+    if (e.op === "rel") {
+      this.rels.set(e.name + "\t" + e.rel + "\t" + e.to, !!e.on);
       return;
     }
     let s = this.state.get(e.h);
@@ -2247,6 +2254,58 @@ const Stats = {
     });
   },
 
+  familyHtml() {
+    const fam = People.family(this.person);
+    const KIND = { parent: "Parent", spouse: "Spouse", child: "Child", sibling: "Sibling" };
+    const chips = [];
+    for (const kind of ["parent", "spouse", "child", "sibling"]) {
+      for (const n of Array.from(fam[kind]).sort((a, b) => a.localeCompare(b))) {
+        chips.push('<span class="chip fam"><button class="fam-go" data-go="' + esc(n) + '">' +
+          (People.faceOf(n) ? '<canvas width="96" height="96"></canvas>' : "") +
+          '<span><small>' + KIND[kind] + "</small>" + esc(n) + "</span></button>" +
+          (kind === "sibling" ? "" : '<button data-unrel="' + kind + '" data-who="' + esc(n) + '" aria-label="Remove ' + esc(n) + '">✕</button>') + "</span>");
+      }
+    }
+    return "<h4 style=\"margin:10px 0 4px\">Family</h4>" + (chips.length ? '<div class="pt-row">' + chips.join("") + "</div>" : "") +
+      '<form id="fam-form" class="pt-add"><select name="k" aria-label="Relation"><option value="parent">Parent</option>' +
+      '<option value="spouse">Spouse</option><option value="child">Child</option></select>' +
+      '<input name="n" placeholder="Name" autocomplete="off" enterkeyhint="done"><button>＋ Add</button></form>' +
+      '<div class="pp-sugg" id="fam-sugg"></div>';
+  },
+  wireFamily(box) {
+    const go = (n) => {
+      this.person = n;
+      this.shownFaces = 60;
+      UI.push({ view: "stats", person: n });
+      this.renderPerson();
+      $("main").scrollTop = 0;
+    };
+    $$("[data-go]", box).forEach((b) => {
+      const cv = $("canvas", b);
+      if (cv) People.drawFace(cv, People.faceOf(b.dataset.go));
+      b.onclick = () => go(b.dataset.go);
+    });
+    $$("[data-unrel]", box).forEach((b) => (b.onclick = () => {
+      People.unrelate(this.person, b.dataset.unrel, b.dataset.who);
+      this.renderPerson();
+    }));
+    const f = $("#fam-form", box), sugg = $("#fam-sugg", box);
+    const fill = () => People.fillSugg(sugg, f.n.value, (n) => { f.n.value = n; f.requestSubmit(); });
+    f.n.oninput = fill;
+    f.n.onfocus = fill;
+    f.onsubmit = (ev) => {
+      ev.preventDefault();
+      const typed = f.n.value.trim();
+      if (!typed) return;
+
+      const n = People.names().find((x) => x.toLowerCase() === typed.toLowerCase());
+      if (!n) return UI.toast("No one named " + typed + " yet");
+      if (People.canon(n) === People.canon(this.person)) return UI.toast("That is " + this.person);
+      People.relate(this.person, f.k.value, n);
+      this.renderPerson();
+    };
+  },
+
   renderPerson() {
     const box = $("#stats-body");
     const p = People.everyone().get(this.person);
@@ -2264,6 +2323,7 @@ const Stats = {
         ' <button data-untag="' + esc(t) + '" aria-label="Remove tag ' + esc(t) + '">✕</button></span>').join("") +
         '<form id="pt-form" class="pt-add"><input name="t" list="dl-tags" placeholder="Add a tag, e.g. family" autocomplete="off"><button>＋ Tag</button></form></div>' +
       '<p class="muted small">These tags are on the person: searching one finds every photo of them.</p>' +
+      this.familyHtml() +
       '<p class="muted small">' + p.photos.size.toLocaleString() + " photos · " + fs.length.toLocaleString() + " faces, oldest first · tap a face for its photo</p>" +
       '<div class="faces" style="grid-template-columns:repeat(4,1fr)">' + shown.map((f, i) => '<button class="face" data-sf="' + i + '" aria-label="Face"><canvas width="200" height="200"></canvas></button>').join("") + "</div>" +
       (shown.length < fs.length ? '<p><button id="st-more">Show ' + Math.min(60, fs.length - shown.length) + " more (" + (fs.length - shown.length).toLocaleString() + " left)</button></p>" : "") +
@@ -2296,6 +2356,7 @@ const Stats = {
       UI.tagOptions();
       this.renderPerson();
     }));
+    this.wireFamily(box);
     if ($("#st-more")) $("#st-more").onclick = () => { this.shownFaces += 60; this.renderPerson(); };
     if ($("#st-hand")) $("#st-hand").onclick = () => UI.open(0, handOnly);
   },
@@ -3588,8 +3649,10 @@ const UI = {
   restoreFilters() {
     let f = null;
     try { f = JSON.parse(lsGet("photos_filters") || "null"); } catch (e) { f = null; }
-    if (!f) return;
-    Search.restore(f);
+    if (f) Search.restore(f);
+
+    $("#random").checked = true;
+    $("#variety").hidden = false;
   },
 
   async today(advance) {
@@ -4299,6 +4362,44 @@ const People = {
     };
     return Array.from(use.keys()).filter((n) => rank(n) < 3)
       .sort((a, b) => rank(a) - rank(b) || use.get(b) - use.get(a) || a.localeCompare(b)).slice(0, 8);
+  },
+
+  family(name) {
+    const k = this.canon(name);
+    const out = { parent: new Set(), child: new Set(), spouse: new Set(), sibling: new Set() };
+    const links = [];
+    for (const [key, on] of Labels.rels) {
+      if (!on) continue;
+      const [a, rel, b] = key.split("\t");
+      links.push([this.canon(a), rel, this.canon(b)]);
+    }
+    for (const [a, rel, b] of links) {
+      if (a === b) continue;
+      if (rel === "parent") { if (a === k) out.parent.add(b); if (b === k) out.child.add(a); }
+      if (rel === "spouse") { if (a === k) out.spouse.add(b); if (b === k) out.spouse.add(a); }
+    }
+    for (const [a, rel, b] of links) if (rel === "parent" && out.parent.has(b) && a !== k) out.sibling.add(a);
+    return out;
+  },
+
+  relate(name, kind, other) {
+    if (kind === "child") Labels.add({ h: "", p: "" }, "rel", { name: other, rel: "parent", to: name, on: true });
+    else Labels.add({ h: "", p: "" }, "rel", { name, rel: kind, to: other, on: true });
+  },
+
+  unrelate(name, kind, other) {
+    const k = this.canon(name), o = this.canon(other);
+    const off = [];
+    for (const [key, on] of Labels.rels) {
+      if (!on) continue;
+      const [a, rel, b] = key.split("\t");
+      const ca = this.canon(a), cb = this.canon(b);
+      const hit = kind === "parent" ? rel === "parent" && ca === k && cb === o
+        : kind === "child" ? rel === "parent" && ca === o && cb === k
+        : rel === "spouse" && ((ca === k && cb === o) || (ca === o && cb === k));
+      if (hit) off.push([{ h: "", p: "" }, "rel", { name: a, rel, to: b, on: false }]);
+    }
+    Labels.addEach(off);
   },
 
   faceOf(name) {
