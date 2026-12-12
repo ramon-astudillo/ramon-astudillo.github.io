@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "152";
+const APP_JS_VERSION = "153";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -458,7 +458,24 @@ const Clip = {
         for (let j = 0; j < this.dim; j++) c[j] += v[j];
         k++;
       }
-      if (k) parts.push(this.unit(c));
+      if (k) {
+        let q = this.unit(c);
+
+        const rej = [];
+        for (const h of (Search.likeSeen || [])) {
+          const i = this.rows.get(h);
+          if (i !== undefined && !Bag.set.has(h)) rej.push(i);
+        }
+        if (rej.length) {
+          const m = new Float32Array(this.dim);
+          for (const i of rej) {
+            const v = this.unit(Float32Array.from(this.vec.subarray(i * this.dim, (i + 1) * this.dim)));
+            for (let j = 0; j < this.dim; j++) m[j] += v[j] / rej.length;
+          }
+          q = this.unit(Float32Array.from(q, (x, j) => x - 0.4 * m[j]));
+        }
+        parts.push(q);
+      }
     }
     for (const s of [].concat(f.sim || [])) {
       const [h, band] = s.split(":");
@@ -491,6 +508,7 @@ const Bag = {
     this.set = new Set(this.hashes);
   },
   save() {
+    if (!this.set.size && typeof Search !== "undefined") { Search.likeSeen = new Set(); Search.likeShown = new Set(); }
     this.hashes = Array.from(this.set);
     lsSet("photos_bag", JSON.stringify(this.hashes));
     UI.bagBadge();
@@ -1319,6 +1337,10 @@ const Search = {
 
   seen: { key: "", hashes: new Set() },
 
+  likeSeen: new Set(),
+  likeShown: new Set(),
+  likeActive: false,
+
   size() {
     const n = parseInt(lsGet("photos_pagesize") || "120", 10);
     return [1, 2, 3, 6, 10, 12, 20, 30, 60, 120, 240, 480].includes(n) ? n : 120;
@@ -1368,6 +1390,8 @@ const Search = {
 
     $("#bag-all").hidden = !found.length;
     $("#like-again").hidden = !f.like;
+    this.likeActive = !!f.like;
+    if (!f.like) { this.likeSeen = new Set(); this.likeShown = new Set(); }
     this.emptyNote = !(f.like && !found.length) ? "" : "Nothing: " + Bag.count() + " in the bag, the closest " + (f.close || "1") + "% of the library, other filters kept: " +
       (Search.extra.filter((x) => x.key !== "like").map((x) => x.key + (x.value ? "=" + x.value : "")).join(", ") || "none");
     $("#bag-all").textContent = "👜 Bag all " + found.length.toLocaleString();
@@ -1454,6 +1478,11 @@ const Search = {
     $("#result-count").textContent = (this.ranked ? "Best matches first: " : "") + total.toLocaleString() + (total === 1 ? " photo" : " photos") +
       (pages.length > 1 ? ": " + first.toLocaleString() + "–" + (first + pages[i].length - 1).toLocaleString() +
         " (batch " + (i + 1) + " of " + pages.length + ")" : "");
+    if (this.likeActive) pages[i].forEach((r) => this.likeShown.add(r.h));
+    if (this.likeActive) {
+      const n = new Set(Array.from(this.likeSeen).concat(Array.from(this.likeShown)).filter((h) => !Bag.set.has(h))).size;
+      if (n) $("#result-count").textContent += " · next round pushes away from " + n.toLocaleString() + " shown, not bagged";
+    }
     UI.grid(pages[i]);
     if (scroll) {
       const m = $("main");
@@ -5595,6 +5624,9 @@ function wire() {
   const likeBag = (fromBag) => {
     if (!Clip.ready) return UI.toast("Search by meaning is not ready yet (the photo vectors come from Pluto).");
     if (!Bag.count()) return UI.toast("The bag is empty: put some photos in it first.");
+
+    Search.likeShown.forEach((h) => Search.likeSeen.add(h));
+    Search.likeShown = new Set();
     const withVec = Array.from(Bag.set).filter((h) => Clip.photoVec(h)).length;
     if (!withVec) return UI.toast("None of the " + Bag.count() + " bagged photos has a meaning vector yet (new photos, videos).");
 
