@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "138";
+const APP_JS_VERSION = "139";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
