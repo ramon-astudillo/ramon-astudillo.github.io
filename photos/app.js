@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "135";
+const APP_JS_VERSION = "136";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -3535,10 +3535,7 @@ const UI = {
     const done = () => (then ? then() : (sheet.hidden = true));
     const sugg = $("#ask-sugg", f);
     if (sugg) {
-      const fill = () => {
-        sugg.innerHTML = People.suggest($("input", f).value).map((n) => '<button type="button" data-name="' + esc(n) + '">' + esc(n) + "</button>").join("");
-        $$("[data-name]", sugg).forEach((b) => (b.onclick = () => { $("input", f).value = b.dataset.name; f.requestSubmit(); }));
-      };
+      const fill = () => People.fillSugg(sugg, $("input", f).value, (n) => { $("input", f).value = n; f.requestSubmit(); });
       $("input", f).oninput = fill;
       fill();
     }
@@ -4303,6 +4300,25 @@ const People = {
     return Array.from(use.keys()).filter((n) => rank(n) < 3)
       .sort((a, b) => rank(a) - rank(b) || use.get(b) - use.get(a) || a.localeCompare(b)).slice(0, 8);
   },
+
+  faceOf(name) {
+    const p = this.everyone().get(this.canon(name));
+    if (!p || !p.faces.length) return null;
+    let best = p.faces[0];
+    for (const f of p.faces) if (f[4] * f[5] > best[4] * best[5]) best = f;
+    return best;
+  },
+
+  fillSugg(box, typed, pick) {
+    const names = this.suggest(typed);
+    box.innerHTML = names.map((n) => '<button type="button" data-name="' + esc(n) + '">' +
+      (this.faceOf(n) ? '<canvas width="64" height="64"></canvas>' : "") + esc(n) + "</button>").join("");
+    $$("[data-name]", box).forEach((b) => {
+      const cv = $("canvas", b);
+      if (cv) this.drawFace(cv, this.faceOf(b.dataset.name));
+      b.onclick = () => pick(b.dataset.name);
+    });
+  },
   names() {
     const n = new Set();
     for (const [ref, e] of Labels.reviews) if (ref.startsWith("face:") && e.verdict === "person" && e.name) n.add(this.canon(e.name));
@@ -4563,10 +4579,7 @@ const People = {
     if (dl) dl.innerHTML = this.names().map((n) => '<option value="' + esc(n) + '">').join("");
     const sugg = $("#pp-sugg");
     if (sugg) {
-      const fill = () => {
-        sugg.innerHTML = this.suggest($("#pp-name").value).map((n) => '<button type="button" data-name="' + esc(n) + '">' + esc(n) + "</button>").join("");
-        $$("[data-name]", sugg).forEach((b) => (b.onclick = () => { $("#pp-name").value = b.dataset.name; fill(); }));
-      };
+      const fill = () => this.fillSugg(sugg, $("#pp-name").value, (n) => { $("#pp-name").value = n; fill(); });
       $("#pp-name").oninput = fill;
       fill();
     }
