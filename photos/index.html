@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="147">
+<html lang="en" data-v="148">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -81,7 +81,11 @@
     background: var(--accent); color: var(--accent-fg); font-size: 14px; font-weight: 700; }
   .of-t.sel canvas { opacity: .7; }
   .of-bar { display: flex; align-items: center; gap: 8px; margin: 4px 0 8px; min-height: 34px; }
-  .of-bar button { margin-left: auto; padding: 4px 10px; }
+  .of-bar { flex-wrap: wrap; }
+  .of-bar button { padding: 4px 10px; }
+  .of-acts { margin-left: auto; display: flex; gap: 6px; }
+  .of-t .of-b { position: absolute; left: 2px; top: 2px; font-size: 11px; font-weight: 700; padding: 0 4px; border-radius: 3px;
+    background: #f08c00; color: #fff; }
   .of-t.drop-before { box-shadow: -6px 0 0 0 var(--accent); }
   .of-t.drop-after { box-shadow: 6px 0 0 0 var(--accent); }
   .of-t .or-d { position: absolute; left: 2px; bottom: 2px; font-size: 10px; padding: 0 3px; border-radius: 3px; background: rgba(0,0,0,.65); color: #fff; }

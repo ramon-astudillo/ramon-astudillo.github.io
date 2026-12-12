@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "147";
+const APP_JS_VERSION = "148";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -526,6 +526,7 @@ const Labels = {
   rels: new Map(),
   fages: new Map(),
   fpri: new Map(),
+  fbunch: new Map(),
   state: new Map(),
   dirty: false,
   saving: null,
@@ -669,6 +670,7 @@ const Labels = {
     this.rels = new Map();
     this.fages = new Map();
     this.fpri = new Map();
+    this.fbunch = new Map();
     let all = this.own;
     for (const k in this.others) all = all.concat(this.others[k]);
     all.sort(byTime).forEach((e) => this.applyOne(e));
@@ -693,6 +695,10 @@ const Labels = {
       return;
     }
 
+    if (e.op === "fbunch") {
+      if (e.bunch) this.fbunch.set(e.k, e.bunch); else this.fbunch.delete(e.k);
+      return;
+    }
     if (e.op === "fpri") {
       if (e.pri == null) this.fpri.delete(e.k); else this.fpri.set(e.k, +e.pri);
       return;
@@ -4840,6 +4846,11 @@ const Order = {
     const L = this.links();
     this.seq = this.sequence(fs, L);
     const shown = this.seq.slice(0, this.shown);
+    this.bunchName = new Map();
+    for (const k of this.seq) {
+      const b = Labels.fbunch.get(k);
+      if (b && !this.bunchName.has(b)) { const n = this.bunchName.size; this.bunchName.set(b, n < 26 ? String.fromCharCode(65 + n) : String(n + 1)); }
+    }
     const tile = (k) => {
 
       const d = this.known(this.byKey.get(k)), moved = Labels.fpri.has(k) && L.moved.has(k);
@@ -4849,6 +4860,8 @@ const Order = {
       if (d) tag = '<span class="or-d' + (bad ? " bad" : "") + '">' + (bad ? "⚠ " : "📅 ") + esc(this.short(d)) + "</span>";
       else if (bd && (bd.lo || bd.hi)) tag = '<span class="or-d range">' + (bd.lo && bd.hi ? esc(this.short(bd.lo)) + "…" + esc(this.short(bd.hi))
         : bd.lo ? "after " + esc(this.short(bd.lo)) : "before " + esc(this.short(bd.hi))) + "</span>";
+      const b = Labels.fbunch.get(k);
+      if (b) tag += '<span class="of-b" title="Cannot tell which is older in this bunch">≈' + esc(this.bunchName.get(b)) + "</span>";
       return '<button class="of-t' + (moved ? " moved" : "") + (this.sel.has(k) ? " sel" : "") + '" data-k="' + esc(k) + '"><canvas width="168" height="168"></canvas>' + tag + "</button>";
     };
     box.innerHTML = '<div class="or-head"><button class="rv-back" id="or-back">‹ Tasks</button><select id="or-person" aria-label="Person">' +
@@ -4857,10 +4870,12 @@ const Order = {
       (this.undo ? '<button id="or-undo" aria-label="Undo">↶</button>' : "") + "</div>" +
       '<p class="muted small">Experimental. Youngest first. Hold a face and drop it where it belongs: it is then older than the face before it ' +
       "and younger than the one after. Framed faces were moved; the place of the others means nothing (undated first, then by date). " +
-      "Tap a face for its photo; with Select on, taps pick faces and holding one drags them all, in their order. " + this.seq.filter((k) => Labels.fpri.has(k) && L.moved.has(k)).length.toLocaleString() + " moved.</p>" +
+      "Tap a face for its photo; with Select on, taps pick faces and holding one drags them all, in their order; " +
+      "≈ Can't tell marks the picked faces as a bunch whose order cannot be told (a tap then picks the whole bunch). " + this.seq.filter((k) => Labels.fpri.has(k) && L.moved.has(k)).length.toLocaleString() + " moved.</p>" +
       '<div class="of-bar"><label class="switch small"><input type="checkbox" id="of-select"' + (this.selecting ? " checked" : "") +
         '><span class="track"></span>Select</label><span class="muted small" id="of-count">' + this.selInfo() + "</span>" +
-        '<button id="of-clear"' + (this.sel.size ? "" : " hidden") + ">Clear</button></div>" +
+        '<span class="of-acts"><button id="of-bunch" hidden>≈ Can\'t tell</button><button id="of-unbunch" hidden>✕ Unbunch</button>' +
+        '<button id="of-clear"' + (this.sel.size ? "" : " hidden") + ">Clear</button></span></div>" +
       '<div class="of-forget">Drop here to take back its place</div>' +
       '<div class="of-seq">' + shown.map(tile).join("") + "</div>" +
       (this.seq.length > this.shown ? '<p><button id="of-more">Show ' + Math.min(120, this.seq.length - this.shown) + " more (" +
@@ -4879,19 +4894,20 @@ const Order = {
     if (f && at.has(f[0])) UI.open(at.get(f[0]), rows);
   },
 
-  write(list, pris) {
-    if (!list.length && !pris.length) return;
+  write(list, pris, bunches = []) {
+    if (!list.length && !pris.length && !bunches.length) return;
     this.undo = { list: list.map(([pk]) => [pk, Labels.fages.get(pk) || ""]),
-      pris: pris.map(([k]) => [k, Labels.fpri.has(k) ? Labels.fpri.get(k) : null]) };
-    this.put(list, pris);
+      pris: pris.map(([k]) => [k, Labels.fpri.has(k) ? Labels.fpri.get(k) : null]),
+      bunches: bunches.map(([k]) => [k, Labels.fbunch.get(k) || ""]) };
+    this.put(list, pris, bunches);
   },
-  put(list, pris) {
+  put(list, pris, bunches = []) {
     const top = $("main").scrollTop;
     const rowOf = (x) => this.row(this.byKey.get(x)) || Index.byHash.get(x.split(":")[0]);
     Labels.addEach(list.map(([pk, rel]) => {
       const [a, b] = pk.split("|");
       return [rowOf(a), "fage", { a, b, rel }];
-    }).concat(pris.map(([k, pri]) => [rowOf(k), "fpri", { k, pri }])));
+    }).concat(pris.map(([k, pri]) => [rowOf(k), "fpri", { k, pri }]), bunches.map(([k, bunch]) => [rowOf(k), "fbunch", { k, bunch }])));
     lsSet("photos_or_person", this.person);
     this.sel.clear();
     this.render();
@@ -4901,7 +4917,7 @@ const Order = {
     if (!this.undo) return;
     const u = this.undo;
     this.undo = null;
-    this.put(u.list, u.pris);
+    this.put(u.list, u.pris, u.bunches);
   },
 
   place(ks, i) {
@@ -4928,6 +4944,25 @@ const Order = {
     const lo = prev ? p(prev) : next ? p(next) - 1 : 0, hi = next ? p(next) : lo + 1;
     this.write(list, block.map((k, n) => [k, lo + (hi - lo) * (n + 1) / (block.length + 1)]));
   },
+
+  bunch(ks) {
+    const id = "b" + Date.now().toString(36);
+    const inside = new Set(ks);
+    const list = [];
+    for (const [pk, rel] of Labels.fages) if (rel && pk.split("|").every((x) => inside.has(x))) list.push([pk, ""]);
+    this.write(list, [], ks.map((k) => [k, id]));
+  },
+  unbunch(ks) {
+    this.write([], [], ks.filter((k) => Labels.fbunch.has(k)).map((k) => [k, ""]));
+  },
+
+  selBar() {
+    const ks = Array.from(this.sel);
+    $("#of-count").textContent = this.selInfo();
+    $("#of-clear").hidden = !ks.length;
+    $("#of-bunch").hidden = ks.length < 2;
+    $("#of-unbunch").hidden = !ks.some((k) => Labels.fbunch.has(k));
+  },
   forget(ks) {
     const moving = new Set(ks);
     const list = [];
@@ -4948,15 +4983,22 @@ const Order = {
     if ($("#of-more")) $("#of-more").onclick = () => { this.shown += 120; const top = $("main").scrollTop; this.render(); $("main").scrollTop = top; };
     $("#of-select").onchange = (ev) => { this.selecting = ev.target.checked; if (!this.selecting) this.sel.clear(); this.render(); };
     if ($("#of-clear")) $("#of-clear").onclick = () => { this.sel.clear(); this.render(); };
+    $("#of-bunch").onclick = () => this.bunch(this.seq.filter((k) => this.sel.has(k)));
+    $("#of-unbunch").onclick = () => this.unbunch(Array.from(this.sel));
+    this.selBar();
     $$(".of-t", box).forEach((t) => {
       t.onclick = () => {
         if (this.dragged) { this.dragged = false; return; }
         if (!this.selecting) return this.openAt(t.dataset.k);
-        const k = t.dataset.k;
-        this.sel.has(k) ? this.sel.delete(k) : this.sel.add(k);
-        t.classList.toggle("sel", this.sel.has(k));
-        $("#of-count").textContent = this.selInfo();
-        $("#of-clear").hidden = !this.sel.size;
+        const k = t.dataset.k, b = Labels.fbunch.get(k);
+        const ks = b ? this.seq.filter((x) => Labels.fbunch.get(x) === b) : [k];
+        const on = !this.sel.has(k);
+        for (const x of ks) {
+          on ? this.sel.add(x) : this.sel.delete(x);
+          const el = $('.of-t[data-k="' + CSS.escape(x) + '"]', box);
+          if (el) el.classList.toggle("sel", on);
+        }
+        this.selBar();
       };
       t.oncontextmenu = (ev) => ev.preventDefault();
       t.onpointerdown = (ev) => {
