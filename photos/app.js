@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "150";
+const APP_JS_VERSION = "151";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -447,6 +447,19 @@ const Clip = {
         this.texts.set(t, p);
         return { wait: p };
       }
+    }
+    if (f.like) {
+
+      const c = new Float32Array(this.dim);
+      let k = 0;
+      for (const h of Bag.set) {
+        const i = this.rows.get(h);
+        if (i === undefined) continue;
+        const v = this.unit(Float32Array.from(this.vec.subarray(i * this.dim, (i + 1) * this.dim)));
+        for (let j = 0; j < this.dim; j++) c[j] += v[j];
+        k++;
+      }
+      if (k) parts.push(this.unit(c));
     }
     for (const s of [].concat(f.sim || [])) {
       const [h, band] = s.split(":");
@@ -986,6 +999,8 @@ const FIELDS = [
   { key: "label", name: "Label", neg: true },
   { key: "album", name: "Folder", neg: true },
   { key: "kind", name: "Type" },
+
+  { key: "like", name: "Like the bag", flag: true, clip: true },
   { key: "ev", name: "Date evidence", neg: true },
   { key: "undated", name: "Date unknown", flag: true },
   { key: "pat", name: "Name pattern", neg: true },
@@ -1313,7 +1328,7 @@ const Search = {
   run(resample) {
     const f = this.filters();
 
-    const sem = (f.con || f.q || [].concat(f.sim || []).some((v) => v.endsWith(":subject")));
+    const sem = (f.con || f.q || f.like || [].concat(f.sim || []).some((v) => v.endsWith(":subject")));
     let qv = null;
     if (sem) {
       if (!Clip.ready) {
@@ -1346,13 +1361,14 @@ const Search = {
       const pct = parseFloat(f.close || "1");
       const sorted = Float32Array.from(sc).sort();
       const cutAt = sorted[Math.max(0, Math.min(sorted.length - 1, Math.floor(sorted.length * (1 - pct / 100))))];
-      found = found.filter((r) => Clip.rows.has(r.h)).map((r) => [r, sc[Clip.rows.get(r.h)]])
+      found = found.filter((r) => Clip.rows.has(r.h) && !(f.like && Bag.has(r.h))).map((r) => [r, sc[Clip.rows.get(r.h)]])
         .filter(([, v]) => v >= cutAt).sort((a, b) => b[1] - a[1]).map(([r]) => r);
       f.sort = "score";
     }
     this.found = found;
 
     $("#bag-all").hidden = !found.length;
+    $("#like-again").hidden = !f.like;
     $("#bag-all").textContent = "👜 Bag all " + found.length.toLocaleString();
     let shown = found;
     let note;
@@ -5574,6 +5590,18 @@ function wire() {
   $("#batch-prev").onclick = () => Search.showBatch(Search.page - 1, true);
   $("#batch-next").onclick = () => Search.showBatch(Search.page + 1, true);
   $("#bagbtn").onclick = () => UI.show("bag");
+
+  const likeBag = () => {
+    if (!Clip.ready) return UI.toast("Search by meaning is not ready yet (the photo vectors come from Pluto).");
+    if (!Bag.count()) return UI.toast("The bag is empty: put some photos in it first.");
+    if (!Search.extra.some((x) => x.key === "like")) Search.extra.push({ key: "like" });
+    Search.drawChips();
+    UI.show("search");
+    Search.run();
+    $("main").scrollTop = 0;
+  };
+  $("#bag-like").onclick = likeBag;
+  $("#like-again").onclick = likeBag;
   $("#bag-all").onclick = () => {
     const rows = Search.found || [];
     const k = Bag.add(rows);
