@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "136";
+const APP_JS_VERSION = "137";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -4312,7 +4312,7 @@ const People = {
   fillSugg(box, typed, pick) {
     const names = this.suggest(typed);
     box.innerHTML = names.map((n) => '<button type="button" data-name="' + esc(n) + '">' +
-      (this.faceOf(n) ? '<canvas width="64" height="64"></canvas>' : "") + esc(n) + "</button>").join("");
+      (this.faceOf(n) ? '<canvas width="128" height="128"></canvas>' : "") + esc(n) + "</button>").join("");
     $$("[data-name]", box).forEach((b) => {
       const cv = $("canvas", b);
       if (cv) this.drawFace(cv, this.faceOf(b.dataset.name));
