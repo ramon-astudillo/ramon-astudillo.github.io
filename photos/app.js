@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "146";
+const APP_JS_VERSION = "147";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -4730,6 +4730,8 @@ const People = {
 const Order = {
   person: "",
   sel: new Set(),
+  selecting: false,
+  selInfo() { return this.selecting ? (this.sel.size ? this.sel.size + " selected · hold one to drag them" : "tap faces to select") : ""; },
   undo: null,
   drag: null,
   press: null,
@@ -4847,7 +4849,7 @@ const Order = {
       if (d) tag = '<span class="or-d' + (bad ? " bad" : "") + '">' + (bad ? "⚠ " : "📅 ") + esc(this.short(d)) + "</span>";
       else if (bd && (bd.lo || bd.hi)) tag = '<span class="or-d range">' + (bd.lo && bd.hi ? esc(this.short(bd.lo)) + "…" + esc(this.short(bd.hi))
         : bd.lo ? "after " + esc(this.short(bd.lo)) : "before " + esc(this.short(bd.hi))) + "</span>";
-      return '<button class="of-t' + (moved ? " moved" : "") + '" data-k="' + esc(k) + '"><canvas width="168" height="168"></canvas>' + tag + "</button>";
+      return '<button class="of-t' + (moved ? " moved" : "") + (this.sel.has(k) ? " sel" : "") + '" data-k="' + esc(k) + '"><canvas width="168" height="168"></canvas>' + tag + "</button>";
     };
     box.innerHTML = '<div class="or-head"><button class="rv-back" id="or-back">‹ Tasks</button><select id="or-person" aria-label="Person">' +
       (all.length ? all.map(([n, q]) => '<option value="' + esc(n) + '"' + (n === this.person ? " selected" : "") + ">" + esc(n) + " (" +
@@ -4855,7 +4857,10 @@ const Order = {
       (this.undo ? '<button id="or-undo" aria-label="Undo">↶</button>' : "") + "</div>" +
       '<p class="muted small">Experimental. Youngest first. Hold a face and drop it where it belongs: it is then older than the face before it ' +
       "and younger than the one after. Framed faces were moved; the place of the others means nothing (undated first, then by date). " +
-      "Tap a face for its photo. " + this.seq.filter((k) => Labels.fpri.has(k) && L.moved.has(k)).length.toLocaleString() + " moved.</p>" +
+      "Tap a face for its photo; with Select on, taps pick faces and holding one drags them all, in their order. " + this.seq.filter((k) => Labels.fpri.has(k) && L.moved.has(k)).length.toLocaleString() + " moved.</p>" +
+      '<div class="of-bar"><label class="switch small"><input type="checkbox" id="of-select"' + (this.selecting ? " checked" : "") +
+        '><span class="track"></span>Select</label><span class="muted small" id="of-count">' + this.selInfo() + "</span>" +
+        '<button id="of-clear"' + (this.sel.size ? "" : " hidden") + ">Clear</button></div>" +
       '<div class="of-forget">Drop here to take back its place</div>' +
       '<div class="of-seq">' + shown.map(tile).join("") + "</div>" +
       (this.seq.length > this.shown ? '<p><button id="of-more">Show ' + Math.min(120, this.seq.length - this.shown) + " more (" +
@@ -4874,19 +4879,21 @@ const Order = {
     if (f && at.has(f[0])) UI.open(at.get(f[0]), rows);
   },
 
-  write(list, k, pri) {
-    if (!list.length && k == null) return;
-    this.undo = { list: list.map(([pk]) => [pk, Labels.fages.get(pk) || ""]), k, pri: Labels.fpri.has(k) ? Labels.fpri.get(k) : null };
-    this.put(list, k, pri);
+  write(list, pris) {
+    if (!list.length && !pris.length) return;
+    this.undo = { list: list.map(([pk]) => [pk, Labels.fages.get(pk) || ""]),
+      pris: pris.map(([k]) => [k, Labels.fpri.has(k) ? Labels.fpri.get(k) : null]) };
+    this.put(list, pris);
   },
-  put(list, k, pri) {
+  put(list, pris) {
     const top = $("main").scrollTop;
     const rowOf = (x) => this.row(this.byKey.get(x)) || Index.byHash.get(x.split(":")[0]);
     Labels.addEach(list.map(([pk, rel]) => {
       const [a, b] = pk.split("|");
       return [rowOf(a), "fage", { a, b, rel }];
-    }).concat(k == null ? [] : [[rowOf(k), "fpri", { k, pri }]]));
+    }).concat(pris.map(([k, pri]) => [rowOf(k), "fpri", { k, pri }])));
     lsSet("photos_or_person", this.person);
+    this.sel.clear();
     this.render();
     $("main").scrollTop = top;
   },
@@ -4894,30 +4901,38 @@ const Order = {
     if (!this.undo) return;
     const u = this.undo;
     this.undo = null;
-    this.put(u.list, u.k, u.pri);
+    this.put(u.list, u.pris);
   },
 
-  place(k, i) {
-    const rest = this.seq.filter((x) => x !== k);
-    const at = this.seq.indexOf(k);
-    const j = at >= 0 && at < i ? i - 1 : i;
+  place(ks, i) {
+    const moving = new Set(ks);
+    const block = this.seq.filter((x) => moving.has(x));
+    const rest = this.seq.filter((x) => !moving.has(x));
+    const j = i - this.seq.slice(0, i).filter((x) => moving.has(x)).length;
     const shown = new Set(this.seq.slice(0, this.shown));
     const prev = rest[j - 1], next = shown.has(rest[j]) ? rest[j] : undefined;
     const want = new Map();
-    for (const [pk, rel] of Labels.fages) if (rel && pk.split("|").includes(k)) want.set(pk, "");
+    for (const [pk, rel] of Labels.fages) {
+      if (!rel) continue;
+      const [a, b] = pk.split("|");
+      if (moving.has(a) !== moving.has(b)) want.set(pk, "");
+    }
     const rel = (a, b, r) => { const pk = this.pairKey(a, b); want.set(pk, a < b ? r : r === "younger" ? "older" : "younger"); };
-    if (prev) rel(k, prev, "older");
-    if (next) rel(k, next, "younger");
+    for (const k of block) {
+      if (prev) rel(k, prev, "older");
+      if (next) rel(k, next, "younger");
+    }
     const list = Array.from(want).filter(([pk, r]) => (Labels.fages.get(pk) || "") !== r);
 
     const p = (x) => this.at.get(x);
-    const pri = prev && next ? (p(prev) + p(next)) / 2 : prev ? p(prev) + 0.5 : next ? p(next) - 0.5 : 0;
-    this.write(list, k, pri);
+    const lo = prev ? p(prev) : next ? p(next) - 1 : 0, hi = next ? p(next) : lo + 1;
+    this.write(list, block.map((k, n) => [k, lo + (hi - lo) * (n + 1) / (block.length + 1)]));
   },
-  forget(k) {
+  forget(ks) {
+    const moving = new Set(ks);
     const list = [];
-    for (const [pk, rel] of Labels.fages) if (rel && pk.split("|").includes(k)) list.push([pk, ""]);
-    this.write(list, k, null);
+    for (const [pk, rel] of Labels.fages) if (rel && pk.split("|").some((x) => moving.has(x))) list.push([pk, ""]);
+    this.write(list, ks.map((k) => [k, null]));
   },
 
   wire(box) {
@@ -4925,16 +4940,23 @@ const Order = {
     $("#or-person").onchange = (ev) => {
       this.person = ev.target.value;
       lsSet("photos_or_person", this.person);
-      this.undo = null; this.shown = 120;
+      this.undo = null; this.shown = 120; this.sel.clear();
       this.render();
       $("main").scrollTop = 0;
     };
     if ($("#or-undo")) $("#or-undo").onclick = () => this.undoIt();
     if ($("#of-more")) $("#of-more").onclick = () => { this.shown += 120; const top = $("main").scrollTop; this.render(); $("main").scrollTop = top; };
+    $("#of-select").onchange = (ev) => { this.selecting = ev.target.checked; if (!this.selecting) this.sel.clear(); this.render(); };
+    if ($("#of-clear")) $("#of-clear").onclick = () => { this.sel.clear(); this.render(); };
     $$(".of-t", box).forEach((t) => {
       t.onclick = () => {
         if (this.dragged) { this.dragged = false; return; }
-        this.openAt(t.dataset.k);
+        if (!this.selecting) return this.openAt(t.dataset.k);
+        const k = t.dataset.k;
+        this.sel.has(k) ? this.sel.delete(k) : this.sel.add(k);
+        t.classList.toggle("sel", this.sel.has(k));
+        $("#of-count").textContent = this.selInfo();
+        $("#of-clear").hidden = !this.sel.size;
       };
       t.oncontextmenu = (ev) => ev.preventDefault();
       t.onpointerdown = (ev) => {
@@ -4950,15 +4972,16 @@ const Order = {
   startDrag(p) {
     if (this.press !== p) return;
     this.press = null;
+    const ks = this.sel.has(p.k) ? this.seq.filter((k) => this.sel.has(k)) : [p.k];
     const g = document.createElement("div");
     g.className = "or-ghost";
-    g.innerHTML = '<canvas width="128" height="128"></canvas>';
+    g.innerHTML = '<canvas width="128" height="128"></canvas>' + (ks.length > 1 ? "<b>" + ks.length + "</b>" : "");
     People.drawFace($("canvas", g), this.byKey.get(p.k));
     document.body.appendChild(g);
-    const src = $('.of-t[data-k="' + CSS.escape(p.k) + '"]', $("#order-body"));
-    if (src) src.classList.add("lifted");
+    const srcs = ks.map((k) => $('.of-t[data-k="' + CSS.escape(k) + '"]', $("#order-body"))).filter(Boolean);
+    srcs.forEach((t) => t.classList.add("lifted"));
     $("#order-body").classList.add("dragging");
-    this.drag = { k: p.k, ghost: g, x: p.x, y: p.y, at: null, mark: null, src };
+    this.drag = { ks, moving: new Set(ks), ghost: g, x: p.x, y: p.y, at: null, mark: null, srcs };
     if (navigator.vibrate) navigator.vibrate(15);
     this.moveDrag(p.x, p.y);
     const scroll = () => {
@@ -4979,7 +5002,7 @@ const Order = {
     const t = el && el.closest(".of-t"), fz = el && el.closest(".of-forget");
     let at = null, mark = null, side = "";
     if (fz) { at = "forget"; mark = fz; side = "over"; }
-    else if (t && t.dataset.k !== d.k) {
+    else if (t && !d.moving.has(t.dataset.k)) {
       const r = t.getBoundingClientRect(), after = x > r.left + r.width / 2;
       at = this.seq.indexOf(t.dataset.k) + (after ? 1 : 0);
       mark = t; side = after ? "drop-after" : "drop-before";
@@ -4993,13 +5016,13 @@ const Order = {
     this.drag = null;
     d.ghost.remove();
     if (d.mark) d.mark.classList.remove("drop-before", "drop-after", "over");
-    if (d.src) d.src.classList.remove("lifted");
+    d.srcs.forEach((t) => t.classList.remove("lifted"));
     $("#order-body").classList.remove("dragging");
     this.dragged = true;
     setTimeout(() => (this.dragged = false), 400);
     if (!drop || d.at === null) return;
-    if (d.at === "forget") this.forget(d.k);
-    else this.place(d.k, d.at);
+    if (d.at === "forget") this.forget(d.ks);
+    else this.place(d.ks, d.at);
   },
 
   init() {
