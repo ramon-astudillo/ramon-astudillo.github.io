@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "153";
+const APP_JS_VERSION = "154";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -459,22 +459,7 @@ const Clip = {
         k++;
       }
       if (k) {
-        let q = this.unit(c);
-
-        const rej = [];
-        for (const h of (Search.likeSeen || [])) {
-          const i = this.rows.get(h);
-          if (i !== undefined && !Bag.set.has(h)) rej.push(i);
-        }
-        if (rej.length) {
-          const m = new Float32Array(this.dim);
-          for (const i of rej) {
-            const v = this.unit(Float32Array.from(this.vec.subarray(i * this.dim, (i + 1) * this.dim)));
-            for (let j = 0; j < this.dim; j++) m[j] += v[j] / rej.length;
-          }
-          q = this.unit(Float32Array.from(q, (x, j) => x - 0.4 * m[j]));
-        }
-        parts.push(q);
+        parts.push(this.unit(c));
       }
     }
     for (const s of [].concat(f.sim || [])) {
@@ -1382,7 +1367,7 @@ const Search = {
       const pct = parseFloat(f.close || "1");
       const sorted = Float32Array.from(sc).sort();
       const cutAt = sorted[Math.max(0, Math.min(sorted.length - 1, Math.floor(sorted.length * (1 - pct / 100))))];
-      found = found.filter((r) => Clip.rows.has(r.h) && !(f.like && Bag.has(r.h))).map((r) => [r, sc[Clip.rows.get(r.h)]])
+      found = found.filter((r) => Clip.rows.has(r.h) && !(f.like && (Bag.has(r.h) || this.likeSeen.has(r.h)))).map((r) => [r, sc[Clip.rows.get(r.h)]])
         .filter(([, v]) => v >= cutAt).sort((a, b) => b[1] - a[1]).map(([r]) => r);
       f.sort = "score";
     }
@@ -1481,7 +1466,7 @@ const Search = {
     if (this.likeActive) pages[i].forEach((r) => this.likeShown.add(r.h));
     if (this.likeActive) {
       const n = new Set(Array.from(this.likeSeen).concat(Array.from(this.likeShown)).filter((h) => !Bag.set.has(h))).size;
-      if (n) $("#result-count").textContent += " · next round pushes away from " + n.toLocaleString() + " shown, not bagged";
+      if (n) $("#result-count").textContent += " · the next round leaves out these " + n.toLocaleString() + " shown, not bagged";
     }
     UI.grid(pages[i]);
     if (scroll) {
