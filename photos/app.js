@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "142";
+const APP_JS_VERSION = "143";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -735,6 +735,11 @@ const Labels = {
     else if (e.op === "rot") s.rot = (((e.deg | 0) % 360) + 360) % 360;
 
     else if (e.op === "seq") s.seq = e.line ? { line: e.line, pos: +e.pos || 0 } : null;
+
+    else if (e.op === "fseq") {
+      if (!s.fseq) s.fseq = new Map();
+      if (e.line) s.fseq.set(e.n, { line: e.line, pos: +e.pos || 0 }); else s.fseq.delete(e.n);
+    }
     s.last = e;
   },
 
@@ -2328,7 +2333,7 @@ const Stats = {
     const seen = new Set();
     for (const f of fs) if (!seen.has(f[0])) { seen.add(f[0]); rows.push(Index.byHash.get(f[0])); }
     box.innerHTML = '<button class="rv-back" id="st-back">‹ People</button>' +
-      '<div class="row" style="align-items:center"><h2 style="margin:4px 0;flex:1">' + esc(this.person) + '</h2><button id="st-rename">✎ Rename</button></div>' +
+      '<div class="row" style="align-items:center"><h2 style="margin:4px 0;flex:1">' + esc(this.person) + '</h2><button id="st-order">⇅ Order</button><button id="st-rename">✎ Rename</button></div>' +
       '<div class="pt-row">' + Array.from(Labels.personTags(this.person)).sort().map((t) => '<span class="chip">' + esc(t) +
         ' <button data-untag="' + esc(t) + '" aria-label="Remove tag ' + esc(t) + '">✕</button></span>').join("") +
         '<form id="pt-form" class="pt-add"><input name="t" list="dl-tags" placeholder="Add a tag, e.g. family" autocomplete="off"><button>＋ Tag</button></form></div>' +
@@ -2344,6 +2349,7 @@ const Stats = {
       b.onclick = () => UI.open(rows.findIndex((r) => r.h === f[0]), rows);
     });
     $("#st-back").onclick = () => history.back();
+    $("#st-order").onclick = () => { Order.person = People.canon(this.person); Order.cur = null; Order.curAt = 0; Order.undo = null; UI.show("order"); };
 
     $("#st-rename").onclick = () => People.namesSheet(this.person, (to) => {
       this.person = to;
@@ -2524,7 +2530,7 @@ const UI = {
     if (view === "review") Review.render();
     if (view === "faces") People.render();
     if (view === "dates") Dates.render();
-    if (view === "order") { Order.line = ""; Order.sel.clear(); Order.render(); }
+    if (view === "order") { Order.sel.clear(); Order.render(); }
     if (view === "stats") {
 
       Stats.person = how === "back" && this.top ? this.top.person || null : null;
@@ -2555,9 +2561,8 @@ const UI = {
       '<button class="srow" data-task="dates"><span class="k">Dates<small>Photos marked 🕓? (date looks wrong): give what you know, ' +
       "a year, a month, a range or “about”.</small></span><span class=\"v\">" +
       (datesOpen ? '<span class="count">' + datesOpen.toLocaleString() + "</span>" : "done") + "</span></button>" +
-      '<button class="srow" data-task="order"><span class="k">Order in time<small>Photos with no good date (scans): put the bag\'s photos ' +
-      "in order, in groups, oldest first; dated ones bound the rest.</small></span><span class=\"v\">" +
-      (Bag.count() ? '<span class="count">' + Bag.count().toLocaleString() + "</span> in the bag" : "bag empty") + "</span></button>" +
+      '<button class="srow" data-task="order"><span class="k">Order in time<small>One person\'s faces from youngest to oldest, in groups; ' +
+      "dated photos bound the rest, so scans get a range.</small></span><span class=\"v\">⇅</span></button>" +
       '<button class="srow" data-task="uploads"><span class="k">Add photos<small>Upload photos from this phone straight to the library. ' +
       "Give their date, people and event now; they are filed tonight.</small></span><span class=\"v\">" +
       (Uploads.rows.length ? '<span class="count">' + Uploads.rows.length.toLocaleString() + "</span> waiting" : "⬆") + "</span></button>" +
@@ -4710,7 +4715,7 @@ const People = {
 };
 
 const Order = {
-  line: "",
+  person: "",
   sel: new Set(),
   undo: null,
   drag: null,
@@ -4719,48 +4724,50 @@ const Order = {
   curAt: 0,
   trayOff: false,
 
-  newId() { return "t" + Date.now().toString(36); },
-  seq(r) { return (Labels.get(r.h) || EMPTY_LABELS).seq || null; },
+  place(f) {
+    const s = Labels.get(f[0]);
+    return (s && s.fseq && s.fseq.get(f[1])) || null;
+  },
+  onLine(f) {
+    const q = this.place(f);
+    return !!q && People.canon(q.line) === this.person;
+  },
+  row(f) { return Index.byHash.get(f[0]); },
 
-  known(r) {
-    const s = Labels.get(r.h) || EMPTY_LABELS;
+  known(f) {
+    const r = this.row(f);
+    const s = Labels.get(f[0]) || EMPTY_LABELS;
     if (s.date) return s.rel ? "" : s.date.slice(0, 10);
-    if (s.baddate || !r.d) return "";
+    if (s.baddate || !r || !r.d) return "";
     return r.d.slice(0, 10);
   },
 
-  lines() {
-    const m = new Map();
-    for (const s of Labels.state.values()) if (s.seq && !s.del) m.set(s.seq.line, (m.get(s.seq.line) || 0) + 1);
-    return m;
-  },
-  lineName(id, n) {
-    const t = parseInt(id.slice(1), 36);
-    return "Timeline of " + (isFinite(t) ? new Date(t).toLocaleDateString() : id) + " (" + n + ")";
+  choices() {
+    return Array.from(People.everyone()).filter(([, p]) => p.faces.length >= 2)
+      .sort((a, b) => b[1].faces.length - a[1].faces.length || a[0].localeCompare(b[0]));
   },
 
-  pickLine(bag) {
-    if (this.line) return;
-    const on = new Map();
-    for (const r of bag) { const q = this.seq(r); if (q) on.set(q.line, (on.get(q.line) || 0) + 1); }
-    const kept = lsGet("photos_or_line");
-    if (kept && (on.has(kept) || (!bag.length && this.lines().has(kept)))) this.line = kept;
-    else if (on.size) this.line = Array.from(on).sort((a, b) => b[1] - a[1])[0][0];
-    else this.line = this.newId();
+  pick(all) {
+    if (this.person && all.some(([n]) => n === this.person)) return;
+    const kept = People.canon(lsGet("photos_or_person") || "");
+    this.person = all.some(([n]) => n === kept) ? kept : all.length ? all[0][0] : "";
   },
-  groups() {
+  faces() {
+    const p = People.everyone().get(this.person);
+    return p ? p.faces.filter((f) => this.row(f)) : [];
+  },
+  groups(fs) {
     const by = new Map();
-    for (const [h, s] of Labels.state) {
-      if (!s.seq || s.seq.line !== this.line || s.del) continue;
-      const r = Index.byHash.get(h);
-      if (!r) continue;
-      if (!by.has(s.seq.pos)) by.set(s.seq.pos, []);
-      by.get(s.seq.pos).push(r);
+    for (const f of fs) {
+      if (!this.onLine(f)) continue;
+      const pos = this.place(f).pos;
+      if (!by.has(pos)) by.set(pos, []);
+      by.get(pos).push(f);
     }
-    const gs = Array.from(by, ([pos, rows]) => ({ pos, rows: rows.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })) }))
+    const gs = Array.from(by, ([pos, faces]) => ({ pos, faces: faces.sort((a, b) => (this.known(a) || "9").localeCompare(this.known(b) || "9")) }))
       .sort((a, b) => a.pos - b.pos);
 
-    const ds = gs.map((g) => g.rows.map((r) => this.known(r)).filter(Boolean).sort());
+    const ds = gs.map((g) => g.faces.map((f) => this.known(f)).filter(Boolean).sort());
     let run = "";
     gs.forEach((g, i) => { g.dates = ds[i]; g.lo = run; const d = ds[i][ds[i].length - 1]; if (d && d > run) run = d; });
     run = "";
@@ -4773,25 +4780,24 @@ const Order = {
 
   render() {
     const box = $("#order-body");
-    const bag = Bag.rows();
-    this.pickLine(bag);
-    const gs = this.groups();
+    const all = this.choices();
+    this.pick(all);
+    const fs = this.faces();
+    this.byKey = new Map(fs.map((f) => [People.key(f), f]));
+    const gs = this.groups(fs);
     this.gs = gs;
-    const unsorted = bag.filter((r) => { const q = this.seq(r); return !q || q.line !== this.line; });
+    const unsorted = fs.filter((f) => !this.onLine(f))
+      .sort((a, b) => !!this.known(a) - !!this.known(b) || (this.known(a) || "").localeCompare(this.known(b) || "") || a[0].localeCompare(b[0]));
     this.unsorted = unsorted;
-    let ci = unsorted.findIndex((r) => r.h === this.cur);
+    let ci = unsorted.findIndex((f) => People.key(f) === this.cur);
     if (ci < 0) ci = Math.min(this.curAt || 0, unsorted.length - 1);
     const cur = unsorted[ci] || null;
-    this.cur = cur ? cur.h : null;
+    this.cur = cur ? People.key(cur) : null;
     this.curAt = Math.max(0, ci);
-    const lines = this.lines();
-    const opts = new Map();
-    for (const r of bag) { const q = this.seq(r); if (q) opts.set(q.line, lines.get(q.line)); }
-    opts.set(this.line, lines.get(this.line) || 0);
-    const photo = (r, g, cls) => {
-      const d = this.known(r);
+    const tile = (f, g, cls) => {
+      const d = this.known(f), k = People.key(f);
       const bad = g && d && ((g.lo && this.before(d, g.lo)) || (g.hi && this.before(g.hi, d)));
-      return '<button class="or-t ' + cls + (this.sel.has(r.h) ? " sel" : "") + '" data-h="' + r.h + '"><img alt="">' +
+      return '<button class="or-t ' + cls + (this.sel.has(k) ? " sel" : "") + '" data-k="' + esc(k) + '"><canvas width="256" height="256"></canvas>' +
         (d ? '<span class="or-d' + (bad ? " bad" : "") + '">' + (bad ? "⚠ " : "📅 ") + esc(this.short(d)) + "</span>" : "") + "</button>";
     };
     const when = (g) => {
@@ -4802,40 +4808,41 @@ const Order = {
       return g.lo && g.hi ? esc(this.short(g.lo)) + " … " + esc(this.short(g.hi))
         : g.lo ? "after " + esc(this.short(g.lo)) : g.hi ? "before " + esc(this.short(g.hi)) : '<span class="muted">no date known</span>';
     };
-    const zone = (k) => '<button class="or-zone" data-zone="' + k + '">＋ ' + (gs.length ? "new group here" : "start the timeline with the photo below") + "</button>";
+    const zone = (k) => '<button class="or-zone" data-zone="' + k + '">＋ ' + (gs.length ? "new group here" : "start the timeline with the face below") + "</button>";
     let list = zone(0);
     gs.forEach((g, i) => {
       list += '<div class="or-g" data-g="' + i + '"><div class="or-mark"><span class="or-when">' + when(g) + '</span><span class="muted small">' +
-        g.rows.length + (g.rows.length === 1 ? " photo" : " photos") + "</span>" +
-        '<button data-here="' + i + '" class="or-here">⤵ Here</button><button data-up="' + i + '" aria-label="Earlier"' + (i ? "" : " disabled") + ">▲</button>" +
-        '<button data-down="' + i + '" aria-label="Later"' + (i < gs.length - 1 ? "" : " disabled") + ">▼</button></div>" +
-        g.rows.map((r) => photo(r, g, "or-big")).join("") + "</div>" + zone(i + 1);
+        g.faces.length + (g.faces.length === 1 ? " face" : " faces") + "</span>" +
+        '<button data-here="' + i + '" class="or-here">⤵ Here</button><button data-up="' + i + '" aria-label="Younger"' + (i ? "" : " disabled") + ">▲</button>" +
+        '<button data-down="' + i + '" aria-label="Older"' + (i < gs.length - 1 ? "" : " disabled") + ">▼</button></div>" +
+        '<div class="or-faces">' + g.faces.map((f) => tile(f, g, "or-big")).join("") + "</div></div>" + zone(i + 1);
     });
-    box.innerHTML = '<div class="or-head"><button class="rv-back" id="or-back">‹ Tasks</button><select id="or-line" aria-label="Timeline">' +
-      Array.from(opts).map(([id, n]) => '<option value="' + esc(id) + '"' + (id === this.line ? " selected" : "") + ">" + esc(this.lineName(id, n || 0)) + "</option>").join("") +
-      '<option value="">＋ New timeline</option></select>' +
+    box.innerHTML = '<div class="or-head"><button class="rv-back" id="or-back">‹ Tasks</button><select id="or-person" aria-label="Person">' +
+      (all.length ? all.map(([n, p]) => '<option value="' + esc(n) + '"' + (n === this.person ? " selected" : "") + ">" + esc(n) + " (" +
+        p.faces.length.toLocaleString() + " faces)</option>").join("") : '<option value="">No one named yet</option>') + "</select>" +
       (this.undo ? '<button id="or-undo" aria-label="Undo">↶</button>' : "") + "</div>" +
-      '<p class="muted small">Experimental. Oldest at the top; each group starts with its dates (📅) or the range the dated photos around it leave. ' +
-      "⤵ Here or ＋ puts the photo in the tray below, or the photos you tap above (to move them). Hold and drag works too. Only the order is kept.</p>" +
+      '<p class="muted small">Experimental. One person\'s faces, youngest at the top; a group = about the same age. Each group starts with its dates (📅) ' +
+      "or the range the dated photos around it leave. ⤵ Here or ＋ puts the face in the tray below, or the faces you tap above (to move them). " +
+      "Hold and drag works too. Only the order is kept.</p>" +
       '<div class="or-list">' + list + "</div>" +
       '<div class="or-tray' + (this.trayOff ? " off" : "") + '"><div class="or-bar"><b id="or-what"></b>' +
       '<button id="or-prev" aria-label="Previous unsorted"' + (ci > 0 ? "" : " disabled") + ">‹</button>" +
       '<button id="or-next" aria-label="Next unsorted"' + (ci < unsorted.length - 1 ? "" : " disabled") + ">›</button>" +
       '<button id="or-out">Unsort</button><button id="or-clear">Clear</button>' +
       '<button id="or-fold" aria-label="Hide or show the tray">' + (this.trayOff ? "▴" : "▾") + "</button></div>" +
-      '<div class="or-cur">' + (cur ? photo(cur, null, "or-tray-p") : '<p class="muted small">' +
-        (bag.length ? "Every photo in the bag is on this timeline." : "The bag is empty: fill it from Search, then come back.") + "</p>") + "</div></div>";
-    $$(".or-t", box).forEach((t) => Thumbs.want($("img", t), Index.byHash.get(t.dataset.h), "w640h480"));
+      '<div class="or-cur">' + (cur ? tile(cur, null, "or-tray-p") : '<p class="muted small">' +
+        (fs.length ? "Every face of " + esc(this.person) + " is on the timeline." : "Name people in Tasks → People first.") + "</p>") + "</div></div>";
+    $$(".or-t", box).forEach((t) => People.drawFace($("canvas", t), this.byKey.get(t.dataset.k)));
     this.wire(box);
     this.selInfo();
   },
 
-  selRows() { return Array.from(this.sel, (h) => Index.byHash.get(h)).filter(Boolean); },
+  selFaces() { return Array.from(this.sel, (k) => this.byKey.get(k)).filter(Boolean); },
 
   subject() {
-    if (this.sel.size) return this.selRows();
-    const r = this.cur && Index.byHash.get(this.cur);
-    return r ? [r] : [];
+    if (this.sel.size) return this.selFaces();
+    const f = this.cur && this.byKey.get(this.cur);
+    return f ? [f] : [];
   },
   selInfo() {
     const n = this.sel.size, u = this.unsorted.length;
@@ -4845,12 +4852,15 @@ const Order = {
     $("#order-body").classList.toggle("picking", n > 0);
   },
 
+  labels(list) {
+    return list.map(([f, q]) => [this.row(f), "fseq", { n: f[1], line: q ? q.line : "", pos: q && q.line ? q.pos : 0 }]);
+  },
   write(list, what) {
     if (!list.length) return;
-    this.undo = { what, list: list.map(([r]) => [r, this.seq(r)]) };
+    this.undo = { what, list: list.map(([f]) => [f, this.place(f)]) };
     const top = $("main").scrollTop;
-    Labels.addEach(list.map(([r, f]) => [r, "seq", f]));
-    lsSet("photos_or_line", this.line);
+    Labels.addEach(this.labels(list));
+    lsSet("photos_or_person", this.person);
     this.sel.clear();
     this.render();
     $("main").scrollTop = top;
@@ -4859,57 +4869,67 @@ const Order = {
     if (!this.undo) return;
     const list = this.undo.list;
     this.undo = null;
-    Labels.addEach(list.map(([r, q]) => [r, "seq", q ? { line: q.line, pos: q.pos } : { line: "" }]));
+    Labels.addEach(this.labels(list));
     this.render();
   },
-  into(rows, i) {
-    this.write(rows.map((r) => [r, { line: this.line, pos: this.gs[i].pos }]), "into a group");
+  into(faces, i) {
+    this.write(faces.map((f) => [f, { line: this.person, pos: this.gs[i].pos }]), "into a group");
   },
 
-  newGroup(rows, k) {
-    const gs = this.gs, moving = new Set(rows.map((r) => r.h));
-    if (!gs.length) return this.write(rows.map((r) => [r, { line: this.line, pos: 0 }]), "new group");
+  newGroup(faces, k) {
+    const gs = this.gs, moving = new Set(faces.map((f) => People.key(f)));
+    if (!gs.length) return this.write(faces.map((f) => [f, { line: this.person, pos: 0 }]), "new group");
     const a = k > 0 ? gs[k - 1].pos : gs[0].pos - 2;
     const b = k < gs.length ? gs[k].pos : gs[gs.length - 1].pos + 2;
-    if (b - a > 1e-6) return this.write(rows.map((r) => [r, { line: this.line, pos: (a + b) / 2 }]), "new group");
+    if (b - a > 1e-6) return this.write(faces.map((f) => [f, { line: this.person, pos: (a + b) / 2 }]), "new group");
     const list = [];
-    gs.forEach((g, i) => g.rows.forEach((r) => { if (!moving.has(r.h)) list.push([r, { line: this.line, pos: (i + (i >= k ? 1 : 0)) * 1024 }]); }));
-    rows.forEach((r) => list.push([r, { line: this.line, pos: k * 1024 }]));
+    gs.forEach((g, i) => g.faces.forEach((f) => { if (!moving.has(People.key(f))) list.push([f, { line: this.person, pos: (i + (i >= k ? 1 : 0)) * 1024 }]); }));
+    faces.forEach((f) => list.push([f, { line: this.person, pos: k * 1024 }]));
     this.write(list, "new group");
   },
   swap(i, j) {
     const a = this.gs[i], b = this.gs[j];
-    this.write(a.rows.map((r) => [r, { line: this.line, pos: b.pos }]).concat(b.rows.map((r) => [r, { line: this.line, pos: a.pos }])), "group moved");
+    this.write(a.faces.map((f) => [f, { line: this.person, pos: b.pos }]).concat(b.faces.map((f) => [f, { line: this.person, pos: a.pos }])), "group moved");
   },
-  out(rows) {
-    this.write(rows.filter((r) => { const q = this.seq(r); return q && q.line === this.line; }).map((r) => [r, { line: "" }]), "unsorted");
+  out(faces) {
+    this.write(faces.filter((f) => this.onLine(f)).map((f) => [f, null]), "unsorted");
   },
 
-  openAt(h) {
-    const rows = this.gs.flatMap((g) => g.rows).concat(this.unsorted);
-    const i = rows.findIndex((r) => r.h === h);
-    if (i >= 0) UI.open(i, rows);
+  openAt(k) {
+    const rows = [], at = new Map();
+    for (const f of this.gs.flatMap((g) => g.faces).concat(this.unsorted)) {
+      const r = this.row(f);
+      if (r && !at.has(r.h)) { at.set(r.h, rows.length); rows.push(r); }
+    }
+    const f = this.byKey.get(k);
+    if (f && at.has(f[0])) UI.open(at.get(f[0]), rows);
   },
 
   wire(box) {
     $("#or-back").onclick = () => UI.show("label");
-    $("#or-line").onchange = (ev) => { this.line = ev.target.value || this.newId(); lsSet("photos_or_line", this.line); this.sel.clear(); this.undo = null; this.render(); };
+    $("#or-person").onchange = (ev) => {
+      this.person = ev.target.value;
+      lsSet("photos_or_person", this.person);
+      this.sel.clear(); this.undo = null; this.cur = null; this.curAt = 0;
+      this.render();
+      $("main").scrollTop = 0;
+    };
     if ($("#or-undo")) $("#or-undo").onclick = () => this.undoIt();
     $$(".or-t", box).forEach((t) => {
       t.onclick = () => {
         if (this.dragged) { this.dragged = false; return; }
-        const h = t.dataset.h;
+        const k = t.dataset.k;
 
-        if (t.classList.contains("or-tray-p")) return this.openAt(h);
-        this.sel.has(h) ? this.sel.delete(h) : this.sel.add(h);
-        t.classList.toggle("sel", this.sel.has(h));
+        if (t.classList.contains("or-tray-p")) return this.openAt(k);
+        this.sel.has(k) ? this.sel.delete(k) : this.sel.add(k);
+        t.classList.toggle("sel", this.sel.has(k));
         this.selInfo();
       };
       t.oncontextmenu = (ev) => ev.preventDefault();
       t.onpointerdown = (ev) => {
         if (ev.button) return;
         clearTimeout(this.press && this.press.timer);
-        const p = { x: ev.clientX, y: ev.clientY, h: t.dataset.h };
+        const p = { x: ev.clientX, y: ev.clientY, k: t.dataset.k };
         p.timer = setTimeout(() => this.startDrag(p), 380);
         this.press = p;
       };
@@ -4918,26 +4938,26 @@ const Order = {
     $$("[data-zone]", box).forEach((b) => (b.onclick = () => this.newGroup(this.subject(), +b.dataset.zone)));
     $$("[data-up]", box).forEach((b) => (b.onclick = () => this.swap(+b.dataset.up, +b.dataset.up - 1)));
     $$("[data-down]", box).forEach((b) => (b.onclick = () => this.swap(+b.dataset.down, +b.dataset.down + 1)));
-    const step = (d) => { this.curAt += d; this.cur = (this.unsorted[this.curAt] || {}).h; const top = $("main").scrollTop; this.render(); $("main").scrollTop = top; };
+    const step = (d) => { this.curAt += d; this.cur = this.unsorted[this.curAt] ? People.key(this.unsorted[this.curAt]) : null; const top = $("main").scrollTop; this.render(); $("main").scrollTop = top; };
     $("#or-prev").onclick = () => step(-1);
     $("#or-next").onclick = () => step(1);
     $("#or-fold").onclick = () => { this.trayOff = !this.trayOff; const top = $("main").scrollTop; this.render(); $("main").scrollTop = top; };
     $("#or-clear").onclick = () => { this.sel.clear(); $$(".or-t.sel", box).forEach((t) => t.classList.remove("sel")); this.selInfo(); };
-    $("#or-out").onclick = () => this.out(this.selRows());
+    $("#or-out").onclick = () => this.out(this.selFaces());
   },
 
   startDrag(p) {
     if (this.press !== p) return;
     this.press = null;
-    if (!this.sel.has(p.h)) { this.sel.clear(); this.sel.add(p.h); }
-    const rows = this.selRows();
+    if (!this.sel.has(p.k)) { this.sel.clear(); this.sel.add(p.k); }
+    const faces = this.selFaces();
     const g = document.createElement("div");
     g.className = "or-ghost";
-    const img = $('[data-h="' + p.h + '"] img', $("#order-body"));
-    g.innerHTML = '<img alt="" src="' + (img ? img.src : "") + '">' + (rows.length > 1 ? "<b>" + rows.length + "</b>" : "");
+    g.innerHTML = '<canvas width="128" height="128"></canvas>' + (faces.length > 1 ? "<b>" + faces.length + "</b>" : "");
+    People.drawFace($("canvas", g), this.byKey.get(p.k));
     document.body.appendChild(g);
-    this.drag = { rows, ghost: g, x: p.x, y: p.y, over: null };
-    $$(".or-t", $("#order-body")).forEach((t) => t.classList.toggle("sel", this.sel.has(t.dataset.h)));
+    this.drag = { faces, ghost: g, x: p.x, y: p.y, over: null };
+    $$(".or-t", $("#order-body")).forEach((t) => t.classList.toggle("sel", this.sel.has(t.dataset.k)));
     this.selInfo();
     if (navigator.vibrate) navigator.vibrate(15);
     this.moveDrag(p.x, p.y);
@@ -4971,9 +4991,9 @@ const Order = {
     this.dragged = true;
     setTimeout(() => (this.dragged = false), 400);
     if (!drop || !d.over) return;
-    if (d.over.dataset.zone != null) this.newGroup(d.rows, +d.over.dataset.zone);
-    else if (d.over.dataset.g != null) this.into(d.rows, +d.over.dataset.g);
-    else this.out(d.rows);
+    if (d.over.dataset.zone != null) this.newGroup(d.faces, +d.over.dataset.zone);
+    else if (d.over.dataset.g != null) this.into(d.faces, +d.over.dataset.g);
+    else this.out(d.faces);
   },
 
   init() {
@@ -5499,7 +5519,6 @@ function wire() {
     window.visualViewport.addEventListener("resize", () => setTimeout(unzoom, 300));
   }
   Order.init();
-  $("#bag-order").onclick = () => UI.show("order");
 
   new MutationObserver(() => UI.syncLayer()).observe($("#sheet"), { attributes: true, attributeFilter: ["hidden"] });
   document.addEventListener("click", (ev) => {

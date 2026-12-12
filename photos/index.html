@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="142">
+<html lang="en" data-v="143">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -71,6 +71,10 @@
   .or-t img { display: block; width: 100%; object-fit: contain; -webkit-user-drag: none; pointer-events: none; }
   .or-big img { height: min(62vh, 120vw); }
   .or-tray-p img { height: 30vh; }
+  .or-faces { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .or-t canvas { display: block; width: 100%; aspect-ratio: 1; -webkit-user-drag: none; pointer-events: none; }
+  .or-tray-p { width: min(32vh, 60vw); margin: 0 auto; }
+  .or-ghost canvas { width: 100%; height: 100%; }
   .or-t.sel { outline: 4px solid var(--accent); outline-offset: -4px; }
   .or-t .or-d { position: absolute; left: 6px; bottom: 6px; font-size: 13px; padding: 1px 6px; border-radius: 4px; background: rgba(0,0,0,.65); color: #fff; }
   .or-t .or-d.bad { background: #e03131; }
@@ -516,7 +520,6 @@
         <button data-flag="baddate">🕓? Date wrong on all</button>
         <button id="bag-del">🗑 Mark all to delete</button>
         <button id="bag-gif">🎞 Make a GIF</button>
-        <button id="bag-order">⇅ Order in time</button>
         <button id="bag-undo" hidden>↶ Undo last change</button>
         <button id="bag-empty">Empty bag</button>
       </div>
