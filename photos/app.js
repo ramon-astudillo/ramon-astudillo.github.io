@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "156";
+const APP_JS_VERSION = "157";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -5023,8 +5023,11 @@ const Order = {
   drag: null,
   press: null,
   shown: 120,
+  extraYears: new Set(),
 
   row(f) { return Index.byHash.get(f[0]); },
+
+  yearOf(k) { return (this.known(this.byKey.get(k)) || "").slice(0, 4); },
 
   known(f) {
     const r = this.row(f);
@@ -5125,7 +5128,14 @@ const Order = {
     const fs = p ? p.faces.filter((f) => this.row(f)) : [];
     this.byKey = new Map(fs.map((f) => [People.key(f), f]));
     const L = this.links();
-    this.seq = this.sequence(fs, L);
+
+    const order = this.sequence(fs, L);
+    const groups = new Map();
+    for (const k of order) { const y = this.yearOf(k); if (!groups.has(y)) groups.set(y, []); groups.get(y).push(k); }
+    const ys = Array.from(groups.keys()).filter(Boolean).concat(Array.from(this.extraYears)).map(Number);
+    const years = [""];
+    if (ys.length) for (let y = Math.min(...ys); y <= Math.max(...ys); y++) years.push(String(y));
+    this.seq = [].concat(...years.map((y) => groups.get(y) || []));
     const shown = this.seq.slice(0, this.shown);
     this.bunchName = new Map();
     for (const k of this.seq) {
@@ -5149,8 +5159,9 @@ const Order = {
       (all.length ? all.map(([n, q]) => '<option value="' + esc(n) + '"' + (n === this.person ? " selected" : "") + ">" + esc(n) + " (" +
         q.faces.length.toLocaleString() + " faces)</option>").join("") : '<option value="">No one named yet</option>') + "</select>" +
       (this.undo ? '<button id="or-undo" aria-label="Undo">↶</button>' : "") + "</div>" +
-      '<p class="muted small">Experimental. Youngest first. Hold a face and drop it where it belongs: it is then older than the face before it ' +
-      "and younger than the one after. Framed faces were moved; the place of the others means nothing (undated first, then by date). " +
+      '<p class="muted small">Experimental. One band per year, earliest first; faces with no date in No year. Hold a face and drop it where it belongs: ' +
+      "in its band it is then older than the face before it and younger than the one after; in another year's band its photo gets that year " +
+      "(a photo that already has a date asks first). Framed faces were moved; the place of the others in a band means nothing. " +
       "Tap a face for its photo. A long press picks a face (Select turns on); then taps pick more and holding one drags them all, in their order; " +
       "≈ Can't tell marks the picked faces as a bunch whose order cannot be told (a tap then picks the whole bunch). " + this.seq.filter((k) => Labels.fpri.has(k) && L.moved.has(k)).length.toLocaleString() + " moved.</p>" +
       '<div class="of-bar"><label class="switch small"><input type="checkbox" id="of-select"' + (this.selecting ? " checked" : "") +
@@ -5158,11 +5169,24 @@ const Order = {
         '<span class="of-acts"><button id="of-bunch" hidden>≈ Can\'t tell</button><button id="of-unbunch" hidden>✕ Unbunch</button>' +
         '<button id="of-clear"' + (this.sel.size ? "" : " hidden") + ">Clear</button></span></div>" +
       '<div class="of-forget">Drop here to take back its place</div>' +
-      '<div class="of-seq">' + shown.map(tile).join("") + "</div>" +
+      this.bandsHtml(years, groups, new Set(shown), tile) +
       (this.seq.length > this.shown ? '<p><button id="of-more">Show ' + Math.min(120, this.seq.length - this.shown) + " more (" +
-        (this.seq.length - this.shown).toLocaleString() + " left)</button></p>" : "");
+        (this.seq.length - this.shown).toLocaleString() + " left)</button></p>" : "") +
+      '<form id="of-year" class="pt-add"><input name="y" inputmode="numeric" placeholder="Add a year band, e.g. 1985" autocomplete="off"><button>＋ Year</button></form>';
     $$(".of-t", box).forEach((t) => People.drawFace($("canvas", t), this.byKey.get(t.dataset.k)));
     this.wire(box);
+  },
+
+  bandsHtml(years, groups, shown, tile) {
+    let last = 0;
+    years.forEach((y, i) => { if ((groups.get(y) || []).some((k) => shown.has(k))) last = i; });
+    return '<div class="of-bands">' + years.slice(0, last + 1).map((y) => {
+      const ks = (groups.get(y) || []).filter((k) => shown.has(k));
+      if (!ks.length && !y) return "";
+      return '<div class="of-band' + (ks.length ? "" : " empty") + '" data-y="' + y + '"><div class="of-y">' + (y || "No year") +
+        (ks.length ? "<small>" + (groups.get(y) || []).length + "</small>" : "") + "</div>" +
+        (ks.length ? '<div class="of-seq">' + ks.map(tile).join("") + "</div>" : '<div class="of-drop">drop here: ' + y + "</div>") + "</div>";
+    }).join("") + "</div>";
   },
 
   openAt(k) {
@@ -5175,9 +5199,9 @@ const Order = {
     if (f && at.has(f[0])) UI.open(at.get(f[0]), rows);
   },
 
-  write(list, pris, bunches = []) {
-    if (!list.length && !pris.length && !bunches.length) return;
-    this.undo = { list: list.map(([pk]) => [pk, Labels.fages.get(pk) || ""]),
+  write(list, pris, bunches = [], dates = []) {
+    if (!list.length && !pris.length && !bunches.length && !dates.length) return;
+    this.undo = { dates, list: list.map(([pk]) => [pk, Labels.fages.get(pk) || ""]),
       pris: pris.map(([k]) => [k, Labels.fpri.has(k) ? Labels.fpri.get(k) : null]),
       bunches: bunches.map(([k]) => [k, Labels.fbunch.get(k) || ""]) };
     this.put(list, pris, bunches);
@@ -5198,16 +5222,18 @@ const Order = {
     if (!this.undo) return;
     const u = this.undo;
     this.undo = null;
+    Labels.addEach([].concat(...(u.dates || []).map(([r, f, bad]) => [[r, "date", f]].concat(bad ? [[r, "baddate", { on: true }]] : []))));
     this.put(u.list, u.pris, u.bunches);
   },
 
-  place(ks, i) {
+  place(ks, at, dates = []) {
     const moving = new Set(ks);
     const block = this.seq.filter((x) => moving.has(x));
-    const rest = this.seq.filter((x) => !moving.has(x));
-    const j = i - this.seq.slice(0, i).filter((x) => moving.has(x)).length;
+    const band = this.seq.filter((x) => !moving.has(x) && this.yearOf(x) === at.y);
+    const i = at.k ? band.indexOf(at.k) : -1;
+    const j = i < 0 ? band.length : i + (at.after ? 1 : 0);
     const shown = new Set(this.seq.slice(0, this.shown));
-    const prev = rest[j - 1], next = shown.has(rest[j]) ? rest[j] : undefined;
+    const prev = band[j - 1], next = shown.has(band[j]) ? band[j] : undefined;
     const want = new Map();
     for (const [pk, rel] of Labels.fages) {
       if (!rel) continue;
@@ -5223,7 +5249,37 @@ const Order = {
 
     const p = (x) => this.at.get(x);
     const lo = prev ? p(prev) : next ? p(next) - 1 : 0, hi = next ? p(next) : lo + 1;
-    this.write(list, block.map((k, n) => [k, lo + (hi - lo) * (n + 1) / (block.length + 1)]));
+    this.write(list, block.map((k, n) => [k, lo + (hi - lo) * (n + 1) / (block.length + 1)]), [], dates);
+  },
+
+  drop(ks, at) {
+    const off = ks.filter((k) => this.yearOf(k) !== at.y);
+    if (!at.y && off.length) return UI.toast("A dated face cannot go to No year: mark its photo's date wrong (🕓?) first");
+    const rows = new Map();
+    for (const k of off) { const r = this.row(this.byKey.get(k)); if (r) rows.set(r.h, r); }
+    const dated = Array.from(rows.values()).filter((r) => this.known([r.h]));
+    const go = () => {
+      const dates = Array.from(rows.values()).map((r) => { const s = Labels.get(r.h) || EMPTY_LABELS; return [r, dateFields(s), s.baddate]; });
+      Labels.addEach([].concat(...dates.map(([r, , bad]) => [[r, "date", { d: at.y }]].concat(bad ? [[r, "baddate", { on: false }]] : []))));
+      if (dates.length) this.render();
+      this.place(ks, at, dates);
+    };
+    if (!dated.length) return go();
+    const ds = dated.map((r) => this.short(this.known([r.h])));
+    this.ask((dated.length === 1 ? "This photo is dated " + ds[0] : dated.length + " photos already have dates (" + Array.from(new Set(ds)).slice(0, 4).join(", ") + ")") +
+      ": set " + (dated.length === 1 ? "it" : "them") + " to " + at.y + "?", go);
+  },
+
+  ask(text, go) {
+    const old = $(".of-ask");
+    if (old) old.remove();
+    const b = document.createElement("div");
+    b.className = "of-ask";
+    b.innerHTML = "<span>" + esc(text) + '</span><button class="primary">Set</button><button>Cancel</button>';
+    $("#order-body").appendChild(b);
+    const [yes, no] = $$("button", b);
+    yes.onclick = () => { b.remove(); go(); };
+    no.onclick = () => b.remove();
   },
 
   bunch(ks) {
@@ -5268,7 +5324,7 @@ const Order = {
     $("#or-person").onchange = (ev) => {
       this.person = ev.target.value;
       lsSet("photos_or_person", this.person);
-      this.undo = null; this.shown = 120; this.sel.clear();
+      this.undo = null; this.shown = 120; this.sel.clear(); this.extraYears.clear();
       this.render();
       $("main").scrollTop = 0;
     };
@@ -5278,6 +5334,15 @@ const Order = {
     if ($("#of-clear")) $("#of-clear").onclick = () => { this.sel.clear(); this.render(); };
     $("#of-bunch").onclick = () => this.bunch(this.seq.filter((k) => this.sel.has(k)));
     $("#of-unbunch").onclick = () => this.unbunch(Array.from(this.sel));
+    $("#of-year").onsubmit = (ev) => {
+      ev.preventDefault();
+      const y = ev.target.y.value.trim();
+      if (!/^(18|19|20)\d\d$/.test(y)) return UI.toast("A year, e.g. 1985");
+      this.extraYears.add(y);
+      const top = $("main").scrollTop;
+      this.render();
+      $("main").scrollTop = top;
+    };
     this.selBar();
     $$(".of-t", box).forEach((t) => {
       t.onclick = () => {
@@ -5331,8 +5396,13 @@ const Order = {
     if (fz) { at = "forget"; mark = fz; side = "over"; }
     else if (t && !d.moving.has(t.dataset.k)) {
       const r = t.getBoundingClientRect(), after = x > r.left + r.width / 2;
-      at = this.seq.indexOf(t.dataset.k) + (after ? 1 : 0);
+      at = { y: this.yearOf(t.dataset.k), k: t.dataset.k, after };
       mark = t; side = after ? "drop-after" : "drop-before";
+    } else if (el && el.closest(".of-band")) {
+
+      const b = el.closest(".of-band");
+      at = { y: b.dataset.y, k: null, after: true };
+      mark = b; side = "over";
     }
     if (d.mark && (d.mark !== mark || d.side !== side)) d.mark.classList.remove("drop-before", "drop-after", "over");
     if (mark) mark.classList.add(side);
@@ -5354,7 +5424,7 @@ const Order = {
     }
     if (!drop || d.at === null) return;
     if (d.at === "forget") this.forget(d.ks);
-    else this.place(d.ks, d.at);
+    else this.drop(d.ks, d.at);
   },
 
   init() {
