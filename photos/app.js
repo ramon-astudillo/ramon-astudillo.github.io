@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "155";
+const APP_JS_VERSION = "156";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -3749,21 +3749,29 @@ const UI = {
       });
       return { ys, per, n: ys.length * Math.max.apply(null, per.map((rows) => rows.length)) };
     };
-    let round = roundOf(cur.e);
-    const at = (n) => { const k = n % round.ys.length, rows = round.per[k]; return rows[Math.floor(n / round.ys.length) % rows.length]; };
-    let i = cur.i;
+    let i = cur.i, r, pos;
+    if (rnd) {
 
-    if (!(advance === false && i >= 0 && i < round.n && at(i).p === cur.p)) {
-      i += 1;
-      if (i >= round.n) { cur.e += 1; i = 0; round = roundOf(cur.e); }
+      const order = all.slice().sort((x, z) => hashString(x.p + "#" + t) - hashString(z.p + "#" + t));
+      const n = order.length, was = order.findIndex((x) => x.p === cur.p);
+      i = advance === false && was >= 0 ? was : was >= 0 ? (was + 1) % n : Math.max(0, i) % n;
+      r = order[i];
+      pos = (i + 1) + " of " + n;
+    } else {
+      let round = roundOf(cur.e);
+      const at = (n) => { const k = n % round.ys.length, rows = round.per[k]; return rows[Math.floor(n / round.ys.length) % rows.length]; };
+
+      if (!(advance === false && i >= 0 && i < round.n && at(i).p === cur.p)) {
+        i += 1;
+        if (i >= round.n) { cur.e += 1; i = 0; round = roundOf(cur.e); }
+      }
+      r = at(i);
+      const yRows = round.per[i % round.ys.length];
+      pos = "year " + (i % round.ys.length + 1) + " of " + round.ys.length + ", photo " + (Math.floor(i / round.ys.length) % yRows.length + 1) + " of " + yRows.length;
     }
-    const r = at(i);
     cur.i = i;
     cur.p = r.p;
     lsSet(key, JSON.stringify(cur));
-    const yRows = round.per[i % round.ys.length];
-    const pos = "showing photo " + (Math.floor(i / round.ys.length) % yRows.length + 1) + " · year " + (i % round.ys.length + 1) + " of " + round.ys.length +
-      (rnd ? " in random order" : " (oldest first)") + (round.ys.length > 1 ? ", tap ↻ for the next year" : all.length > 1 ? ", tap ↻ for the next" : "");
     const year = dateOf(r).slice(0, 4);
     this.dayPick.set(year, r);
 
@@ -3782,10 +3790,9 @@ const UI = {
     box.innerHTML = "<h2>" + esc("On this day, " + year + " (" + ago + (ago === 1 ? " year" : " years") + " ago)") + "</h2>" +
       '<button class="daily-photo"><img alt=""><span class="photo-wait">' + Loader.svg(Loader.CARDS.length - 1) +
       '<span class="ldr-text">Loading the photo…</span></span></button>' +
-      '<div class="muted">' + esc(d) + " · " + esc(byYear.get(year).length + " from this year") +
-      " · " + esc(pos) +
-      '</div><div class="daily-bar"><label class="switch"><input type="checkbox" id="daily-random"' + (rnd ? " checked" : "") +
-      '><span class="track"></span>Random order</label>' +
+      this.dailyLabels(r) +
+      '<div class="daily-bar"><label class="switch"><input type="checkbox" id="daily-random"' + (rnd ? " checked" : "") +
+      '><span class="track"></span>Random order</label><span class="muted small">' + esc(pos) + "</span>" +
       '<button id="daily-next" title="Next photo" aria-label="Next photo">↻</button></div>';
     $("#daily-random", box).onchange = (ev) => { lsSet("todayRandom", ev.target.checked ? "1" : "0"); this.today(false); };
     $("#daily-next", box).onclick = () => this.today(true);
@@ -3808,6 +3815,16 @@ const UI = {
       Thumbs.want($("img", tile), x);
     });
     strip.appendChild(g);
+  },
+
+  dailyLabels(r) {
+    const s = Labels.get(r.h) || EMPTY_LABELS;
+    const chips = (s.fav ? '<span class="chip">★ favourite</span>' : "") +
+      People.namesIn(r.h).concat(People.handIn(r.h)).map((n) => '<span class="chip person">👤 ' + esc(n) + "</span>").join("") +
+      (s.event ? '<span class="chip event">🎉 ' + esc(s.event) + "</span>" : "") +
+      (s.place ? '<span class="chip">📍 ' + esc(s.place.place) + "</span>" : "") +
+      Array.from(s.tags).sort().map((t) => '<span class="chip">' + esc(t) + "</span>").join("");
+    return chips ? '<div class="chips daily-chips">' + chips + "</div>" : "";
   },
 
   async dailyPhoto(box, r) {
