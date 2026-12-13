@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "157";
+const APP_JS_VERSION = "158";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -5393,7 +5393,11 @@ const Order = {
     const el = document.elementFromPoint(x, y);
     const t = el && el.closest(".of-t"), fz = el && el.closest(".of-forget");
     let at = null, mark = null, side = "";
-    if (fz) { at = "forget"; mark = fz; side = "over"; }
+
+    if (!(t && t.dataset.k === d.k) || Math.abs(x - d.x0) + Math.abs(y - d.y0) > 60) d.away = true;
+
+    if (t && d.moving.has(t.dataset.k)) at = null;
+    else if (fz) { at = "forget"; mark = fz; side = "over"; }
     else if (t && !d.moving.has(t.dataset.k)) {
       const r = t.getBoundingClientRect(), after = x > r.left + r.width / 2;
       at = { y: this.yearOf(t.dataset.k), k: t.dataset.k, after };
@@ -5418,7 +5422,7 @@ const Order = {
     this.dragged = true;
     setTimeout(() => (this.dragged = false), 400);
 
-    if (drop && Math.abs(d.x - d.x0) + Math.abs(d.y - d.y0) < 12) {
+    if (drop && !d.away) {
       if (!this.selecting) { this.selecting = true; $("#of-select").checked = true; }
       return this.toggle(d.k);
     }
