@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="154">
+<html lang="en" data-v="155">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -71,6 +71,19 @@
   .or-t img { display: block; width: 100%; object-fit: contain; -webkit-user-drag: none; pointer-events: none; }
   .or-big img { height: min(62vh, 120vw); }
   .or-tray-p img { height: 30vh; }
+  #tr-wrap { position: relative; overflow: hidden; height: calc(100dvh - 190px); min-height: 320px; border: 1px solid var(--line); border-radius: 10px;
+    background: var(--card); touch-action: none; user-select: none; }
+  #tr-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  #tr-world svg { position: absolute; left: 0; top: 0; overflow: visible; }
+  .tr-pc, .tr-sp { fill: none; stroke: var(--muted); stroke-width: 2; }
+  .tr-sp { stroke-dasharray: 5 4; }
+  .tr-n { position: absolute; width: 96px; padding: 0; border: 0; background: none; display: flex; flex-direction: column; align-items: center; gap: 3px;
+    font-size: 12px; line-height: 1.2; text-align: center; color: var(--fg); -webkit-touch-callout: none; }
+  .tr-n canvas, .tr-n .tr-none { width: 72px; height: 72px; border-radius: 36px; border: 3px solid var(--card); background: var(--tile); display: grid; place-items: center; }
+  .tr-n.root canvas, .tr-n.root .tr-none { border-color: var(--accent); }
+  .tr-n.root > span:last-child { font-weight: 700; }
+  .tr-n > span:last-child { background: var(--card); border-radius: 4px; padding: 0 3px; max-width: 96px; overflow-wrap: anywhere; }
+  .tr-head button { padding: 4px 12px; }
   .of-seq { display: flex; flex-wrap: wrap; gap: 6px; }
   .of-t { position: relative; width: 84px; height: 84px; padding: 0; border: 0; border-radius: 6px; overflow: visible; background: #111; touch-action: manipulation;
     -webkit-touch-callout: none; user-select: none; }
@@ -592,6 +605,10 @@
 
     <section id="view-stats" class="view" hidden>
       <div id="stats-body"></div>
+    </section>
+
+    <section id="view-tree" class="view" hidden>
+      <div id="tree-body"></div>
     </section>
 
     <section id="view-settings" class="view" hidden>

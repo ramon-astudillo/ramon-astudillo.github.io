@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "154";
+const APP_JS_VERSION = "155";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -2329,7 +2329,8 @@ const Stats = {
           (kind === "sibling" ? "" : '<button data-unrel="' + kind + '" data-who="' + esc(n) + '" aria-label="Remove ' + esc(n) + '">✕</button>') + "</span>");
       }
     }
-    return "<h4 style=\"margin:10px 0 4px\">Family</h4>" + (chips.length ? '<div class="pt-row">' + chips.join("") + "</div>" : "") +
+    return '<div class="row" style="align-items:center;margin:10px 0 4px"><h4 style="margin:0;flex:1">Family</h4>' +
+      (chips.length ? '<button id="fam-tree">🌳 Tree</button>' : "") + "</div>" + (chips.length ? '<div class="pt-row">' + chips.join("") + "</div>" : "") +
       '<form id="fam-form" class="pt-add"><select name="k" aria-label="Relation"><option value="parent">Parent</option>' +
       '<option value="spouse">Spouse</option><option value="child">Child</option></select>' +
       '<input name="n" placeholder="Name" autocomplete="off" enterkeyhint="done"><button>＋ Add</button></form>' +
@@ -2352,6 +2353,7 @@ const Stats = {
       People.unrelate(this.person, b.dataset.unrel, b.dataset.who);
       this.renderPerson();
     }));
+    if ($("#fam-tree", box)) $("#fam-tree", box).onclick = () => Tree.show(this.person);
     const f = $("#fam-form", box), sugg = $("#fam-sugg", box);
     const fill = () => People.fillSugg(sugg, f.n.value, (n) => { f.n.value = n; f.requestSubmit(); });
     f.n.oninput = fill;
@@ -2566,7 +2568,7 @@ const UI = {
     this.current = view;
     $$(".view").forEach((v) => (v.hidden = v.id !== "view-" + view));
 
-    const tab = view === "review" || view === "faces" || view === "dates" || view === "uploads" || view === "order" ? "label" : view;
+    const tab = view === "review" || view === "faces" || view === "dates" || view === "uploads" || view === "order" ? "label" : view === "tree" ? "stats" : view;
     $$("nav button").forEach((b) => b.classList.toggle("on", b.dataset.view === tab));
     lsSet("photos_view", view);
 
@@ -2581,6 +2583,7 @@ const UI = {
     if (view === "faces") People.render();
     if (view === "dates") Dates.render();
     if (view === "order") { Order.sel.clear(); Order.render(); }
+    if (view === "tree" && how === "back") { Tree.person = this.top && this.top.person; Tree.render(); }
     if (view === "stats") {
 
       Stats.person = how === "back" && this.top ? this.top.person || null : null;
@@ -4761,6 +4764,236 @@ const People = {
     const move = (d) => { this.at += d; this.wrong = new Set(); this.shown = FACE_PAGE; this.render(); $("main").scrollTop = 0; };
     if ($("#pp-prev")) $("#pp-prev").onclick = () => move(-1);
     if ($("#pp-skip")) $("#pp-skip").onclick = () => move(1);
+  },
+};
+
+const Tree = {
+  person: null,
+  NW: 96, NH: 112, GAP: 18, ROW: 170,
+
+  graph(name) {
+    const root = People.canon(name);
+    const parents = new Map(), children = new Map(), spouses = new Map();
+    const add = (m, a, b) => { if (!m.has(a)) m.set(a, new Set()); m.get(a).add(b); };
+    for (const [key, on] of Labels.rels) {
+      if (!on) continue;
+      const [x, rel, y] = key.split("\t");
+      const a = People.canon(x), b = People.canon(y);
+      if (a === b) continue;
+      if (rel === "parent") { add(parents, a, b); add(children, b, a); }
+      if (rel === "spouse") { add(spouses, a, b); add(spouses, b, a); }
+    }
+    const gen = new Map([[root, 0]]);
+    const order = [root];
+    for (let i = 0; i < order.length; i++) {
+      const n = order[i], g = gen.get(n);
+      const step = (m, d) => { for (const o of m.get(n) || []) if (!gen.has(o)) { gen.set(o, g + d); order.push(o); } };
+      step(spouses, 0); step(parents, -1); step(children, 1);
+    }
+    return { root, gen, order, parents, children, spouses };
+  },
+
+  layout(G) {
+    const { NW, GAP } = this;
+    const rows = new Map();
+    for (const n of G.order) { const g = G.gen.get(n); if (!rows.has(g)) rows.set(g, []); rows.get(g).push(n); }
+    const gens = Array.from(rows.keys()).sort((a, b) => a - b);
+    const units = new Map();
+    for (const g of gens) {
+      const seen = new Set(), us = [];
+      for (const n of rows.get(g)) {
+        if (seen.has(n)) continue;
+        const u = [n];
+        seen.add(n);
+        for (let i = 0; i < u.length; i++) for (const s of G.spouses.get(u[i]) || []) if (!seen.has(s) && G.gen.get(s) === g) { seen.add(s); u.push(s); }
+        us.push(u);
+      }
+      units.set(g, us);
+    }
+    const x = new Map();
+    const width = (u) => u.length * NW + (u.length - 1) * GAP;
+    const put = (u, left) => u.forEach((n, i) => x.set(n, left + i * (NW + GAP) + NW / 2));
+    for (const g of gens) { let left = 0; for (const u of units.get(g)) { put(u, left); left += width(u) + 2 * GAP; } }
+    const mean = (ns) => ns.reduce((s, n) => s + x.get(n), 0) / ns.length;
+    const centre = (u) => (x.get(u[0]) + x.get(u[u.length - 1])) / 2;
+    const sweep = (g, near) => {
+      const us = units.get(g);
+      const want = us.map((u) => {
+        const ns = [];
+        for (const n of u) for (const o of near.get(n) || []) if (x.has(o) && G.gen.get(o) !== g) ns.push(o);
+        return ns.length ? mean(ns) : centre(u);
+      });
+      const idx = us.map((u, i) => i).sort((a, b) => want[a] - want[b]);
+      let right = -Infinity, shift = 0;
+      const lefts = [];
+      for (const i of idx) {
+        const left = Math.max(want[i] - width(us[i]) / 2, right + 2 * GAP);
+        lefts.push(left);
+        shift += left + width(us[i]) / 2 - want[i];
+        right = left + width(us[i]);
+      }
+      shift /= idx.length;
+      idx.forEach((i, j) => put(us[i], lefts[j] - shift));
+      units.set(g, idx.map((i) => us[i]));
+    };
+    for (let it = 0; it < 4; it++) {
+      for (const g of gens.slice(1)) sweep(g, G.parents);
+      for (const g of gens.slice(0, -1).reverse()) sweep(g, G.children);
+    }
+    const y = new Map(G.order.map((n) => [n, (G.gen.get(n) - gens[0]) * this.ROW]));
+    return { x, y };
+  },
+  render() {
+    const box = $("#tree-body");
+    const G = this.graph(this.person);
+    this.person = G.root;
+    const head = '<div class="row tr-head"><button class="rv-back" id="tr-back">‹ ' + esc(G.root) + '</button>' +
+      '<span style="flex:1"></span><button id="tr-out" aria-label="Zoom out">−</button><button id="tr-in" aria-label="Zoom in">＋</button>' +
+      '<button id="tr-fit">Fit</button></div>';
+    if (G.order.length < 2) {
+      box.innerHTML = head + '<p class="muted">No family linked to ' + esc(G.root) + " yet: add parents, spouses or children on their page.</p>";
+      return this.wireHead();
+    }
+    const P = this.layout(G);
+    const { NW, NH } = this;
+    const xs = G.order.map((n) => P.x.get(n)), ys = G.order.map((n) => P.y.get(n));
+    const x0 = Math.min(...xs) - NW / 2 - 20, y0 = Math.min(...ys) - 20;
+    const W = Math.max(...xs) + NW / 2 + 20 - x0, H = Math.max(...ys) + NH + 20 - y0;
+    const L = (n) => P.x.get(n) - x0, T = (n) => P.y.get(n) - y0;
+
+    const lines = [];
+    const drawn = new Set();
+    for (const n of G.order) for (const s of G.spouses.get(n) || []) {
+      const k = [n, s].sort().join("\t");
+      if (drawn.has(k) || !P.x.has(s)) continue;
+      drawn.add(k);
+      lines.push('<path class="tr-sp" d="M' + L(n) + " " + (T(n) + 38) + "L" + L(s) + " " + (T(s) + 38) + '"/>');
+    }
+    const fams = new Map();
+    for (const c of G.order) {
+      const ps = Array.from(G.parents.get(c) || []).filter((p) => P.x.has(p)).sort();
+      if (!ps.length) continue;
+      const k = ps.join("\t");
+      if (!fams.has(k)) fams.set(k, { ps, cs: [] });
+      fams.get(k).cs.push(c);
+    }
+    let lane = 0;
+    for (const { ps, cs } of fams.values()) {
+      const ax = ps.reduce((s, p) => s + L(p), 0) / ps.length;
+      const ay = Math.max(...ps.map((p) => T(p))) + (ps.length > 1 ? 38 : NH);
+      const top = Math.min(...cs.map((c) => T(c)));
+      const bus = top - 16 - (lane++ % 3) * 8;
+      let d = "M" + ax + " " + ay + "V" + bus;
+      const lx = Math.min(ax, ...cs.map(L)), rx = Math.max(ax, ...cs.map(L));
+      d += "M" + lx + " " + bus + "H" + rx;
+      for (const c of cs) d += "M" + L(c) + " " + bus + "V" + T(c);
+      lines.push('<path class="tr-pc" d="' + d + '"/>');
+    }
+    const nodes = G.order.map((n) => '<button class="tr-n' + (n === G.root ? " root" : "") + '" data-n="' + esc(n) + '" style="left:' + (L(n) - NW / 2) + "px;top:" + T(n) + 'px">' +
+      (People.faceOf(n) ? '<canvas width="144" height="144"></canvas>' : '<span class="tr-none">?</span>') + "<span>" + esc(n) + "</span></button>");
+    box.innerHTML = head + '<div id="tr-wrap"><div id="tr-world" style="width:' + W + "px;height:" + H + 'px">' +
+      '<svg width="' + W + '" height="' + H + '">' + lines.join("") + "</svg>" + nodes.join("") + "</div></div>";
+    this.W = W; this.H = H;
+    $$(".tr-n", box).forEach((b) => {
+      const cv = $("canvas", b);
+      if (cv) People.drawFace(cv, People.faceOf(b.dataset.n));
+      b.onclick = () => { if (!this.moved) this.open(b.dataset.n); };
+    });
+    this.wireHead();
+    this.wirePan($("#tr-wrap"));
+    this.fit(G.root, P, x0, y0);
+  },
+  wireHead() {
+    $("#tr-back").onclick = () => history.back();
+    const zoomBy = (f) => { const w = $("#tr-wrap"); if (w) this.zoom(f, w.clientWidth / 2, w.clientHeight / 2); };
+    $("#tr-in").onclick = () => zoomBy(1.3);
+    $("#tr-out").onclick = () => zoomBy(1 / 1.3);
+    $("#tr-fit").onclick = () => this.fit();
+  },
+
+  fit() {
+    const w = $("#tr-wrap");
+    if (!w) return;
+    const s = Math.min(1, (w.clientWidth - 16) / this.W, (w.clientHeight - 16) / this.H);
+    this.v = { s: Math.max(s, 0.15), x: 0, y: 0 };
+    this.v.x = (w.clientWidth - this.W * this.v.s) / 2;
+    this.v.y = Math.max(8, (w.clientHeight - this.H * this.v.s) / 2);
+    this.apply();
+  },
+  apply() {
+    const wd = $("#tr-world");
+    if (wd) wd.style.transform = "translate(" + this.v.x + "px," + this.v.y + "px) scale(" + this.v.s + ")";
+  },
+
+  zoom(f, px, py) {
+    const s = Math.min(3, Math.max(0.1, this.v.s * f));
+    const k = s / this.v.s;
+    this.v.x = px - (px - this.v.x) * k;
+    this.v.y = py - (py - this.v.y) * k;
+    this.v.s = s;
+    this.apply();
+  },
+  wirePan(w) {
+    const pts = new Map();
+    let last = null;
+    const state = () => {
+      const ps = Array.from(pts.values());
+      if (ps.length === 1) return { x: ps[0].x, y: ps[0].y, d: 0 };
+      return { x: (ps[0].x + ps[1].x) / 2, y: (ps[0].y + ps[1].y) / 2, d: Math.hypot(ps[0].x - ps[1].x, ps[0].y - ps[1].y) };
+    };
+    const at = (ev) => { const r = w.getBoundingClientRect(); return { x: ev.clientX - r.left, y: ev.clientY - r.top }; };
+    w.onpointerdown = (ev) => {
+      pts.set(ev.pointerId, at(ev));
+      if (pts.size === 1) { this.moved = false; this.travel = 0; }
+      last = state();
+    };
+    w.onpointermove = (ev) => {
+      if (!pts.has(ev.pointerId)) return;
+      pts.set(ev.pointerId, at(ev));
+      const now = state();
+      if (pts.size > 2) return;
+      this.travel += Math.abs(now.x - last.x) + Math.abs(now.y - last.y);
+      if (this.travel > 10 || pts.size === 2) {
+        if (!this.moved) { this.moved = true; for (const id of pts.keys()) if (w.setPointerCapture) w.setPointerCapture(id); }
+        this.v.x += now.x - last.x;
+        this.v.y += now.y - last.y;
+        if (pts.size === 2 && last.d && now.d) this.zoom(now.d / last.d, now.x, now.y);
+        else this.apply();
+      }
+      last = now;
+    };
+    const up = (ev) => {
+      pts.delete(ev.pointerId);
+      last = pts.size ? state() : null;
+
+      if (!pts.size && this.moved) setTimeout(() => (this.moved = false), 50);
+    };
+    w.onpointerup = up;
+    w.onpointercancel = up;
+    w.onwheel = (ev) => {
+      ev.preventDefault();
+      const p = at(ev);
+      this.zoom(Math.exp(-ev.deltaY / 400), p.x, p.y);
+    };
+  },
+
+  open(n) {
+    UI.show("stats");
+    Stats.person = n;
+    Stats.shownFaces = 60;
+    history.replaceState({ view: "stats", person: n }, "");
+    UI.top = { view: "stats", person: n };
+    Stats.renderPerson();
+    $("main").scrollTop = 0;
+  },
+
+  show(name) {
+    this.person = People.canon(name);
+    UI.show("tree");
+    history.replaceState({ view: "tree", person: this.person }, "");
+    UI.top = { view: "tree", person: this.person };
+    this.render();
+    $("main").scrollTop = 0;
   },
 };
 
