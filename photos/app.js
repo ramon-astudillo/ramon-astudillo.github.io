@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "158";
+const APP_JS_VERSION = "159";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -539,6 +539,7 @@ const Labels = {
   reviews: new Map(),
   ptags: new Map(),
   rels: new Map(),
+  trules: new Map(),
   fages: new Map(),
   fpri: new Map(),
   fbunch: new Map(),
@@ -683,6 +684,7 @@ const Labels = {
     this.reviews = new Map();
     this.ptags = new Map();
     this.rels = new Map();
+    this.trules = new Map();
     this.fages = new Map();
     this.fpri = new Map();
     this.fbunch = new Map();
@@ -720,6 +722,12 @@ const Labels = {
     }
     if (e.op === "fage") {
       this.fages.set(e.a + "|" + e.b, e.rel || "");
+      return;
+    }
+
+    if (e.op === "trule") {
+      if (e.on) this.trules.set(e.id, { people: e.people || [], rel: e.rel, d: e.d, by: e.by, t: e.t });
+      else this.trules.delete(e.id);
       return;
     }
 
@@ -5014,6 +5022,61 @@ const Tree = {
   },
 };
 
+const TRules = {
+
+  all() {
+    const ev = People.everyone();
+    const out = [];
+    for (const [id, r] of Labels.trules) {
+      const ps = r.people.map((n) => ev.get(People.canon(n)));
+      let hs = [];
+      if (ps.length && ps.every(Boolean)) {
+        const [first, ...rest] = ps.slice().sort((a, b) => a.photos.size - b.photos.size);
+        hs = Array.from(first.photos).filter((h) => rest.every((q) => q.photos.has(h)));
+      }
+      const rows = hs.map((h) => Index.byHash.get(h)).filter((x) => x && !(Labels.get(x.h) || EMPTY_LABELS).del);
+      out.push(Object.assign({ id, rows, broken: rows.filter((x) => this.breaks(r, x)) }, r));
+    }
+    return out.sort((a, b) => (b.t || "").localeCompare(a.t || ""));
+  },
+
+  known(x) {
+    const s = Labels.get(x.h) || EMPTY_LABELS;
+    if (s.date) return s.rel ? "" : s.date.slice(0, 10);
+    return s.baddate || !x.d ? "" : x.d.slice(0, 10);
+  },
+
+  breaks(r, x) {
+    const d = this.known(x);
+    if (!d) return false;
+    return r.rel === "after" ? lastDay(d) <= r.d : (d + "-01-01").slice(0, 10) >= r.d;
+  },
+
+  index() {
+    const m = new Map();
+    for (const r of this.all()) for (const x of r.rows) {
+      if (!m.has(x.h)) m.set(x.h, { lo: "", hi: "", broken: [] });
+      const b = m.get(x.h);
+      if (r.rel === "after" && r.d > b.lo) b.lo = r.d;
+      if (r.rel === "before" && (!b.hi || r.d < b.hi)) b.hi = r.d;
+      if (r.broken.includes(x)) b.broken.push(r);
+    }
+    return m;
+  },
+  text(r) { return "Photos with " + r.people.join(" + ") + " were taken " + r.rel + " " + r.d; },
+
+  parse(text, rel) {
+    const t = text.trim();
+    if (/^(18|19|20)\d\d$/.test(t)) return rel === "after" ? t + "-12-31" : t + "-01-01";
+    if (/^(18|19|20)\d\d-\d\d$/.test(t)) return rel === "after" ? lastDay(t) : t + "-01";
+    return /^(18|19|20)\d\d-\d\d-\d\d$/.test(t) ? t : null;
+  },
+  add(people, rel, d) {
+    Labels.add({ h: "", p: "" }, "trule", { id: "r" + Date.now().toString(36), people, rel, d, on: true });
+  },
+  remove(id) { Labels.add({ h: "", p: "" }, "trule", { id, on: false }); },
+};
+
 const Order = {
   person: "",
   sel: new Set(),
@@ -5128,6 +5191,7 @@ const Order = {
     const fs = p ? p.faces.filter((f) => this.row(f)) : [];
     this.byKey = new Map(fs.map((f) => [People.key(f), f]));
     const L = this.links();
+    this.rules = TRules.index();
 
     const order = this.sequence(fs, L);
     const groups = new Map();
@@ -5145,8 +5209,15 @@ const Order = {
     const tile = (k) => {
 
       const d = this.known(this.byKey.get(k)), moved = Labels.fpri.has(k) && L.moved.has(k);
-      const bd = L.moved.has(k) ? this.bounds(L, k) : null;
-      const bad = bd && d && ((bd.lo && this.before(d, bd.lo)) || (bd.hi && this.before(bd.hi, d)));
+      let bd = L.moved.has(k) ? this.bounds(L, k) : null;
+
+      const rb = this.rules.get(k.split(":")[0]);
+      if (rb && (rb.lo || rb.hi)) {
+        bd = bd ? Object.assign({}, bd) : { lo: "", hi: "" };
+        if (rb.lo && (!bd.lo || rb.lo > bd.lo)) bd.lo = rb.lo;
+        if (rb.hi && (!bd.hi || rb.hi < bd.hi)) bd.hi = rb.hi;
+      }
+      const bad = (bd && d && ((bd.lo && this.before(d, bd.lo)) || (bd.hi && this.before(bd.hi, d)))) || (d && rb && rb.broken.length);
       let tag = "";
       if (d) tag = '<span class="or-d' + (bad ? " bad" : "") + '">' + (bad ? "⚠ " : "📅 ") + esc(this.short(d)) + "</span>";
       else if (bd && (bd.lo || bd.hi)) tag = '<span class="or-d range">' + (bd.lo && bd.hi ? esc(this.short(bd.lo)) + "…" + esc(this.short(bd.hi))
@@ -5172,10 +5243,49 @@ const Order = {
       this.bandsHtml(years, groups, new Set(shown), tile) +
       (this.seq.length > this.shown ? '<p><button id="of-more">Show ' + Math.min(120, this.seq.length - this.shown) + " more (" +
         (this.seq.length - this.shown).toLocaleString() + " left)</button></p>" : "") +
-      '<form id="of-year" class="pt-add"><input name="y" inputmode="numeric" placeholder="Add a year band, e.g. 1985" autocomplete="off"><button>＋ Year</button></form>';
+      '<form id="of-year" class="pt-add"><input name="y" inputmode="numeric" placeholder="Add a year band, e.g. 1985" autocomplete="off"><button>＋ Year</button></form>' +
+      this.rulesHtml();
     $$(".of-t", box).forEach((t) => People.drawFace($("canvas", t), this.byKey.get(t.dataset.k)));
     this.wire(box);
   },
+
+  rulesHtml() {
+    const rs = TRules.all();
+    return '<h4 style="margin:16px 0 4px">Time rules</h4><p class="muted small">What you know without dates, e.g. every photo with two people ' +
+      "was taken after they met. Undated faces get the bound; dated photos against a rule get ⚠ (their date or the rule is wrong).</p>" +
+      rs.map((r) => '<div class="of-rule"><span>' + esc(TRules.text(r)) + ' <span class="muted small">· ' + r.rows.length.toLocaleString() + " photos" +
+        (r.broken.length ? ' · <b class="warn">' + r.broken.length + " break it</b>" : "") + "</span></span>" +
+        (r.broken.length ? '<button data-rshow="' + esc(r.id) + '">Show</button>' : "") +
+        '<button data-rdel="' + esc(r.id) + '" aria-label="Remove rule">✕</button></div>').join("") +
+      '<form id="of-rule" class="of-rform"><input name="p" list="dl-people" placeholder="People, comma separated" value="' + esc(this.person) + '" autocomplete="off">' +
+      '<select name="rel" aria-label="When"><option value="after">taken after</option><option value="before">taken before</option></select>' +
+      '<input name="d" placeholder="2005-12-31 or 2005" autocomplete="off"><button>＋ Rule</button></form>';
+  },
+  wireRules(box) {
+    $("#dl-people").innerHTML = People.names().map((n) => '<option value="' + esc(n) + '">').join("");
+    $$("[data-rdel]", box).forEach((b) => (b.onclick = () => { TRules.remove(b.dataset.rdel); this.keep(() => this.render()); }));
+    $$("[data-rshow]", box).forEach((b) => (b.onclick = () => {
+      const r = TRules.all().find((x) => x.id === b.dataset.rshow);
+      if (r && r.broken.length) UI.open(0, r.broken);
+    }));
+    $("#of-rule", box).onsubmit = (ev) => {
+      ev.preventDefault();
+      const f = ev.target;
+      const names = People.names();
+      const people = [];
+      for (const typed of f.p.value.split(",").map((x) => x.trim()).filter(Boolean)) {
+        const n = names.find((x) => x.toLowerCase() === typed.toLowerCase());
+        if (!n) return UI.toast("No one named " + typed + " yet");
+        if (!people.some((x) => People.canon(x) === People.canon(n))) people.push(People.canon(n));
+      }
+      if (!people.length) return UI.toast("Name at least one person");
+      const d = TRules.parse(f.d.value, f.rel.value);
+      if (!d) return UI.toast("A date: 2005, 2005-12 or 2005-12-31");
+      TRules.add(people, f.rel.value, d);
+      this.keep(() => this.render());
+    };
+  },
+  keep(fn) { const top = $("main").scrollTop; fn(); $("main").scrollTop = top; },
 
   bandsHtml(years, groups, shown, tile) {
     let last = 0;
@@ -5334,6 +5444,7 @@ const Order = {
     if ($("#of-clear")) $("#of-clear").onclick = () => { this.sel.clear(); this.render(); };
     $("#of-bunch").onclick = () => this.bunch(this.seq.filter((k) => this.sel.has(k)));
     $("#of-unbunch").onclick = () => this.unbunch(Array.from(this.sel));
+    this.wireRules(box);
     $("#of-year").onsubmit = (ev) => {
       ev.preventDefault();
       const y = ev.target.y.value.trim();

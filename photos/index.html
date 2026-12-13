@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="158">
+<html lang="en" data-v="159">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -96,6 +96,12 @@
     border: 1px solid var(--line); border-radius: 10px; background: var(--card); box-shadow: 0 4px 16px rgba(0,0,0,.25); }
   .of-ask span { flex: 1; font-size: 14px; }
   #of-year { margin-top: 10px; }
+  .of-rule { display: flex; gap: 6px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); font-size: 14px; }
+  .of-rule > span { flex: 1; }
+  .of-rule button { padding: 4px 10px; }
+  .of-rform { display: grid; grid-template-columns: 1fr auto; gap: 6px; margin: 8px 0 20px; }
+  .of-rform input[name="p"] { grid-column: 1 / -1; }
+  .of-rform select { width: auto; }
   .of-seq { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
   .of-t { position: relative; width: 100%; aspect-ratio: 1; height: auto; padding: 0; border: 0; border-radius: 6px; overflow: visible; background: #111; touch-action: manipulation;
     -webkit-touch-callout: none; user-select: none; }
