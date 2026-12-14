@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="159">
+<html lang="en" data-v="160">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -369,6 +369,10 @@
   .ph-fig { position: relative; margin: 4px 0 6px; line-height: 0; background: var(--tile); border-radius: 8px; overflow: hidden; }
   .ph-fig img { width: 100%; height: auto; display: block; min-height: 120px; }
   .ph-fig.picking { outline: 3px solid var(--accent); cursor: crosshair; }
+  .ph-fig { touch-action: pan-y; }
+  .ph-fig.zoomed { touch-action: none; }
+  .ph-zoom { position: relative; }
+  .ph-tools #ph-zin, .ph-tools #ph-zout { min-width: 40px; font-size: 18px; }
   .fbox, .spot { position: absolute; pointer-events: none; }
   .fbox { border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.6); border-radius: 4px; }
   .fbox.open, .fbox.wrong { border-color: #ffd54a; }
@@ -383,8 +387,8 @@
   .spot { width: 34px; height: 34px; margin: -17px 0 0 -17px; border: 2px dashed #fff; border-radius: 50%; box-shadow: 0 0 0 1px rgba(0,0,0,.6); }
   .fbox span, .spot span { position: absolute; left: -2px; top: 100%; margin-top: 2px; line-height: 1.2; white-space: nowrap; font-size: 12px;
     background: rgba(0,0,0,.7); color: #fff; padding: 1px 5px; border-radius: 4px; }
-  .ph-tools { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
-  .ph-tools .muted { flex: 1; }
+  .ph-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 6px; }
+  .ph-tools .muted { flex: 1 1 100%; }
   .sf-opts { display: grid; gap: 8px; margin: 8px 0; }
   .sf-opts label { display: flex; gap: 10px; align-items: center; justify-content: flex-start; text-align: left; }
   .sf-opts input[type=checkbox], .sf-opts input[type=radio] { width: 22px; height: 22px; flex: none; margin: 0; padding: 0; accent-color: var(--accent); }

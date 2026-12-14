@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "159";
+const APP_JS_VERSION = "160";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -105,14 +105,17 @@ const Index = {
       (f.since ? " since the list of " + f.since.slice(0, 10) : " since last time");
   },
 
-  async load(onStatus) {
+  async load(onStatus, revP, quick) {
     let rev = null;
-    try {
-      rev = await Backend.indexRev();
-    } catch (e) {
-      onStatus("Offline: using the saved photo list");
-    }
     const cached = await Store.get("kv", "index");
+    if (quick && cached) rev = cached.rev;
+    else {
+      try {
+        rev = await (revP || Backend.indexRev());
+      } catch (e) {
+        onStatus("Offline: using the saved photo list");
+      }
+    }
     let bytes;
     if (cached && (rev === null || cached.rev === rev)) {
       bytes = cached.bytes;
@@ -166,8 +169,8 @@ const VIDEO_EXT = /\.(mp4|mov|m4v|3gp|avi|mkv)$/i;
 const Uploads = {
   rows: [],
 
-  async load() {
-    const entries = await Backend.listWaiting();
+  async load(entriesP) {
+    const entries = await (entriesP || Backend.listWaiting());
     const old = new Set(this.rows);
     Index.rows = Index.rows.filter((r) => !old.has(r));
     this.rows = entries.filter((e) => !Index.byHash.has(e.content_hash) || old.has(Index.byHash.get(e.content_hash)))
@@ -316,14 +319,14 @@ const Clip = {
   model: null,
 
   loading: false,
-  async load() {
+  async load(revP) {
     this.loading = true;
-    try { await this.read(); } finally { this.loading = false; }
+    try { await this.read(revP); } finally { this.loading = false; }
   },
-  async read() {
+  async read(revP) {
     let rev = null;
     try {
-      rev = await Backend.clipRev();
+      rev = await (revP || Backend.clipRev());
     } catch (e) {  }
     const cached = await Store.get("kv", "clip");
     let meta, bin;
@@ -3382,8 +3385,9 @@ const UI = {
       return '<div class="spot" style="left:' + (sx * 100) + "%;top:" + (sy * 100) + '%"><span>' + esc(People.canon(n)) + "</span></div>";
     }).join("");
     sheet.innerHTML = '<form class="info"><h3>' + esc(r.name) + "</h3>" +
-      '<div class="ph-fig" id="ph-fig"><img alt="">' + boxes + spots + "</div>" +
-      '<div class="ph-tools"><span class="muted small" id="ph-hint">Boxes: faces found (yellow: not named yet). Tap a box to name that face. Dashed rings: people placed by hand.</span>' +
+      '<div class="ph-fig" id="ph-fig"><div class="ph-zoom"><img alt="">' + boxes + spots + "</div></div>" +
+      '<div class="ph-tools"><span class="muted small" id="ph-hint">Boxes: faces found (yellow: not named yet). Tap a box to name that face. Dashed rings: people placed by hand. Pinch or ＋ to zoom.</span>' +
+      '<button type="button" id="ph-zout" aria-label="Zoom out">−</button><button type="button" id="ph-zin" aria-label="Zoom in">＋</button>' +
       '<button type="button" id="ph-add">+ Person here</button></div>' +
       "<h4>Labels</h4><div class=\"edit\">" +
       ed("Date", esc(dateText(s) || d || "unknown") + (s.date ? ' <span class="muted">(set by hand)</span>' : ""),
@@ -3437,6 +3441,7 @@ const UI = {
 
     if ($("[data-rot]", f)) $("[data-rot]", f).onclick = () => { this.label("rot", { deg: (Rot.of(r.h) + 90) % 360 }); this.info(); };
     Thumbs.want($("#ph-fig img", f), r, "w640h480");
+    FigZoom.wire($("#ph-fig", f), r, $("#ph-zin", f), $("#ph-zout", f));
 
     $("#ph-add", f).onclick = () => {
       const fig = $("#ph-fig", f), on = !fig.classList.contains("picking");
@@ -3446,6 +3451,7 @@ const UI = {
     };
     $("#ph-fig", f).onclick = (ev) => {
       const fig = $("#ph-fig", f);
+      if (FigZoom.swallow > Date.now()) return;
       if (!fig.classList.contains("picking")) {
         const box = ev.target.closest("[data-face]");
         if (box) this.ask("face", () => this.info(), { n: parseInt(box.dataset.face, 10) });
@@ -3968,6 +3974,89 @@ const UI = {
   },
 };
 
+const FigZoom = {
+  st: null,
+  swallow: 0,
+  wire(fig, r, zin, zout) {
+    const inner = $(".ph-zoom", fig), img = $("img", fig);
+    if (!this.st || this.st.h !== r.h) this.st = { h: r.h, s: 1, x: 0, y: 0 };
+    const z = this.st;
+    let big = false, g = null;
+    const apply = () => {
+      const w = fig.clientWidth;
+
+      const h0 = img.naturalWidth ? w * img.naturalHeight / img.naturalWidth : fig.clientHeight;
+      fig.style.height = z.s > 1 ? h0 + "px" : "";
+      fig.classList.toggle("zoomed", z.s > 1);
+      inner.style.width = z.s > 1 ? w * z.s + "px" : "";
+      if (z.s === 1) { z.x = 0; z.y = 0; }
+
+      if (img.naturalWidth) {
+        z.x = Math.min(0, Math.max(w - w * z.s, z.x));
+        z.y = Math.min(0, Math.max(h0 - h0 * z.s, z.y));
+      }
+      inner.style.transform = z.s > 1 ? "translate(" + z.x + "px," + z.y + "px)" : "";
+      zout.disabled = z.s === 1;
+      zin.disabled = z.s >= 8;
+      if (z.s > 1 && !big && r.k !== "video") {
+        big = true;
+        UI.bigUrl(r).then((url) => { if (url && img.isConnected) img.src = url; });
+      }
+    };
+
+    const zoomAt = (s, m) => {
+      s = Math.max(1, Math.min(8, s));
+      const k = s / z.s;
+      z.x = m.x - (m.x - z.x) * k;
+      z.y = m.y - (m.y - z.y) * k;
+      z.s = s;
+      apply();
+    };
+    const mid = () => ({ x: fig.clientWidth / 2, y: fig.clientHeight / 2 });
+    zin.onclick = () => zoomAt(z.s * 1.6, mid());
+    zout.onclick = () => zoomAt(z.s / 1.6 < 1.15 ? 1 : z.s / 1.6, mid());
+    const pt = (t) => { const b = fig.getBoundingClientRect(); return { x: t.clientX - b.left, y: t.clientY - b.top }; };
+    const begin = (e) => {
+      const ts = Array.from(e.touches).map(pt);
+      if (ts.length >= 2) g = { pinch: true, d: Math.hypot(ts[0].x - ts[1].x, ts[0].y - ts[1].y), s: z.s, x: z.x, y: z.y,
+        m: { x: (ts[0].x + ts[1].x) / 2, y: (ts[0].y + ts[1].y) / 2 } };
+      else if (ts.length === 1 && z.s > 1) g = { pinch: false, m: ts[0], x: z.x, y: z.y, moved: false };
+      else g = null;
+    };
+    fig.addEventListener("touchstart", begin, { passive: true });
+    fig.addEventListener("touchmove", (e) => {
+      if (!g) return;
+      e.preventDefault();
+      const ts = Array.from(e.touches).map(pt);
+      if (g.pinch && ts.length >= 2) {
+        const d = Math.hypot(ts[0].x - ts[1].x, ts[0].y - ts[1].y);
+        const m = { x: (ts[0].x + ts[1].x) / 2, y: (ts[0].y + ts[1].y) / 2 };
+
+        z.s = g.s; z.x = g.x + m.x - g.m.x; z.y = g.y + m.y - g.m.y;
+        zoomAt(g.s * d / g.d, m);
+      } else if (!g.pinch && ts.length === 1) {
+        if (Math.hypot(ts[0].x - g.m.x, ts[0].y - g.m.y) > 8) g.moved = true;
+        z.x = g.x + ts[0].x - g.m.x;
+        z.y = g.y + ts[0].y - g.m.y;
+        apply();
+      }
+    }, { passive: false });
+    fig.addEventListener("touchend", (e) => {
+      if (!g) return;
+      if (g.pinch || g.moved) this.swallow = Date.now() + 400;
+      if (e.touches.length) begin(e);
+      else g = null;
+    });
+    fig.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      zoomAt(z.s * (e.deltaY < 0 ? 1.25 : 0.8), pt(e));
+    }, { passive: false });
+
+    img.addEventListener("load", apply);
+    apply();
+  },
+};
+
 const Zoom = {
   s: 1, x: 0, y: 0,
   img() { return $("#v-media img"); },
@@ -4265,12 +4354,15 @@ const People = {
   wrong: new Set(),
   last: null,
 
-  async load() {
+  async load(revP, quick) {
     let rev = null;
-    try {
-      rev = await Backend.facesRev();
-    } catch (e) {  }
     const cached = await Store.get("kv", "faces");
+    if (quick && cached) rev = cached.rev;
+    else {
+      try {
+        rev = await (revP || Backend.facesRev());
+      } catch (e) {  }
+    }
     let bytes;
     if (cached && (rev === null || cached.rev === rev)) {
       bytes = cached.bytes;
@@ -5564,12 +5656,15 @@ const Claims = {
   byHash: new Map(),
   by: "",
 
-  async load() {
+  async load(revP, quick) {
     let rev = null;
-    try {
-      rev = await Backend.mlRev();
-    } catch (e) {  }
     const cached = await Store.get("kv", "ml");
+    if (quick && cached) rev = cached.rev;
+    else {
+      try {
+        rev = await (revP || Backend.mlRev());
+      } catch (e) {  }
+    }
     let bytes;
     if (cached && (rev === null || cached.rev === rev)) {
       bytes = cached.bytes;
@@ -5932,19 +6027,22 @@ async function start() {
   }
   askName(false);
   const STEPS = 7;
-  Loader.step(0, STEPS, "Checking the photo list…");
+
+  const resume = Resume.recent();
+
+  const pre = { index: Backend.indexRev(), ml: Backend.mlRev(), faces: Backend.facesRev(), clip: Backend.clipRev(),
+    waiting: Backend.listWaiting() };
+  Object.values(pre).forEach((p) => p.catch(() => {}));
+  Loader.step(0, STEPS, resume ? "Opening where you were…" : "Checking the photo list…");
   try {
-    await Index.load((msg) => Loader.step(msg.startsWith("Offline") ? 1 : 0, STEPS, msg));
+    await Index.load((msg) => Loader.step(msg.startsWith("Offline") ? 1 : 0, STEPS, msg), pre.index, resume);
   } catch (e) {
     Loader.fail("Could not load the photo list: " + friendlyError(e));
     return;
   }
   Loader.step(1, STEPS, "Looking for photos waiting to be filed…");
-  try {
-    await Uploads.load();
-  } catch (e) {
-    UI.toast("Photos waiting to be filed: " + friendlyError(e));
-  }
+  const waiting = Uploads.load(pre.waiting).catch((e) => UI.toast("Photos waiting to be filed: " + friendlyError(e)));
+  if (!resume) await waiting;
   Loader.step(2, STEPS, "Syncing labels…");
   UI.filterOptions();
   UI.restoreFilters();
@@ -5963,19 +6061,19 @@ async function start() {
   Review.order = lsGet("photos_rv_order") || "big";
   Loader.step(3, STEPS, "Loading duplicate checks…");
   try {
-    await Claims.load();
+    await Claims.load(pre.ml, resume);
   } catch (e) {
     UI.toast("Machine claims: " + friendlyError(e));
   }
   Loader.step(4, STEPS, "Loading face groups…");
   try {
-    await People.load();
+    await People.load(pre.faces, resume);
   } catch (e) {
     UI.toast("Face groups: " + friendlyError(e));
   }
   Loader.step(5, STEPS, "Getting today's photo…");
 
-  Clip.load().then(() => {
+  Clip.load(pre.clip).then(() => {
     if (!Clip.ready) return;
     Search.drawChips();
     const f = Search.filters();
@@ -5985,14 +6083,73 @@ async function start() {
   UI.tagOptions();
   UI.restoreFilters();
 
-  await UI.today();
+  if (resume) UI.today(false);
+  else await UI.today();
   Loader.step(6, STEPS, "Ready");
   $("#status").hidden = true;
   if (Index.fresh) UI.toast(Index.freshText() + " · Search → Added to see them");
   $("#app").hidden = false;
   Search.run();
-  UI.show(lsGet("photos_view") === "search" ? "search" : "today", "start");
+  if (resume) {
+    Resume.restore();
+    Resume.recheck(pre);
+  } else {
+    UI.show(lsGet("photos_view") === "search" ? "search" : "today", "start");
+  }
 }
+
+const RESUME_MS = 30 * 60 * 1000;
+const RESUME_VIEWS = ["today", "search", "label", "stats", "bag", "settings", "review", "faces", "dates", "uploads", "order"];
+const Resume = {
+  save() {
+    if ($("#app").hidden) return;
+    const g = $("#grid");
+    const viewer = !$("#viewer").hidden && UI.list && UI.list[UI.at];
+    lsSet("photos_resume", JSON.stringify({
+      t: Date.now(), view: UI.current, scroll: $("main").scrollTop,
+      filters: JSON.stringify(Search.filters()), note: $("#result-count").textContent,
+      grid: (g._rows || []).slice(0, 500).map((r) => r.h), open: viewer ? viewer.h : "",
+    }));
+  },
+  state() {
+    let st = null;
+    try { st = JSON.parse(lsGet("photos_resume") || "null"); } catch (e) { st = null; }
+    return st && Date.now() - st.t < RESUME_MS ? st : null;
+  },
+  recent() { return !!this.state(); },
+  restore() {
+    const st = this.state();
+    const view = st && RESUME_VIEWS.includes(st.view) ? st.view : "today";
+
+    if (st && st.grid.length && Search.filters().random && st.filters === JSON.stringify(Search.filters())) {
+      const rows = st.grid.map((h) => Index.byHash.get(h)).filter(Boolean);
+      if (rows.length) { UI.grid(rows); $("#result-count").textContent = st.note; }
+    }
+    UI.show(view, "start");
+    if (st) requestAnimationFrame(() => ($("main").scrollTop = st.scroll || 0));
+    const row = st && st.open && Index.byHash.get(st.open);
+    if (row) {
+      const rows = $("#grid")._rows || [];
+      const i = view === "search" ? rows.indexOf(row) : -1;
+      if (i >= 0) UI.open(i, rows);
+      else UI.open(0, [row]);
+    }
+  },
+
+  async recheck(pre) {
+    const cached = await Store.get("kv", "index");
+    let rev = null;
+    try { rev = await pre.index; } catch (e) { rev = null; }
+    if (rev !== null && (!cached || cached.rev !== rev)) {
+      const bytes = await Backend.indexBytes();
+      await Store.put("kv", "index", { rev, bytes });
+      UI.toast("A new photo list is in: it shows the next time the app starts (close it and open it again).");
+    }
+    await Claims.load(pre.ml).catch(() => {});
+    await People.load(pre.faces).catch(() => {});
+    Review.badge();
+  },
+};
 
 function wire() {
   $$("nav button").forEach((b) => (b.onclick = () => {
@@ -6168,8 +6325,9 @@ function wire() {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && !$("#app").hidden) syncNow(false);
     if (document.visibilityState === "visible" && Date.now() - Update.last > 15 * 60 * 1000) Update.check(false);
-    if (document.visibilityState === "hidden") Labels.push();
+    if (document.visibilityState === "hidden") { Labels.push(); Resume.save(); }
   });
+  window.addEventListener("pagehide", () => Resume.save());
 }
 
 if ("serviceWorker" in navigator && !new URLSearchParams(location.search).has("mock")) {
