@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="160">
+<html lang="en" data-v="161">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -340,6 +340,7 @@
   #viewer { position: fixed; inset: 0; z-index: 20; background: #000; color: #eee; display: flex; flex-direction: column; }
   #viewer .top { display: flex; align-items: center; gap: 8px; padding: 8px 12px; padding-top: max(8px, env(safe-area-inset-top)); }
   #viewer .top button, #viewer .actions button { background: #222; border-color: #333; color: #eee; }
+  #v-share svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; display: block; }
   #v-pos { margin-right: auto; font-size: 14px; color: #aaa; }
   #v-media { flex: 1; min-height: 0; display: grid; place-items: center; touch-action: none; overflow: hidden; }
   #v-media img, #v-media video { max-width: 100%; max-height: 100%; object-fit: contain; }
@@ -646,6 +647,7 @@
     <span id="v-pos"></span>
     <button id="v-prev" aria-label="Previous">‹</button>
     <button id="v-next" aria-label="Next">›</button>
+    <button id="v-share" aria-label="Share link" title="Share a link to this photo (opens it in the app)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="M8.2 10.8l7.6-4.4M8.2 13.2l7.6 4.4"/></svg></button>
     <button id="v-bag" title="Put this photo in the bag">👜 <span id="v-bagcount">0</span></button>
   </div>
   <div id="v-media"></div>

@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "160";
+const APP_JS_VERSION = "161";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -15,11 +15,18 @@ async function dropOwnCaches() {
   }
 }
 
+function takeLink() {
+  const m = location.hash.match(/^#p=([0-9a-f]{64})$/);
+  if (location.hash) history.replaceState(history.state, "", location.pathname + location.search);
+  return m ? m[1] : "";
+}
+let LINK = takeLink();
+
 async function reloadFresh() {
   const bust = "_=" + Date.now();
   await Promise.all(SHELL_URLS.map((u) => fetch(u, { cache: "reload" }).catch(() => {})));
   const mock = new URLSearchParams(location.search).has("mock");
-  location.replace("./?" + (mock ? "mock&" : "") + bust);
+  location.replace("./?" + (mock ? "mock&" : "") + bust + (LINK ? "#p=" + LINK : ""));
 }
 const MIXED = document.documentElement.dataset.v !== CONFIG.APP_VERSION || APP_JS_VERSION !== CONFIG.APP_VERSION;
 if (new URLSearchParams(location.search).has("_")) {
@@ -3570,6 +3577,27 @@ const UI = {
     Stats.showDay(d, s && s.date && s.dateTo);
   },
 
+  async shareLink() {
+    const r = this.list[this.at];
+    const url = new URL("./", location.href).href + "#p=" + r.h;
+    if (navigator.share) {
+      navigator.share({ title: r.name, url }).catch(() => {});
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      UI.toast("Link copied: whoever has the app opens this photo with it");
+    } catch (e) {
+      UI.toast("Could not copy the link: " + url);
+    }
+  },
+  openLink(h) {
+    LINK = "";
+    const row = Index.byHash.get(h);
+    if (row) this.open(0, [row]);
+    else UI.toast("The shared photo is not in the photo list here (yet): the list refreshes nightly.");
+  },
+
   async download() {
     const r = this.list[this.at];
     UI.toast("Downloading " + r.name + "…");
@@ -6096,6 +6124,7 @@ async function start() {
   } else {
     UI.show(lsGet("photos_view") === "search" ? "search" : "today", "start");
   }
+  if (LINK) UI.openLink(LINK);
 }
 
 const RESUME_MS = 30 * 60 * 1000;
@@ -6312,6 +6341,14 @@ function wire() {
   };
 
   $("#v-download").onclick = () => UI.download();
+  $("#v-share").onclick = () => UI.shareLink();
+
+  window.addEventListener("hashchange", () => {
+    const h = takeLink();
+    if (!h) return;
+    LINK = h;
+    if (!$("#app").hidden) UI.openLink(h);
+  });
   $$("[data-ask]").forEach((b) => (b.onclick = () => UI.ask(b.dataset.ask)));
   document.addEventListener("keydown", (ev) => {
     if ($("#viewer").hidden || !$("#sheet").hidden) return;
