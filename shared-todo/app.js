@@ -530,6 +530,74 @@ function isCounter(entity) {
   return entity.type === "counter";
 }
 
+// --- Changing an item's type ------------------------------------------
+//
+// From the edit page (user, 2026-12-18). Text, icon, urgent, assignee and
+// sub-items stay; the fields only one type has are dropped and the new
+// type's defaults set, so the item reads as if made that way. What is lost
+// is named in the toast, whose Undo puts it back (patchSnapshot keeps the
+// dropped fields as `restore`). An unchecked item becoming a note loses
+// nothing. Sub-items are never dropped: a counter cannot hold them, so an
+// item with sub-items is refused that change instead.
+const ITEM_TYPES = [
+  ["todo", "Checklist item"],
+  ["note", "Note"],
+  ["counter", "Counter"],
+];
+const TYPE_FIELDS = ["done", "done_at", "due_date", "due_time", "bold", "presses", "display"];
+
+function typeOf(entity) {
+  return entity.type === "note" ? "note" : isCounter(entity) ? "counter" : "todo";
+}
+
+function setType(t, to) {
+  for (const k of TYPE_FIELDS) delete t[k];
+  if (to === "note") {
+    t.type = "note";
+    t.bold = false;
+  } else if (to === "counter") {
+    t.type = "counter";
+    t.presses = [];
+    t.display = "count";
+  } else {
+    delete t.type;
+    t.done = false;
+  }
+}
+
+// { refuse } when the change cannot be made, else { lost }: what the item
+// holds that the new type has no place for, in words for the toast.
+function typeChangeLoss(entity, to) {
+  const subs = (entity.children || []).length;
+  if (to === "counter" && subs > 0) {
+    return { refuse: "A counter can't hold sub-items: move or delete its " + subs + " sub-item" + (subs === 1 ? "" : "s") + " first." };
+  }
+  const lost = [];
+  const from = typeOf(entity);
+  if (from === "todo" && entity.done) lost.push("its check");
+  if (from === "todo" && entity.due_date) lost.push("its deadline");
+  if (from === "note" && entity.bold) lost.push("bold");
+  const presses = (entity.presses || []).length;
+  if (from === "counter" && presses > 0) lost.push(presses + " press" + (presses === 1 ? "" : "es"));
+  return { lost };
+}
+
+function changeTypeWithUndo(ref, to) {
+  const entity = findEntity(ref);
+  if (!entity || typeOf(entity) === to) return;
+  const { refuse, lost } = typeChangeLoss(entity, to);
+  if (refuse) {
+    toast(refuse);
+    return;
+  }
+  const patch = { type: to };
+  const undo = editOp(ref, patchSnapshot(entity, patch));
+  applyEdit(editOp(ref, patch));
+  const name = ITEM_TYPES.find(([k]) => k === to)[1];
+  const message = lost.length ? "Now a " + name.toLowerCase() + " — lost " + lost.join(", ") : "Now a " + name.toLowerCase();
+  toast(message, { label: "Undo", onClick: () => applyEdit(undo) });
+}
+
 function localDayStart(date) {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate());
 }
@@ -1004,6 +1072,17 @@ function openEditPage(ref) {
   textInput.autocomplete = "off";
   textForm.append(fieldLabel("Text — a leading emoji is the icon", "editText"), textInput);
   body.appendChild(editSection(textForm));
+
+  // Like the actions below: the draft is saved first, then the type changes
+  // and the page closes (the next open shows the new type's fields).
+  const typeRow = document.createElement("div");
+  typeRow.className = "action-btn-row";
+  for (const [key, label] of ITEM_TYPES) {
+    const btn = pageButton(label, () => runEditAction(() => changeTypeWithUndo(ref, key)), "action-btn" + (key === typeOf(entity) ? " accent" : ""));
+    btn.disabled = key === typeOf(entity);
+    typeRow.appendChild(btn);
+  }
+  body.appendChild(editSection(fieldLabel("Type"), typeRow));
 
   let dateInput = null;
   let timeInput = null;
@@ -1964,6 +2043,10 @@ async function deleteBoard(id) {
 // must not rewrite the text. Ops queued by older builds always carried text and
 // (on tasks) due_date together, so they replay exactly as before.
 function applyPatch(t, patch) {
+  // A change of type first, so the rest of the patch lands on the new shape;
+  // `restore` is the undo's copy of what the change dropped (see setType).
+  if ("type" in patch) setType(t, patch.type);
+  if (patch.restore) Object.assign(t, structuredClone(patch.restore));
   if ("text" in patch) t.text = patch.text;
   if ("icon" in patch) { if (patch.icon) t.icon = patch.icon; else delete t.icon; }
   if (patch.bold !== undefined) t.bold = patch.bold;
@@ -2490,6 +2573,11 @@ function patchSnapshot(entity, patch) {
   if ("bold" in patch) back.bold = !!entity.bold;
   if ("urgent" in patch) back.urgent = !!entity.urgent;
   if ("display" in patch) back.display = entity.display || "count";
+  if ("type" in patch) {
+    back.type = typeOf(entity);
+    back.restore = {};
+    for (const k of TYPE_FIELDS) if (k in entity) back.restore[k] = structuredClone(entity[k]);
+  }
   if ("due_date" in patch) { back.due_date = entity.due_date || null; back.due_time = entity.due_time || null; }
   return back;
 }
