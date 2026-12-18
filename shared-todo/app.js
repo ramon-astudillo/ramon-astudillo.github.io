@@ -698,6 +698,16 @@ function renderRow(entity, { isSub, onToggle, onPress, onMenu, onRowClick, onDel
 
   row.appendChild(text);
 
+  if (entity.page) {
+    const pageBtn = document.createElement("button");
+    pageBtn.type = "button";
+    pageBtn.className = "page-btn";
+    pageBtn.textContent = "\u{1F4C4}";
+    pageBtn.title = "Open " + entity.page.name;
+    pageBtn.onclick = (e) => { e.stopPropagation(); openPageViewer(entity.page); };
+    row.appendChild(pageBtn);
+  }
+
   const children = entity.children || [];
   // An urgent sub-item reddens its parent too, the same way a child's
   // deadline surfaces on the parent below — a collapsed row shouldn't hide
@@ -1119,6 +1129,8 @@ function openEditPage(ref) {
 
   const counterParts = counter ? counterSections(entity, initial) : null;
   if (counterParts) body.append(...counterParts.sections);
+
+  body.appendChild(pageSection(ref, entity));
 
   // Copy and Export look the item up only after the save, so they copy what
   // was just saved rather than what the page opened on.
@@ -2054,6 +2066,7 @@ function applyPatch(t, patch) {
   // marked urgent stays byte-identical to what older builds wrote.
   if (patch.urgent !== undefined) { if (patch.urgent) t.urgent = true; else delete t.urgent; }
   if ("display" in patch) t.display = patch.display;
+  if ("page" in patch) { if (patch.page) t.page = patch.page; else delete t.page; }
   if ("due_date" in patch) {
     if (patch.due_date) {
       t.due_date = patch.due_date;
@@ -2573,6 +2586,7 @@ function patchSnapshot(entity, patch) {
   if ("bold" in patch) back.bold = !!entity.bold;
   if ("urgent" in patch) back.urgent = !!entity.urgent;
   if ("display" in patch) back.display = entity.display || "count";
+  if ("page" in patch) back.page = entity.page || null;
   if ("type" in patch) {
     back.type = typeOf(entity);
     back.restore = {};
@@ -2893,9 +2907,13 @@ function wireEvents() {
 
   // The edit page's back: the system back pops the entry openEditPage
   // pushed, and Escape is the same back press on desktop.
-  window.addEventListener("popstate", onEditPageBack);
+  // The page viewer is a history entry the same way.
+  window.addEventListener("popstate", () => {
+    if (el("pageViewer").classList.contains("open")) closePageViewer();
+    else onEditPageBack();
+  });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && editState) history.back();
+    if (e.key === "Escape" && (editState || el("pageViewer").classList.contains("open"))) history.back();
   });
 
   el("boardPageBackBtn").onclick = () => closeBoardPage();
@@ -3339,6 +3357,134 @@ async function removeSplashImage(id) {
     toast("Couldn't remove — check your connection and try again.");
   }
   await renderSplashSettings();
+}
+
+// --- Pages attached to items ----------------------------------------
+//
+// A page is one self-contained .html file (its styles, scripts and images
+// inside it) attached to an item from the edit page, picked with the phone's
+// file picker, which also reaches files in Dropbox. It is stored encrypted
+// like the splash images, at /pages/<id>.bin; the item holds
+// `page: { file, name, size }`, so it syncs and undoes like any other field.
+// Removing or replacing a page leaves the old file in Dropbox, which is what
+// lets Undo bring it back.
+//
+// The viewer shows it in an iframe sandboxed *without* allow-same-origin:
+// the page's scripts run, but in an opaque origin, so they cannot read this
+// app's localStorage (the Dropbox refresh token and the stored key) or reach
+// into the app's DOM.
+const PAGE_MAX_BYTES = 25 * 1024 * 1024;
+const PAGE_SANDBOX = "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals";
+const pageCache = new Map(); // file path -> decrypted html, for this session
+
+function pageSection(ref, entity) {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = ".html,.htm,text/html";
+  input.hidden = true;
+  input.onchange = () => {
+    const file = input.files[0];
+    if (!file || !saveDraft()) return;
+    leaveEditPage();
+    attachPage(ref, file);
+  };
+  const row = document.createElement("div");
+  row.className = "action-btn-row";
+  const parts = [fieldLabel("Page")];
+  if (entity.page) {
+    const name = document.createElement("p");
+    name.className = "page-name";
+    name.textContent = "\u{1F4C4} " + entity.page.name;
+    parts.push(name);
+    row.append(
+      pageButton("Replace\u2026", () => input.click(), "action-btn"),
+      pageButton("Remove", () => runEditAction(() => setPageWithUndo(ref, null)), "action-btn"),
+    );
+  } else {
+    row.appendChild(pageButton("Attach a page (.html)\u2026", () => input.click(), "action-btn"));
+  }
+  parts.push(row, input);
+  return editSection(...parts);
+}
+
+function setPageWithUndo(ref, page) {
+  const entity = findEntity(ref);
+  if (!entity) return;
+  const patch = { page };
+  const undo = editOp(ref, patchSnapshot(entity, patch));
+  applyEdit(editOp(ref, patch));
+  toast(page ? "Page attached" : "Page removed", { label: "Undo", onClick: () => applyEdit(undo) });
+}
+
+async function attachPage(ref, file) {
+  if (file.size > PAGE_MAX_BYTES) {
+    toast("That file is over 25 MB.");
+    return;
+  }
+  toast("Uploading page...");
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const path = "/pages/" + crypto.randomUUID() + ".bin";
+  try {
+    await DropboxFile.upload(path, await encryptBytes(cryptoKey, bytes));
+  } catch (err) {
+    console.error(err);
+    toast("Couldn't upload — check your connection and try again.");
+    return;
+  }
+  pageCache.set(path, new TextDecoder().decode(bytes));
+  setPageWithUndo(ref, { file: path, name: file.name, size: file.size });
+}
+
+async function loadPageHtml(page) {
+  if (pageCache.has(page.file)) return pageCache.get(page.file);
+  const buffer = await DropboxFile.downloadBytes(page.file);
+  if (buffer === null) return null;
+  const html = new TextDecoder().decode(await decryptBytes(cryptoKey, buffer));
+  pageCache.set(page.file, html);
+  return html;
+}
+
+let pageViewerToken = 0;
+
+async function openPageViewer(page) {
+  const viewer = el("pageViewer");
+  viewer.innerHTML = "";
+  const header = document.createElement("div");
+  header.className = "edit-header";
+  const heading = document.createElement("h2");
+  heading.textContent = page.name;
+  header.append(pageButton("\u2190", () => history.back(), "edit-back"), heading);
+  const status = document.createElement("div");
+  status.className = "page-loading";
+  status.textContent = "Loading\u2026";
+  viewer.append(header, status);
+  history.pushState({ pageViewer: true }, "");
+  viewer.classList.add("open");
+
+  const token = ++pageViewerToken;
+  let html = null;
+  try {
+    html = await loadPageHtml(page);
+  } catch (err) {
+    console.error(err);
+    if (token === pageViewerToken) status.textContent = "Couldn't load the page — check your connection.";
+    return;
+  }
+  if (token !== pageViewerToken || !viewer.classList.contains("open")) return;
+  if (html === null) {
+    status.textContent = "This page's file is missing from Dropbox.";
+    return;
+  }
+  const frame = document.createElement("iframe");
+  frame.sandbox = PAGE_SANDBOX;
+  frame.srcdoc = html;
+  status.replaceWith(frame);
+}
+
+function closePageViewer() {
+  pageViewerToken++;
+  el("pageViewer").classList.remove("open");
+  el("pageViewer").innerHTML = "";
 }
 
 async function main() {
