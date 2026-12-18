@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="161">
+<html lang="en" data-v="162">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -342,7 +342,7 @@
   #viewer .top button, #viewer .actions button { background: #222; border-color: #333; color: #eee; }
   #v-share svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; display: block; }
   #v-pos { margin-right: auto; font-size: 14px; color: #aaa; }
-  #v-media { flex: 1; min-height: 0; display: grid; place-items: center; touch-action: none; overflow: hidden; }
+  #v-media { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; touch-action: none; overflow: hidden; }
   #v-media img, #v-media video { max-width: 100%; max-height: 100%; object-fit: contain; }
   #v-media img { transform-origin: center; will-change: transform; user-select: none; -webkit-user-drag: none; }
   #v-media .loading { color: #aaa; padding: 20px; text-align: center; }
@@ -369,6 +369,7 @@
   #sheet .pp-sugg { margin-top: 6px; }
   .ph-fig { position: relative; margin: 4px 0 6px; line-height: 0; background: var(--tile); border-radius: 8px; overflow: hidden; }
   .ph-fig img { width: 100%; height: auto; display: block; min-height: 120px; }
+  .ph-fig { margin-left: auto; margin-right: auto; max-width: calc(55vh * var(--ar, 1.5)); }
   .ph-fig.picking { outline: 3px solid var(--accent); cursor: crosshair; }
   .ph-fig { touch-action: pan-y; }
   .ph-fig.zoomed { touch-action: none; }

@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "161";
+const APP_JS_VERSION = "162";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -3393,7 +3393,7 @@ const UI = {
     }).join("");
     sheet.innerHTML = '<form class="info"><h3>' + esc(r.name) + "</h3>" +
       '<div class="ph-fig" id="ph-fig"><div class="ph-zoom"><img alt="">' + boxes + spots + "</div></div>" +
-      '<div class="ph-tools"><span class="muted small" id="ph-hint">Boxes: faces found (yellow: not named yet). Tap a box to name that face. Dashed rings: people placed by hand. Pinch or ＋ to zoom.</span>' +
+      '<div class="ph-tools"><span class="muted small" id="ph-hint">Boxes: faces found (yellow: not named yet). Tap a box to name that face. Dashed rings: people placed by hand. Pinch, Ctrl + wheel or ＋ to zoom.</span>' +
       '<button type="button" id="ph-zout" aria-label="Zoom out">−</button><button type="button" id="ph-zin" aria-label="Zoom in">＋</button>' +
       '<button type="button" id="ph-add">+ Person here</button></div>' +
       "<h4>Labels</h4><div class=\"edit\">" +
@@ -4011,6 +4011,7 @@ const FigZoom = {
     const z = this.st;
     let big = false, g = null;
     const apply = () => {
+      if (img.naturalWidth) fig.style.setProperty("--ar", img.naturalWidth / img.naturalHeight);
       const w = fig.clientWidth;
 
       const h0 = img.naturalWidth ? w * img.naturalHeight / img.naturalWidth : fig.clientHeight;
@@ -4075,9 +4076,17 @@ const FigZoom = {
       if (e.touches.length) begin(e);
       else g = null;
     });
+
     fig.addEventListener("wheel", (e) => {
-      e.preventDefault();
-      zoomAt(z.s * (e.deltaY < 0 ? 1.25 : 0.8), pt(e));
+      if (e.ctrlKey) {
+        e.preventDefault();
+        zoomAt(z.s * (e.deltaY < 0 ? 1.25 : 0.8), pt(e));
+      } else if (z.s > 1) {
+        e.preventDefault();
+        z.x -= e.deltaX;
+        z.y -= e.deltaY;
+        apply();
+      }
     }, { passive: false });
 
     img.addEventListener("load", apply);
