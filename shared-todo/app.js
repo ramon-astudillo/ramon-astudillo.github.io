@@ -638,7 +638,7 @@ const DRAG_HANDLE_SVG = '<svg viewBox="0 0 24 24"><circle cx="9" cy="6" r="1.5">
 // { el, handle } rather than just the row element so callers can wire the
 // handle to attachDragReorder against the outer <li>, which drag needs to
 // translate as a whole (see renderTodoItem / renderChildrenSection).
-function renderRow(entity, { isSub, onToggle, onPress, onMenu, onRowClick, onDelete, onAssignOpen }) {
+function renderRow(entity, { isSub, onToggle, onPress, onMenu, onRowClick, onDelete, deleteAsks, onAssignOpen }) {
   const wrap = document.createElement("div");
   wrap.className = "swipe-wrap";
 
@@ -784,7 +784,7 @@ function renderRow(entity, { isSub, onToggle, onPress, onMenu, onRowClick, onDel
   });
 
   wrap.appendChild(row);
-  attachSwipeGestures(row, { onDelete, onAssignOpen, onLongPress: onMenu, deleteBg, assignBg });
+  attachSwipeGestures(row, { onDelete, deleteAsks, onAssignOpen, onLongPress: onMenu, deleteBg, assignBg });
   return { el: wrap, handle };
 }
 
@@ -1279,6 +1279,7 @@ function renderTodoItem(todo) {
     // A counter holds no sub-items, so there is nothing for a tap to open.
     onRowClick: isCounter(todo) ? null : () => { shownChildrenIds.has(todo.id) ? shownChildrenIds.delete(todo.id) : shownChildrenIds.add(todo.id); render(); },
     onDelete: () => deleteTodoWithUndo(todo.id),
+    deleteAsks: () => openSubItems(todo) > 0,
     onAssignOpen: () => { assigningIds.has(todo.id) ? assigningIds.delete(todo.id) : assigningIds.add(todo.id); render(); },
   });
   wrap.appendChild(rowEl);
@@ -1407,6 +1408,10 @@ function renderChildrenSection(todo) {
 // the click-swallow, which has to outlive the row it started on (see
 // openMenuFromGesture).
 const SWIPE_DEADZONE = 8;
+// A horizontal move starting this close to either side of the screen is the
+// system back gesture (Android), never a swipe: those starts deleted whole
+// items with their sub-items (user, 2026-12-19).
+const SWIPE_EDGE_PX = 24;
 const SWIPE_THRESHOLD = 80;
 // Deliberately under the ~500ms most platforms use, because iOS Safari fires
 // pointercancel more eagerly than Android and a longer hold there is more
@@ -1443,8 +1448,9 @@ function openMenuFromGesture(onMenu, swallowClick) {
   onMenu();
 }
 
-function attachSwipeGestures(rowEl, { onDelete, onAssignOpen, onLongPress, deleteBg, assignBg }) {
+function attachSwipeGestures(rowEl, { onDelete, deleteAsks, onAssignOpen, onLongPress, deleteBg, assignBg }) {
   let startX = 0, startY = 0, startTime = 0;
+  let fromEdge = false; // started where the system back gesture does: no swipe
   let axis = null; // null | "x" | "y", decided once past the deadzone
   let dx = 0;
   let suppressClick = false;
@@ -1463,6 +1469,7 @@ function attachSwipeGestures(rowEl, { onDelete, onAssignOpen, onLongPress, delet
     startX = e.clientX;
     startY = e.clientY;
     startTime = e.timeStamp;
+    fromEdge = e.pointerType === "touch" && (startX < SWIPE_EDGE_PX || startX > window.innerWidth - SWIPE_EDGE_PX);
     axis = null;
     dx = 0;
     rowEl.classList.add("dragging");
@@ -1490,7 +1497,7 @@ function attachSwipeGestures(rowEl, { onDelete, onAssignOpen, onLongPress, delet
     const curDy = e.clientY - startY;
     if (axis === null) {
       if (Math.abs(curDx) < SWIPE_DEADZONE && Math.abs(curDy) < SWIPE_DEADZONE) return;
-      axis = Math.abs(curDx) > Math.abs(curDy) ? "x" : "y";
+      axis = Math.abs(curDx) > Math.abs(curDy) ? (fromEdge ? "edge" : "x") : "y";
       cancelLongPress();
       if (axis === "x") rowEl.setPointerCapture(e.pointerId);
     }
@@ -1533,8 +1540,15 @@ function attachSwipeGestures(rowEl, { onDelete, onAssignOpen, onLongPress, delet
       suppressClick = true;
       setTimeout(() => { suppressClick = false; }, 0);
       if (dx < -SWIPE_THRESHOLD || (dx < -30 && velocity < -0.5)) {
-        rowEl.style.transform = "translateX(-100%)";
-        setTimeout(onDelete, 150);
+        // An item that asks first springs back and offers the delete in a
+        // toast instead; nothing is gone until that is tapped.
+        if (deleteAsks && deleteAsks()) {
+          rowEl.style.transform = "translateX(0)";
+          onDelete();
+        } else {
+          rowEl.style.transform = "translateX(-100%)";
+          setTimeout(onDelete, 150);
+        }
       } else if (onAssignOpen && (dx > SWIPE_THRESHOLD || (dx > 30 && velocity > 0.5))) {
         rowEl.style.transform = "translateX(0)";
         onAssignOpen();
@@ -2673,9 +2687,28 @@ function duplicateWithUndo(ref) {
 // push — this works correctly even if the delete has already synced to
 // Dropbox by the time Undo is tapped, since it never tries to cancel/splice
 // an already-queued or already-flushed op.
-function deleteTodoWithUndo(id) {
+// Sub-items not ticked off: open checklist items, and notes and counters,
+// which have no "done" and so are content still in use.
+function openSubItems(todo) {
+  return (todo.children || []).filter((c) => !c.done).length;
+}
+
+// An item with open sub-items asks first (user, 2026-12-19): the swipe only
+// raises a toast whose Delete does it, since a mis-read back gesture took
+// whole lists of sub-items. Anything else deletes at once, with Undo.
+function deleteTodoWithUndo(id, confirmed) {
   const index = todos.findIndex((t) => t.id === id);
   if (index === -1) return;
+  const open = openSubItems(todos[index]);
+  if (open > 0 && !confirmed) {
+    toast('Delete "' + todos[index].text + '" and its ' + open + " open sub-item" + (open === 1 ? "" : "s") + "?", {
+      label: "Delete",
+      // After the toast's own click handler hides it, so the Undo toast
+      // this raises is not hidden along with it.
+      onClick: () => setTimeout(() => deleteTodoWithUndo(id, true), 0),
+    });
+    return;
+  }
   const snapshot = JSON.parse(JSON.stringify(todos[index]));
   deleteTodo(id);
   // Stale local-only UI state (open assign panel, expanded children)
