@@ -349,6 +349,7 @@ function render() {
     ? "Nothing here yet. Add one below."
     : "No matches for “" + searchQuery().trim() + "”.";
   el("emptyState").hidden = shown.length !== 0;
+  if (viewerRef) renderThreads();
 }
 
 function formatDuration(mins) {
@@ -638,7 +639,7 @@ const DRAG_HANDLE_SVG = '<svg viewBox="0 0 24 24"><circle cx="9" cy="6" r="1.5">
 // { el, handle } rather than just the row element so callers can wire the
 // handle to attachDragReorder against the outer <li>, which drag needs to
 // translate as a whole (see renderTodoItem / renderChildrenSection).
-function renderRow(entity, { isSub, onToggle, onPress, onMenu, onRowClick, onDelete, deleteAsks, onAssignOpen }) {
+function renderRow(entity, { ref, isSub, onToggle, onPress, onMenu, onRowClick, onDelete, deleteAsks, onAssignOpen }) {
   const wrap = document.createElement("div");
   wrap.className = "swipe-wrap";
 
@@ -702,9 +703,10 @@ function renderRow(entity, { isSub, onToggle, onPress, onMenu, onRowClick, onDel
     const pageBtn = document.createElement("button");
     pageBtn.type = "button";
     pageBtn.className = "page-btn";
-    pageBtn.textContent = "\u{1F4C4}";
-    pageBtn.title = "Open " + entity.page.name;
-    pageBtn.onclick = (e) => { e.stopPropagation(); openPageViewer(entity.page); };
+    const waiting = openThreads(entity).length;
+    pageBtn.textContent = "\u{1F4C4}" + (waiting ? " \u{1F4AC}" + waiting : "");
+    pageBtn.title = "Open " + entity.page.name + (waiting ? " (" + waiting + " open question" + (waiting > 1 ? "s" : "") + ")" : "");
+    pageBtn.onclick = (e) => { e.stopPropagation(); openPageViewer(ref); };
     row.appendChild(pageBtn);
   }
 
@@ -1272,6 +1274,7 @@ function renderTodoItem(todo) {
   wrap.className = "todo-item-wrap";
 
   const { el: rowEl, handle } = renderRow(todo, {
+    ref: { id: todo.id, parentId: null },
     isSub: false,
     onToggle: () => toggleTodo(todo.id),
     onPress: () => pressCounter({ id: todo.id, parentId: null }),
@@ -1320,6 +1323,7 @@ function renderChildrenSection(todo) {
       li.className = "sub-item-wrap" + (child.type === "note" ? " note-item-wrap" : "");
 
       const { el: childRowEl, handle: childHandle } = renderRow(child, {
+        ref: { id: child.id, parentId: todo.id },
         isSub: true,
         onToggle: () => toggleSubTodo(todo.id, child.id),
         onPress: () => pressCounter({ id: child.id, parentId: todo.id }),
@@ -2204,6 +2208,34 @@ function applyOp(list, op) {
         if (op.type === "press") have.add(at); else have.delete(at);
       }
       t.presses = [...have].sort();
+      t.updated_at = op.now;
+      break;
+    }
+    // Questions on an item's page (see "Questions on a page" below). Each
+    // op names one thread by id, so two people asking at once, or Claude
+    // answering while someone asks, never overwrite each other.
+    case "ask": {
+      const t = findInList(list, op.id, op.parentId);
+      if (!t) break;
+      if (!t.threads) t.threads = [];
+      if (!t.threads.some((x) => x.id === op.thread.id)) t.threads.push(op.thread);
+      t.updated_at = op.now;
+      break;
+    }
+    case "unask": {
+      const t = findInList(list, op.id, op.parentId);
+      if (!t || !t.threads) break;
+      t.threads = t.threads.filter((x) => x.id !== op.threadId);
+      if (t.threads.length === 0) delete t.threads;
+      t.updated_at = op.now;
+      break;
+    }
+    case "answer": {
+      const t = findInList(list, op.id, op.parentId);
+      const th = t && t.threads && t.threads.find((x) => x.id === op.threadId);
+      if (!th) break;
+      if (op.answer) { th.answer = op.answer; th.answered_at = op.now; th.answered_by = op.by; }
+      else { delete th.answer; delete th.answered_at; delete th.answered_by; }
       t.updated_at = op.now;
       break;
     }
@@ -3477,22 +3509,75 @@ async function loadPageHtml(page) {
   return html;
 }
 
-let pageViewerToken = 0;
+// --- Questions on a page -------------------------------------------------
+//
+// Select text in an open page and "Ask Claude" keeps the quote and the
+// question on the item, as `threads: [{id, quote, question, by, at, file,
+// answer?, answered_at?, answered_by?}]` (`file` is the page version it was
+// asked on). Claude answers from turret with `stodo claude` (the "answer"
+// op), or replaces the page with a new version. The page learns nothing of
+// this: a small script added to its copy in the viewer only reports what is
+// selected, by postMessage, and the app accepts that from the frame it made
+// and nowhere else. The sandbox stays as it is.
+const SELECTION_SCRIPT = "<script>(function(){var last='',t;" +
+  "function send(){var s=String(getSelection()||'').trim().slice(0,2000);" +
+  "if(s===last)return;last=s;parent.postMessage({stodoSelection:s},'*');}" +
+  "document.addEventListener('selectionchange',function(){clearTimeout(t);t=setTimeout(send,200);});" +
+  "})();<\/script>";
 
-async function openPageViewer(page) {
+let pageViewerToken = 0;
+let viewerRef = null;     // the item whose page is open
+let viewerFrame = null;   // its iframe, the only source a selection is taken from
+let viewerQuote = "";     // the text selected in it now
+let threadsShown = false; // the thread list is open under the page
+
+function openThreads(entity) {
+  return (entity.threads || []).filter((t) => !t.answer);
+}
+
+window.addEventListener("message", (e) => {
+  if (!viewerFrame || e.source !== viewerFrame.contentWindow) return;
+  if (!e.data || typeof e.data.stodoSelection !== "string") return;
+  viewerQuote = e.data.stodoSelection;
+  const bar = el("pageViewer").querySelector(".ask-bar");
+  if (bar) bar.hidden = !viewerQuote;
+});
+
+async function openPageViewer(ref) {
+  const entity = findEntity(ref);
+  if (!entity || !entity.page) return;
+  const page = entity.page;
+  viewerRef = ref;
+  viewerQuote = "";
+  threadsShown = false;
   const viewer = el("pageViewer");
   viewer.innerHTML = "";
   const header = document.createElement("div");
   header.className = "edit-header";
   const heading = document.createElement("h2");
   heading.textContent = page.name;
-  header.append(pageButton("\u2190", () => history.back(), "edit-back"), heading);
+  const threadsBtn = pageButton("", () => { threadsShown = !threadsShown; renderThreads(); }, "threads-btn");
+  header.append(pageButton("←", () => history.back(), "edit-back"), heading, threadsBtn);
   const status = document.createElement("div");
   status.className = "page-loading";
-  status.textContent = "Loading\u2026";
-  viewer.append(header, status);
+  status.textContent = "Loading…";
+  // Shown while text is selected in the page. The quote is taken on
+  // pointerdown, before the tap can clear the selection in the frame.
+  const askBar = document.createElement("div");
+  askBar.className = "ask-bar";
+  askBar.hidden = true;
+  const askBtn = pageButton("\u{1F4AC} Ask Claude about the selection", () => {}, "action-btn");
+  let quote = "";
+  askBtn.onpointerdown = () => { quote = viewerQuote; };
+  askBtn.onclick = () => openAskSheet(quote || viewerQuote);
+  askBar.appendChild(askBtn);
+  const threads = document.createElement("div");
+  threads.className = "threads";
+  threads.hidden = true;
+  viewer.append(header, status, askBar, threads);
   history.pushState({ pageViewer: true }, "");
   viewer.classList.add("open");
+  renderThreads();
 
   const token = ++pageViewerToken;
   let html = null;
@@ -3510,14 +3595,146 @@ async function openPageViewer(page) {
   }
   const frame = document.createElement("iframe");
   frame.sandbox = PAGE_SANDBOX;
-  frame.srcdoc = html;
+  frame.srcdoc = html + SELECTION_SCRIPT;
+  viewerFrame = frame;
   status.replaceWith(frame);
 }
 
 function closePageViewer() {
   pageViewerToken++;
+  viewerRef = null;
+  viewerFrame = null;
+  viewerQuote = "";
   el("pageViewer").classList.remove("open");
   el("pageViewer").innerHTML = "";
+}
+
+// The header's count and, when open, the list under the page: open
+// questions first, then answered ones, newest first within each.
+function renderThreads() {
+  const viewer = el("pageViewer");
+  const box = viewer.querySelector(".threads");
+  const btn = viewer.querySelector(".threads-btn");
+  if (!box || !btn) return;
+  const entity = findEntity(viewerRef);
+  const all = (entity && entity.threads) || [];
+  const waiting = all.filter((t) => !t.answer).length;
+  btn.textContent = "\u{1F4AC} " + (waiting ? waiting + " open" : all.length);
+  btn.classList.toggle("has-open", waiting > 0);
+  box.hidden = !threadsShown;
+  if (!threadsShown) return;
+  box.innerHTML = "";
+  const head = document.createElement("div");
+  head.className = "threads-head";
+  const title = document.createElement("span");
+  title.textContent = all.length ? "Questions" : "No questions yet. Select text in the page to ask about it.";
+  head.append(title, pageButton("Ask about the whole page", () => openAskSheet(""), "action-btn"));
+  box.appendChild(head);
+  const sorted = all.slice().sort((a, b) =>
+    (!!a.answer - !!b.answer) || (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+  for (const t of sorted) box.appendChild(renderThread(t, entity));
+}
+
+function renderThread(t, entity) {
+  const card = document.createElement("div");
+  card.className = "thread" + (t.answer ? " answered" : "");
+  if (t.quote) {
+    const q = document.createElement("blockquote");
+    q.textContent = t.quote;
+    card.appendChild(q);
+  }
+  const ask = document.createElement("p");
+  ask.className = "thread-question";
+  ask.textContent = t.question;
+  const meta = document.createElement("div");
+  meta.className = "thread-meta";
+  const who = findUser(t.by);
+  const older = t.file && entity.page && t.file !== entity.page.file ? " · on an earlier version" : "";
+  meta.textContent = ((who && who.name) || "Someone") + " · " + shortWhen(t.at) + older;
+  card.append(ask, meta);
+  if (t.answer) {
+    const a = document.createElement("p");
+    a.className = "thread-answer";
+    a.textContent = t.answer;
+    const ameta = document.createElement("div");
+    ameta.className = "thread-meta";
+    ameta.textContent = (t.answered_by || "Claude") + " · " + shortWhen(t.answered_at);
+    card.append(a, ameta);
+  } else {
+    const wait = document.createElement("div");
+    wait.className = "thread-meta";
+    wait.textContent = "Waiting for Claude";
+    card.appendChild(wait);
+  }
+  const row = document.createElement("div");
+  row.className = "action-btn-row";
+  row.appendChild(pageButton("Delete", () => deleteThread(t), "action-btn"));
+  card.appendChild(row);
+  return card;
+}
+
+function shortWhen(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return d.toLocaleDateString(undefined, { day: "numeric", month: "short" }) + " " +
+    d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+}
+
+// A bottom sheet over the page: the quote, a box for the question, Send.
+function openAskSheet(quote) {
+  if (!viewerRef) return;
+  const viewer = el("pageViewer");
+  const old = viewer.querySelector(".ask-sheet");
+  if (old) old.remove();
+  const sheet = document.createElement("form");
+  sheet.className = "ask-sheet";
+  if (quote) {
+    const q = document.createElement("blockquote");
+    q.textContent = quote;
+    sheet.appendChild(q);
+  }
+  const box = document.createElement("textarea");
+  box.rows = 3;
+  box.placeholder = quote ? "Your question about this part…" : "Your question about the page…";
+  const row = document.createElement("div");
+  row.className = "action-btn-row";
+  const send = pageButton("Send", null, "action-btn accent");
+  send.type = "submit";
+  row.append(pageButton("Cancel", () => sheet.remove(), "action-btn"), send);
+  sheet.append(box, row);
+  sheet.onsubmit = (e) => {
+    e.preventDefault();
+    const question = box.value.trim();
+    if (!question) { box.focus(); return; }
+    sheet.remove();
+    askOnPage(viewerRef, quote, question);
+  };
+  viewer.appendChild(sheet);
+  box.focus();
+}
+
+function askOnPage(ref, quote, question) {
+  const entity = findEntity(ref);
+  if (!entity || !entity.page) return;
+  const now = new Date().toISOString();
+  const thread = { id: crypto.randomUUID(), quote, question, by: deviceId, at: now, file: entity.page.file };
+  applyEdit({ type: "ask", id: ref.id, parentId: ref.parentId, now, thread });
+  threadsShown = true;
+  renderThreads();
+  toast("Question saved for Claude", {
+    label: "Undo",
+    onClick: () => applyEdit({ type: "unask", id: ref.id, parentId: ref.parentId, now: new Date().toISOString(), threadId: thread.id }),
+  });
+}
+
+function deleteThread(t) {
+  const ref = viewerRef;
+  if (!ref) return;
+  applyEdit({ type: "unask", id: ref.id, parentId: ref.parentId, now: new Date().toISOString(), threadId: t.id });
+  toast("Question deleted", {
+    label: "Undo",
+    onClick: () => applyEdit({ type: "ask", id: ref.id, parentId: ref.parentId, now: new Date().toISOString(), thread: t }),
+  });
 }
 
 async function main() {
