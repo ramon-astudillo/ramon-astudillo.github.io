@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "163";
+const APP_JS_VERSION = "164";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -172,7 +172,7 @@ const Index = {
   },
 };
 
-const VIDEO_EXT = /\.(mp4|mov|m4v|3gp|avi|mkv)$/i;
+const VIDEO_EXT = /\.(mp4|mov|m4v|3gp|avi|mkv|mpg|mpeg)$/i;
 const Uploads = {
   rows: [],
 
