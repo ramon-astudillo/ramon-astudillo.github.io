@@ -25,10 +25,11 @@ const CONFIG = {
   EVENTS_DIR: "/events",
 
   UPLOADS_DIR: "/uploads",
+  APP_FOLDER: "/Apps/photo-labeler",
   WAITING_FOLDERS: ["/Apps/photo-labeler/uploads", "/Pictures/_staging/manual_add"],
 
   EXHAUSTIVE_LIMIT: 500,
   SAMPLE_SIZE: 120,
 
-  APP_VERSION: "162",
+  APP_VERSION: "163",
 };
