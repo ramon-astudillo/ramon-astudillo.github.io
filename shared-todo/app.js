@@ -66,6 +66,7 @@ function clearPersistedQueue(boardId) {
   localStorage.removeItem(queueKey(boardId));
 }
 const assigningIds = new Set(); // todo/sub-todo IDs whose assignee-picker panel is open (local UI state, not synced; opened by swipe-right; ids are UUIDs so one Set covers both levels)
+const shownPagesIds = new Set(); // sub-item IDs whose page entries are shown under them (local UI state)
 const shownChildrenIds = new Set(); // top-level todo IDs whose sub-todo list + add-sub-todo form is shown (local UI state, not synced)
 const searchQueries = new Map(); // board id -> what is typed in the search bar for it (local UI state, not synced or persisted)
 const subAddMode = new Map(); // top-level todo ID -> what its add-sub-item form adds, "note" or "counter"; absent means "todo" (local UI state, not synced)
@@ -699,14 +700,23 @@ function renderRow(entity, { ref, isSub, onToggle, onPress, onMenu, onRowClick, 
 
   row.appendChild(text);
 
-  if (entity.page) {
+  const pages = pagesOf(entity);
+  if (pages.length) {
+    // The attachment mark: a tap shows the pages as entries under the item
+    // (with its sub-items, for a top-level one), each opening on its own.
     const pageBtn = document.createElement("button");
     pageBtn.type = "button";
     pageBtn.className = "page-btn";
     const waiting = openThreads(entity).length;
-    pageBtn.textContent = "\u{1F4C4}" + (waiting ? " \u{1F4AC}" + waiting : "");
-    pageBtn.title = "Open " + entity.page.name + (waiting ? " (" + waiting + " open question" + (waiting > 1 ? "s" : "") + ")" : "");
-    pageBtn.onclick = (e) => { e.stopPropagation(); openPageViewer(ref); };
+    pageBtn.textContent = "\u{1F4CE}" + (pages.length > 1 ? pages.length : "") + (waiting ? " \u{1F4AC}" + waiting : "");
+    pageBtn.title = pages.length + " page" + (pages.length > 1 ? "s" : "") +
+      (waiting ? ", " + waiting + " open question" + (waiting > 1 ? "s" : "") : "");
+    pageBtn.onclick = (e) => {
+      e.stopPropagation();
+      const shown = ref.parentId ? shownPagesIds : shownChildrenIds;
+      shown.has(ref.id) ? shown.delete(ref.id) : shown.add(ref.id);
+      render();
+    };
     row.appendChild(pageBtn);
   }
 
@@ -1312,6 +1322,8 @@ function renderTodoItem(todo) {
 function renderChildrenSection(todo) {
   const section = document.createElement("div");
   section.className = "children-section";
+  const entries = pageEntries({ id: todo.id, parentId: null }, todo);
+  if (entries) section.appendChild(entries);
 
   const children = todo.children || [];
   if (children.length > 0) {
@@ -1332,6 +1344,10 @@ function renderChildrenSection(todo) {
         onAssignOpen: () => { assigningIds.has(child.id) ? assigningIds.delete(child.id) : assigningIds.add(child.id); render(); },
       });
       li.appendChild(childRowEl);
+      if (shownPagesIds.has(child.id)) {
+        const entries = pageEntries({ id: child.id, parentId: todo.id }, child);
+        if (entries) li.appendChild(entries);
+      }
       // The sibling array is looked up again at drop time, not closed over,
       // so a sync that replaced `todos` mid-drag can't leave the translation
       // reading a detached copy.
@@ -2227,6 +2243,25 @@ function applyOp(list, op) {
       if (!t || !t.threads) break;
       t.threads = t.threads.filter((x) => x.id !== op.threadId);
       if (t.threads.length === 0) delete t.threads;
+      t.updated_at = op.now;
+      break;
+    }
+    // One page of an item's list, by its id: added (at `index`, or last),
+    // replaced, or removed (`page: null`). An item still holding a v58-v60
+    // single `page` is moved over to `pages` first.
+    case "setPage": {
+      const t = findInList(list, op.id, op.parentId);
+      if (!t) break;
+      migratePages(t);
+      const i = t.pages.findIndex((p) => p.id === op.pageId);
+      if (op.page) {
+        const page = { ...op.page, id: op.pageId };
+        if (i > -1) t.pages[i] = page;
+        else t.pages.splice(Math.min(op.index ?? t.pages.length, t.pages.length), 0, page);
+      } else if (i > -1) {
+        t.pages.splice(i, 1);
+      }
+      if (t.pages.length === 0) delete t.pages;
       t.updated_at = op.now;
       break;
     }
@@ -3427,61 +3462,134 @@ async function removeSplashImage(id) {
 // --- Pages attached to items ----------------------------------------
 //
 // A page is one self-contained .html file (its styles, scripts and images
-// inside it) attached to an item from the edit page, picked with the phone's
-// file picker, which also reaches files in Dropbox. It is stored encrypted
-// like the splash images, at /pages/<id>.bin; the item holds
-// `page: { file, name, size }`, so it syncs and undoes like any other field.
-// Removing or replacing a page leaves the old file in Dropbox, which is what
-// lets Undo bring it back.
+// inside it), stored encrypted like the splash images at /pages/<uuid>.bin.
+// An item holds any number of them (v61): `pages: [{ id, file, name, size,
+// title }]`, `title` read from the page's <title> when it was attached. v58-
+// v60 kept one, as `page: { file, name, size }`; pagesOf reads that as a
+// page with id "p0", and the first setPage on the item moves it over.
+// Each page is changed by its own "setPage" op, so two people attaching at
+// once both land. Removing or replacing a page leaves its file in Dropbox,
+// which is what lets Undo bring it back.
 //
-// The viewer shows it in an iframe sandboxed *without* allow-same-origin:
-// the page's scripts run, but in an opaque origin, so they cannot read this
-// app's localStorage (the Dropbox refresh token and the stored key) or reach
-// into the app's DOM.
+// The item's row shows 📎; a tap lists the pages as entries under it, by
+// title, each opening the viewer. The viewer shows a page in an iframe
+// sandboxed *without* allow-same-origin: its scripts run, but in an opaque
+// origin, so they cannot read this app's localStorage (the Dropbox refresh
+// token and the stored key) or reach into the app's DOM.
 const PAGE_MAX_BYTES = 25 * 1024 * 1024;
 const PAGE_SANDBOX = "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals";
 const pageCache = new Map(); // file path -> decrypted html, for this session
 
+function pagesOf(entity) {
+  if (entity.pages) return entity.pages;
+  return entity.page ? [{ id: "p0", ...entity.page }] : [];
+}
+
+function migratePages(t) {
+  if (t.page && !t.pages) {
+    t.pages = [{ id: "p0", ...t.page }];
+    for (const th of t.threads || []) if (!th.page) th.page = "p0";
+  }
+  delete t.page;
+  if (!t.pages) t.pages = [];
+}
+
+function pageTitle(page) {
+  return page.title || page.name;
+}
+
+// Which page a question is on: its own `page`, or, for one asked before
+// pages had ids, the item's first.
+function threadPage(entity, thread) {
+  const pages = pagesOf(entity);
+  return thread.page || (pages[0] && pages[0].id);
+}
+
+function titleOfHtml(text) {
+  const t = new DOMParser().parseFromString(text, "text/html").querySelector("title");
+  return t && t.textContent.trim().replace(/\s+/g, " ").slice(0, 120);
+}
+
+// The entries under an item: one row per page, its title and its open
+// questions, a tap opens it.
+function pageEntries(ref, entity) {
+  const pages = pagesOf(entity);
+  if (pages.length === 0) return null;
+  const ul = document.createElement("ul");
+  ul.className = "page-entries";
+  for (const page of pages) {
+    const li = document.createElement("li");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "page-entry";
+    const waiting = openThreads(entity).filter((t) => threadPage(entity, t) === page.id).length;
+    const label = document.createElement("span");
+    label.textContent = "\u{1F4C4} " + pageTitle(page);
+    btn.appendChild(label);
+    if (waiting) {
+      const badge = document.createElement("span");
+      badge.className = "page-entry-badge";
+      badge.textContent = "\u{1F4AC}" + waiting;
+      btn.appendChild(badge);
+    }
+    btn.onclick = (e) => { e.stopPropagation(); openPageViewer(ref, page.id); };
+    li.appendChild(btn);
+    ul.appendChild(li);
+  }
+  return ul;
+}
+
+// The edit page's Pages card: each page with Replace and Remove, and
+// "Attach a page" to add one more.
 function pageSection(ref, entity) {
   const input = document.createElement("input");
   input.type = "file";
   input.accept = ".html,.htm,text/html";
   input.hidden = true;
+  let replacing = null; // the page id a pick replaces, or null to add one
   input.onchange = () => {
     const file = input.files[0];
     if (!file || !saveDraft()) return;
     leaveEditPage();
-    attachPage(ref, file);
+    attachPage(ref, file, replacing);
   };
-  const row = document.createElement("div");
-  row.className = "action-btn-row";
-  const parts = [fieldLabel("Page")];
-  if (entity.page) {
+  const pick = (pageId) => { replacing = pageId; input.value = ""; input.click(); };
+  const parts = [fieldLabel("Pages")];
+  for (const page of pagesOf(entity)) {
     const name = document.createElement("p");
     name.className = "page-name";
-    name.textContent = "\u{1F4C4} " + entity.page.name;
-    parts.push(name);
+    name.textContent = "\u{1F4C4} " + pageTitle(page) + (page.title && page.title !== page.name ? " (" + page.name + ")" : "");
+    const row = document.createElement("div");
+    row.className = "action-btn-row";
     row.append(
-      pageButton("Replace\u2026", () => input.click(), "action-btn"),
-      pageButton("Remove", () => runEditAction(() => setPageWithUndo(ref, null)), "action-btn"),
+      pageButton("Replace…", () => pick(page.id), "action-btn"),
+      pageButton("Remove", () => runEditAction(() => removePageWithUndo(ref, page.id)), "action-btn"),
     );
-  } else {
-    row.appendChild(pageButton("Attach a page (.html)\u2026", () => input.click(), "action-btn"));
+    parts.push(name, row);
   }
-  parts.push(row, input);
+  const add = document.createElement("div");
+  add.className = "action-btn-row";
+  add.appendChild(pageButton("Attach a page (.html)…", () => pick(null), "action-btn"));
+  parts.push(add, input);
   return editSection(...parts);
 }
 
-function setPageWithUndo(ref, page) {
+function removePageWithUndo(ref, pageId) {
   const entity = findEntity(ref);
   if (!entity) return;
-  const patch = { page };
-  const undo = editOp(ref, patchSnapshot(entity, patch));
-  applyEdit(editOp(ref, patch));
-  toast(page ? "Page attached" : "Page removed", { label: "Undo", onClick: () => applyEdit(undo) });
+  const pages = pagesOf(entity);
+  const index = pages.findIndex((p) => p.id === pageId);
+  if (index === -1) return;
+  const old = pages[index];
+  const now = new Date().toISOString();
+  applyEdit({ type: "setPage", id: ref.id, parentId: ref.parentId, pageId, page: null, now });
+  toast("Page removed", {
+    label: "Undo",
+    onClick: () => applyEdit({ type: "setPage", id: ref.id, parentId: ref.parentId, pageId, page: old, index, now: new Date().toISOString() }),
+  });
 }
 
-async function attachPage(ref, file) {
+async function attachPage(ref, file, replacing) {
   if (file.size > PAGE_MAX_BYTES) {
     toast("That file is over 25 MB.");
     return;
@@ -3496,8 +3604,24 @@ async function attachPage(ref, file) {
     toast("Couldn't upload — check your connection and try again.");
     return;
   }
-  pageCache.set(path, new TextDecoder().decode(bytes));
-  setPageWithUndo(ref, { file: path, name: file.name, size: file.size });
+  const text = new TextDecoder().decode(bytes);
+  pageCache.set(path, text);
+  const entity = findEntity(ref);
+  if (!entity) return;
+  const pageId = replacing || crypto.randomUUID().slice(0, 8);
+  const old = replacing ? pagesOf(entity).find((p) => p.id === replacing) : null;
+  const page = { file: path, name: file.name, size: file.size };
+  const title = titleOfHtml(text);
+  if (title) page.title = title;
+  const now = new Date().toISOString();
+  applyEdit({ type: "setPage", id: ref.id, parentId: ref.parentId, pageId, page, now });
+  const undo = old
+    ? { type: "setPage", id: ref.id, parentId: ref.parentId, pageId, page: old }
+    : { type: "setPage", id: ref.id, parentId: ref.parentId, pageId, page: null };
+  toast(old ? "Page replaced" : "Page attached", {
+    label: "Undo",
+    onClick: () => applyEdit({ ...undo, now: new Date().toISOString() }),
+  });
 }
 
 async function loadPageHtml(page) {
@@ -3512,13 +3636,14 @@ async function loadPageHtml(page) {
 // --- Questions on a page -------------------------------------------------
 //
 // Select text in an open page and "Ask Claude" keeps the quote and the
-// question on the item, as `threads: [{id, quote, question, by, at, file,
-// answer?, answered_at?, answered_by?}]` (`file` is the page version it was
-// asked on). Claude answers from turret with `stodo claude` (the "answer"
-// op), or replaces the page with a new version. The page learns nothing of
-// this: a small script added to its copy in the viewer only reports what is
-// selected, by postMessage, and the app accepts that from the frame it made
-// and nowhere else. The sandbox stays as it is.
+// question on the item, as `threads: [{id, page, quote, question, by, at,
+// file, answer?, answered_at?, answered_by?}]` (`page` the page's id, `file`
+// the version it was asked on). Claude answers from outside the app with
+// tools/stodo_claude.py (the "answer" op), or replaces the page with a new
+// version. The page learns nothing of this: a small script added to its
+// copy in the viewer only reports what is selected, by postMessage, and the
+// app accepts that from the frame it made and nowhere else. The sandbox
+// stays as it is.
 const SELECTION_SCRIPT = "<script>(function(){var last='',t;" +
   "function send(){var s=String(getSelection()||'').trim().slice(0,2000);" +
   "if(s===last)return;last=s;parent.postMessage({stodoSelection:s},'*');}" +
@@ -3527,12 +3652,17 @@ const SELECTION_SCRIPT = "<script>(function(){var last='',t;" +
 
 let pageViewerToken = 0;
 let viewerRef = null;     // the item whose page is open
+let viewerPageId = null;  // which of its pages
 let viewerFrame = null;   // its iframe, the only source a selection is taken from
 let viewerQuote = "";     // the text selected in it now
 let threadsShown = false; // the thread list is open under the page
 
 function openThreads(entity) {
   return (entity.threads || []).filter((t) => !t.answer);
+}
+
+function viewerThreads(entity) {
+  return (entity.threads || []).filter((t) => threadPage(entity, t) === viewerPageId);
 }
 
 window.addEventListener("message", (e) => {
@@ -3543,11 +3673,12 @@ window.addEventListener("message", (e) => {
   if (bar) bar.hidden = !viewerQuote;
 });
 
-async function openPageViewer(ref) {
+async function openPageViewer(ref, pageId) {
   const entity = findEntity(ref);
-  if (!entity || !entity.page) return;
-  const page = entity.page;
+  const page = entity && pagesOf(entity).find((p) => p.id === pageId);
+  if (!page) return;
   viewerRef = ref;
+  viewerPageId = pageId;
   viewerQuote = "";
   threadsShown = false;
   const viewer = el("pageViewer");
@@ -3555,7 +3686,7 @@ async function openPageViewer(ref) {
   const header = document.createElement("div");
   header.className = "edit-header";
   const heading = document.createElement("h2");
-  heading.textContent = page.name;
+  heading.textContent = pageTitle(page);
   const threadsBtn = pageButton("", () => { threadsShown = !threadsShown; renderThreads(); }, "threads-btn");
   header.append(pageButton("←", () => history.back(), "edit-back"), heading, threadsBtn);
   const status = document.createElement("div");
@@ -3603,6 +3734,7 @@ async function openPageViewer(ref) {
 function closePageViewer() {
   pageViewerToken++;
   viewerRef = null;
+  viewerPageId = null;
   viewerFrame = null;
   viewerQuote = "";
   el("pageViewer").classList.remove("open");
@@ -3617,7 +3749,7 @@ function renderThreads() {
   const btn = viewer.querySelector(".threads-btn");
   if (!box || !btn) return;
   const entity = findEntity(viewerRef);
-  const all = (entity && entity.threads) || [];
+  const all = entity ? viewerThreads(entity) : [];
   const waiting = all.filter((t) => !t.answer).length;
   btn.textContent = "\u{1F4AC} " + (waiting ? waiting + " open" : all.length);
   btn.classList.toggle("has-open", waiting > 0);
@@ -3649,7 +3781,8 @@ function renderThread(t, entity) {
   const meta = document.createElement("div");
   meta.className = "thread-meta";
   const who = findUser(t.by);
-  const older = t.file && entity.page && t.file !== entity.page.file ? " · on an earlier version" : "";
+  const page = pagesOf(entity).find((p) => p.id === viewerPageId);
+  const older = t.file && page && t.file !== page.file ? " · on an earlier version" : "";
   meta.textContent = ((who && who.name) || "Someone") + " · " + shortWhen(t.at) + older;
   card.append(ask, meta);
   if (t.answer) {
@@ -3707,17 +3840,18 @@ function openAskSheet(quote) {
     const question = box.value.trim();
     if (!question) { box.focus(); return; }
     sheet.remove();
-    askOnPage(viewerRef, quote, question);
+    askOnPage(viewerRef, viewerPageId, quote, question);
   };
   viewer.appendChild(sheet);
   box.focus();
 }
 
-function askOnPage(ref, quote, question) {
+function askOnPage(ref, pageId, quote, question) {
   const entity = findEntity(ref);
-  if (!entity || !entity.page) return;
+  const page = entity && pagesOf(entity).find((p) => p.id === pageId);
+  if (!page) return;
   const now = new Date().toISOString();
-  const thread = { id: crypto.randomUUID(), quote, question, by: deviceId, at: now, file: entity.page.file };
+  const thread = { id: crypto.randomUUID(), page: pageId, quote, question, by: deviceId, at: now, file: page.file };
   applyEdit({ type: "ask", id: ref.id, parentId: ref.parentId, now, thread });
   threadsShown = true;
   renderThreads();

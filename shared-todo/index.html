@@ -400,7 +400,17 @@
     background: none; border: 1px solid var(--border); border-radius: 8px;
     padding: 2px 8px; font-size: 0.95rem; cursor: pointer; flex-shrink: 0;
   }
-  .page-name { font-size: 0.9rem; word-break: break-all; margin: 0; }
+  .page-name { font-size: 0.9rem; word-break: break-word; margin: 12px 0 0; }
+  /* An item's pages as entries under it, one per page, by title. */
+  .page-entries { list-style: none; margin: 4px 0 4px 28px; padding: 0; }
+  .page-entry {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%;
+    background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+    padding: 8px 12px; margin: 4px 0; font-size: 0.92rem; color: var(--text);
+    text-align: left; cursor: pointer;
+  }
+  .page-entry span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .page-entry-badge { color: var(--accent); flex-shrink: 0; }
   .page-viewer {
     position: fixed; inset: 0; z-index: 110; display: none; flex-direction: column;
     background: var(--bg);
