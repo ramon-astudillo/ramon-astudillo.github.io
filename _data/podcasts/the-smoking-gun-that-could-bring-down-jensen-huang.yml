@@ -1,0 +1,18 @@
+show: Prof G Markets
+title: The Smoking Gun That Could Bring Down Jensen Huang
+episode_url: https://podcasts.voxmedia.com/show/prof-g-markets
+media_url: https://www.podtrac.com/pts/redirect.mp3/pdst.fm/e/pscrb.fm/rss/p/mgln.ai/e/257/traffic.megaphone.fm/VMP2101599778.mp3
+clips:
+- t: 1922
+  start: 1922.2
+  end: 1950.2
+  time: '32:02'
+  title: The Smoking Gun That Could Bring Down Jensen Huang
+  note: ''
+  before: those attacks required a huge amount of pre-computation that was technically infeasible, that
+    perhaps AI figured out a way to do those attacks without the pre-computation.
+  quote: What [the pre-quantum encryption AI scare] means is then a P256 curve, a 256 bit ECC key, which
+    is up to this point, extremely widely used is also what is used in Bitcoin would now be insecure against
+    attacks that would cost tenths or hundreds of billions of dollars
+  author: Alex Stamos
+  after: ''
