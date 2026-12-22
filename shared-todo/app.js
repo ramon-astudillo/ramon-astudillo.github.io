@@ -720,6 +720,29 @@ function renderRow(entity, { ref, isSub, onToggle, onPress, onMenu, onRowClick, 
     row.appendChild(pageBtn);
   }
 
+  // Photos (task d5e788): small thumbnails on the row, from the thumbnail
+  // kept in the list itself, so they show with no download; a tap opens
+  // the photo.
+  if (entity.photos && entity.photos.length) {
+    const strip = document.createElement("span");
+    strip.className = "photo-strip";
+    for (const photo of entity.photos.slice(0, 3)) {
+      const img = document.createElement("img");
+      img.className = "photo-thumb";
+      img.src = photo.thumb || "";
+      img.alt = photo.name || "photo";
+      img.onclick = (e) => { e.stopPropagation(); openPhotoViewer(photo); };
+      strip.appendChild(img);
+    }
+    if (entity.photos.length > 3) {
+      const more = document.createElement("span");
+      more.className = "photo-more";
+      more.textContent = "+" + (entity.photos.length - 3);
+      strip.appendChild(more);
+    }
+    row.appendChild(strip);
+  }
+
   const children = entity.children || [];
   // An urgent sub-item reddens its parent too, the same way a child's
   // deadline surfaces on the parent below — a collapsed row shouldn't hide
@@ -1064,7 +1087,9 @@ function editToggle(label, id, checked) {
   return { row, input };
 }
 
-function openEditPage(ref) {
+// `fresh`: the item was made by the add bar's ✎ a moment ago (task d5e788),
+// so leaving without saving takes it away again.
+function openEditPage(ref, { fresh = false } = {}) {
   const entity = findEntity(ref);
   if (!entity) return;
   const isNote = entity.type === "note";
@@ -1078,7 +1103,7 @@ function openEditPage(ref) {
   const back = pageButton("←", () => history.back(), "edit-back");
   back.title = "Back without saving";
   const heading = document.createElement("h2");
-  heading.textContent = isNote ? "Edit note" : counter ? "Edit counter" : "Edit item";
+  heading.textContent = fresh ? "New item" : isNote ? "Edit note" : counter ? "Edit counter" : "Edit item";
   header.append(back, heading, pageButton("Save", saveAndLeave, "action-btn accent"));
 
   const body = document.createElement("div");
@@ -1142,6 +1167,7 @@ function openEditPage(ref) {
   const counterParts = counter ? counterSections(entity, initial) : null;
   if (counterParts) body.append(...counterParts.sections);
 
+  body.appendChild(photoSection(ref, entity));
   body.appendChild(pageSection(ref, entity));
 
   // Copy and Export look the item up only after the save, so they copy what
@@ -1189,6 +1215,7 @@ function openEditPage(ref) {
 
   editState = {
     ref,
+    fresh,
     initial,
     read: () => ({
       text: textInput.value,
@@ -1272,11 +1299,16 @@ function runEditAction(fn) {
 // by then, so staying on the page means pushing it again.
 function onEditPageBack() {
   if (!editState) return;
-  if (isEditDirty() && !confirm("Discard your changes to this item?")) {
+  const { fresh, ref } = editState;
+  if (isEditDirty() && !confirm(fresh ? "Discard this new item?" : "Discard your changes to this item?")) {
     history.pushState({ editPage: true }, "");
     return;
   }
   closeEditPage();
+  if (fresh) {
+    if (ref.parentId) applyEdit({ type: "deleteSub", parentId: ref.parentId, childId: ref.id, now: new Date().toISOString() });
+    else applyEdit({ type: "delete", id: ref.id });
+  }
 }
 
 function renderTodoItem(todo) {
@@ -1372,25 +1404,13 @@ function renderChildrenSection(todo) {
   const addForm = document.createElement("form");
   addForm.className = "sub-add-row";
 
-  const mode = subAddMode.get(todo.id) || "todo";
+  const mode = "todo";
   const noteModeBtn = document.createElement("button");
   noteModeBtn.type = "button";
   noteModeBtn.className = "note-mode-btn";
-  styleAddModeBtn(noteModeBtn, mode);
-  noteModeBtn.onclick = () => {
-    // render() rebuilds this whole section from scratch, which would
-    // otherwise silently wipe out whatever was already typed — carry it
-    // over to the freshly-built input.
-    const draft = addInput.value;
-    const next = nextAddMode(mode);
-    if (next === "todo") subAddMode.delete(todo.id); else subAddMode.set(todo.id, next);
-    render();
-    const revived = document.getElementById("subAddInput-" + todo.id);
-    if (revived) {
-      revived.value = draft;
-      revived.focus();
-    }
-  };
+  styleAddModeBtn(noteModeBtn);
+  // The full item page for a new sub-item, with what was typed (d5e788).
+  noteModeBtn.onclick = () => openNewItemPage(addInput.value, todo.id);
 
   const addInput = document.createElement("input");
   addInput.type = "text";
@@ -2265,6 +2285,24 @@ function applyOp(list, op) {
       t.updated_at = op.now;
       break;
     }
+    // One photo of an item's list, by its id: added (last) or removed
+    // (`photo: null`), as setPage does for pages (task d5e788).
+    case "setPhoto": {
+      const t = findInList(list, op.id, op.parentId);
+      if (!t) break;
+      if (!t.photos) t.photos = [];
+      const i = t.photos.findIndex((p) => p.id === op.photoId);
+      if (op.photo) {
+        const photo = { ...op.photo, id: op.photoId };
+        if (i > -1) t.photos[i] = photo;
+        else t.photos.splice(Math.min(op.index ?? t.photos.length, t.photos.length), 0, photo);
+      } else if (i > -1) {
+        t.photos.splice(i, 1);
+      }
+      if (t.photos.length === 0) delete t.photos;
+      t.updated_at = op.now;
+      break;
+    }
     case "answer": {
       const t = findInList(list, op.id, op.parentId);
       const th = t && t.threads && t.threads.find((x) => x.id === op.threadId);
@@ -2517,12 +2555,28 @@ function nextAddMode(mode) {
   return mode === "todo" ? "note" : mode === "note" ? "counter" : "todo";
 }
 
-function styleAddModeBtn(btn, mode) {
-  btn.classList.toggle("active", mode !== "todo");
-  btn.textContent = mode === "counter" ? "+" : "N";
-  btn.title = mode === "todo" ? "Adding checklist items — tap for notes"
-    : mode === "note" ? "Adding notes — tap for counters"
-    : "Adding counters — tap for checklist items";
+// The add bar's button opens the full item page for a new item (task
+// d5e788): type, deadline, photos, pages. It cycled todo/note/counter before.
+function styleAddModeBtn(btn) {
+  btn.classList.remove("active");
+  btn.textContent = "\u270E";
+  btn.title = "New item with all its options (type, deadline, photos…)";
+}
+
+// Makes the item at once, with the typed text, and opens its page; leaving
+// the page without saving takes it away again (onEditPageBack).
+function openNewItemPage(typed, parentId) {
+  const { icon, text } = splitLeadingIcon(typed || "");
+  const now = new Date().toISOString();
+  const todo = newEntity("todo", text, now);
+  if (icon) todo.icon = icon;
+  if (parentId) {
+    shownChildrenIds.add(parentId);
+    applyEdit({ type: "addSub", parentId, now, todo });
+  } else {
+    applyEdit({ type: "add", todo });
+  }
+  openEditPage({ id: todo.id, parentId: parentId || null }, { fresh: true });
 }
 
 function addModePlaceholder(mode, isSub) {
@@ -2924,13 +2978,16 @@ function wireEvents() {
   // per-item mode toggle there's no re-render to lose typed text to —
   // cycling just updates a closure-local mode and the button/input in
   // place. Sticky across adds, matching subAddMode's per-parent behavior.
-  let addMode = "todo";
+  // The button left of the field opens the full item page for a new item,
+  // with what was typed so far (task d5e788); the type is chosen there.
+  const addMode = "todo";
   const addNoteModeBtn = el("addNoteModeBtn");
   const addInput = el("addInput");
+  styleAddModeBtn(addNoteModeBtn);
   addNoteModeBtn.onclick = () => {
-    addMode = nextAddMode(addMode);
-    styleAddModeBtn(addNoteModeBtn, addMode);
-    addInput.placeholder = addModePlaceholder(addMode, false);
+    const typed = addInput.value;
+    addInput.value = "";
+    openNewItemPage(typed, null);
   };
 
   // The new item lands right above the add row, which keeps focus for the
@@ -3009,11 +3066,12 @@ function wireEvents() {
   // pushed, and Escape is the same back press on desktop.
   // The page viewer is a history entry the same way.
   window.addEventListener("popstate", () => {
-    if (el("pageViewer").classList.contains("open")) closePageViewer();
+    if (el("photoViewer").classList.contains("open")) closePhotoViewer();
+    else if (el("pageViewer").classList.contains("open")) closePageViewer();
     else onEditPageBack();
   });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && (editState || el("pageViewer").classList.contains("open"))) history.back();
+    if (e.key === "Escape" && (editState || el("pageViewer").classList.contains("open") || el("photoViewer").classList.contains("open"))) history.back();
   });
 
   el("boardPageBackBtn").onclick = () => closeBoardPage();
@@ -3537,6 +3595,140 @@ function pageEntries(ref, entity) {
     ul.appendChild(li);
   }
   return ul;
+}
+
+// --- Photos on an item (task d5e788) -----------------------------------
+//
+// `photos: [{ id, file, name, size, type, thumb }]`: the photo itself is
+// stored encrypted like a page, at /pages/<uuid>.bin; `thumb` is a small
+// JPEG data URL (about 160 px) kept in the list, so the row shows it with
+// no download. One "setPhoto" op per photo, so two people adding at once
+// both land; a removed photo's file stays in Dropbox, which is what lets
+// Undo bring it back.
+const PHOTO_MAX_BYTES = 25 * 1024 * 1024;
+const PHOTO_THUMB_PX = 160;
+const photoCache = new Map(); // file path -> object URL, for this session
+
+function photoSection(ref, entity) {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = "image/*";
+  input.multiple = true;
+  input.hidden = true;
+  input.onchange = () => {
+    const files = Array.from(input.files);
+    if (files.length === 0 || !saveDraft()) return;
+    leaveEditPage();
+    attachPhotos(ref, files);
+  };
+  const parts = [fieldLabel("Photos")];
+  const photos = entity.photos || [];
+  if (photos.length) {
+    const grid = document.createElement("div");
+    grid.className = "photo-grid";
+    for (const photo of photos) {
+      const cell = document.createElement("div");
+      cell.className = "photo-cell";
+      const img = document.createElement("img");
+      img.src = photo.thumb || "";
+      img.alt = photo.name || "photo";
+      img.onclick = () => openPhotoViewer(photo);
+      cell.append(img, pageButton("Remove", () => runEditAction(() => removePhotoWithUndo(ref, photo.id)), "action-btn"));
+      grid.appendChild(cell);
+    }
+    parts.push(grid);
+  }
+  const add = document.createElement("div");
+  add.className = "action-btn-row";
+  add.appendChild(pageButton("Attach photos…", () => { input.value = ""; input.click(); }, "action-btn"));
+  parts.push(add, input);
+  return editSection(...parts);
+}
+
+function removePhotoWithUndo(ref, photoId) {
+  const entity = findEntity(ref);
+  const photos = (entity && entity.photos) || [];
+  const index = photos.findIndex((p) => p.id === photoId);
+  if (index === -1) return;
+  const old = photos[index];
+  applyEdit({ type: "setPhoto", id: ref.id, parentId: ref.parentId, photoId, photo: null, now: new Date().toISOString() });
+  toast("Photo removed", {
+    label: "Undo",
+    onClick: () => applyEdit({ type: "setPhoto", id: ref.id, parentId: ref.parentId, photoId, photo: old, index, now: new Date().toISOString() }),
+  });
+}
+
+// A small JPEG of the picked image, as a data URL, or "" if the browser
+// cannot decode it (it is still attached, just without a thumbnail).
+async function photoThumb(file) {
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, PHOTO_THUMB_PX / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    return canvas.toDataURL("image/jpeg", 0.7);
+  } catch (err) {
+    console.error(err);
+    return "";
+  }
+}
+
+async function attachPhotos(ref, files) {
+  const big = files.filter((f) => f.size > PHOTO_MAX_BYTES);
+  if (big.length) toast(big.length + " photo(s) over 25 MB left out.");
+  const ok = files.filter((f) => f.size <= PHOTO_MAX_BYTES);
+  let added = 0;
+  for (const [i, file] of ok.entries()) {
+    toast("Uploading photo " + (i + 1) + " of " + ok.length + "...");
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const path = "/pages/" + crypto.randomUUID() + ".bin";
+    try {
+      await DropboxFile.upload(path, await encryptBytes(cryptoKey, bytes));
+    } catch (err) {
+      console.error(err);
+      toast("Couldn't upload " + file.name + " — check your connection and try again.");
+      continue;
+    }
+    photoCache.set(path, URL.createObjectURL(new Blob([bytes], { type: file.type || "image/jpeg" })));
+    if (!findEntity(ref)) return;
+    const photo = { file: path, name: file.name, size: file.size, type: file.type || "image/jpeg", thumb: await photoThumb(file) };
+    applyEdit({ type: "setPhoto", id: ref.id, parentId: ref.parentId, photoId: crypto.randomUUID().slice(0, 8), photo, now: new Date().toISOString() });
+    added++;
+  }
+  if (added) toast(added === 1 ? "Photo attached" : added + " photos attached");
+}
+
+// Full screen; a tap, the back button or Escape closes it.
+async function openPhotoViewer(photo) {
+  const viewer = el("photoViewer");
+  viewer.innerHTML = "";
+  const img = document.createElement("img");
+  img.alt = photo.name || "photo";
+  img.src = photo.thumb || "";
+  viewer.appendChild(img);
+  viewer.onclick = () => history.back();
+  history.pushState({ photoViewer: true }, "");
+  viewer.classList.add("open");
+  try {
+    if (!photoCache.has(photo.file)) {
+      const buffer = await DropboxFile.downloadBytes(photo.file);
+      if (buffer === null) throw new Error("not found");
+      const bytes = await decryptBytes(cryptoKey, buffer);
+      photoCache.set(photo.file, URL.createObjectURL(new Blob([bytes], { type: photo.type || "image/jpeg" })));
+    }
+    if (viewer.classList.contains("open")) img.src = photoCache.get(photo.file);
+  } catch (err) {
+    console.error(err);
+    toast("Couldn't load the photo.");
+  }
+}
+
+function closePhotoViewer() {
+  el("photoViewer").classList.remove("open");
+  el("photoViewer").innerHTML = "";
 }
 
 // The edit page's Pages card: each page with Replace and Remove, and
