@@ -344,6 +344,7 @@ function render() {
   const shown = displayedTodos();
   for (const todo of shown) list.appendChild(renderTodoItem(todo));
   el("todoList").hidden = false;
+  refreshEditAttachments();
   const searching = searchTerms().length > 0;
   el("addForm").hidden = searching;
   el("emptyState").textContent = todos.length === 0
@@ -701,15 +702,17 @@ function renderRow(entity, { ref, isSub, onToggle, onPress, onMenu, onRowClick, 
   row.appendChild(text);
 
   const pages = pagesOf(entity);
-  if (pages.length) {
-    // The attachment mark: a tap shows the pages as entries under the item
+  const attached = pages.length + (entity.photos || []).length;
+  if (attached) {
+    // The attachment mark, for pages and photos alike (task d5e788: the row
+    // shows only the clip): a tap shows them as entries under the item
     // (with its sub-items, for a top-level one), each opening on its own.
     const pageBtn = document.createElement("button");
     pageBtn.type = "button";
     pageBtn.className = "page-btn";
     const waiting = openThreads(entity).length;
-    pageBtn.textContent = "\u{1F4CE}" + (pages.length > 1 ? pages.length : "") + (waiting ? " \u{1F4AC}" + waiting : "");
-    pageBtn.title = pages.length + " page" + (pages.length > 1 ? "s" : "") +
+    pageBtn.textContent = "\u{1F4CE}" + (attached > 1 ? attached : "") + (waiting ? " \u{1F4AC}" + waiting : "");
+    pageBtn.title = attached + " attachment" + (attached > 1 ? "s" : "") +
       (waiting ? ", " + waiting + " open question" + (waiting > 1 ? "s" : "") : "");
     pageBtn.onclick = (e) => {
       e.stopPropagation();
@@ -718,29 +721,6 @@ function renderRow(entity, { ref, isSub, onToggle, onPress, onMenu, onRowClick, 
       render();
     };
     row.appendChild(pageBtn);
-  }
-
-  // Photos (task d5e788): small thumbnails on the row, from the thumbnail
-  // kept in the list itself, so they show with no download; a tap opens
-  // the photo.
-  if (entity.photos && entity.photos.length) {
-    const strip = document.createElement("span");
-    strip.className = "photo-strip";
-    for (const photo of entity.photos.slice(0, 3)) {
-      const img = document.createElement("img");
-      img.className = "photo-thumb";
-      img.src = photo.thumb || "";
-      img.alt = photo.name || "photo";
-      img.onclick = (e) => { e.stopPropagation(); openPhotoViewer(photo); };
-      strip.appendChild(img);
-    }
-    if (entity.photos.length > 3) {
-      const more = document.createElement("span");
-      more.className = "photo-more";
-      more.textContent = "+" + (entity.photos.length - 3);
-      strip.appendChild(more);
-    }
-    row.appendChild(strip);
   }
 
   const children = entity.children || [];
@@ -1167,8 +1147,11 @@ function openEditPage(ref, { fresh = false } = {}) {
   const counterParts = counter ? counterSections(entity, initial) : null;
   if (counterParts) body.append(...counterParts.sections);
 
-  body.appendChild(photoSection(ref, entity));
-  body.appendChild(pageSection(ref, entity));
+  const photoBox = document.createElement("div");
+  const pageBox = document.createElement("div");
+  photoBox.appendChild(photoSection(ref, entity));
+  pageBox.appendChild(pageSection(ref, entity));
+  body.append(photoBox, pageBox);
 
   // Copy and Export look the item up only after the save, so they copy what
   // was just saved rather than what the page opened on.
@@ -1217,6 +1200,8 @@ function openEditPage(ref, { fresh = false } = {}) {
     ref,
     fresh,
     initial,
+    photoBox,
+    pageBox,
     read: () => ({
       text: textInput.value,
       due_date: dateInput ? dateInput.value : initial.due_date,
@@ -1282,6 +1267,22 @@ function closeEditPage() {
 function leaveEditPage() {
   closeEditPage();
   history.back();
+}
+
+// Attaching stays on the edit page (task d5e788). Something attached keeps
+// a new item: Back no longer takes it away.
+function keepItem() {
+  if (editState) editState.fresh = false;
+}
+
+// Redraws the Photos and Pages cards of the open edit page, if it is this
+// item's, leaving the fields as typed. Called after every apply.
+function refreshEditAttachments() {
+  if (!editState) return;
+  const entity = findEntity(editState.ref);
+  if (!entity) return;
+  editState.photoBox.replaceChildren(photoSection(editState.ref, entity));
+  editState.pageBox.replaceChildren(pageSection(editState.ref, entity));
 }
 
 function saveAndLeave() {
@@ -3572,9 +3573,23 @@ function titleOfHtml(text) {
 // questions, a tap opens it.
 function pageEntries(ref, entity) {
   const pages = pagesOf(entity);
-  if (pages.length === 0) return null;
+  const photos = entity.photos || [];
+  if (pages.length === 0 && photos.length === 0) return null;
   const ul = document.createElement("ul");
   ul.className = "page-entries";
+  if (photos.length) {
+    const li = document.createElement("li");
+    li.className = "photo-strip";
+    for (const photo of photos) {
+      const img = document.createElement("img");
+      img.className = "photo-thumb";
+      img.src = photo.thumb || "";
+      img.alt = photo.name || "photo";
+      img.onclick = (e) => { e.stopPropagation(); openPhotoViewer(photo); };
+      li.appendChild(img);
+    }
+    ul.appendChild(li);
+  }
   for (const page of pages) {
     const li = document.createElement("li");
     const btn = document.createElement("button");
@@ -3617,8 +3632,8 @@ function photoSection(ref, entity) {
   input.hidden = true;
   input.onchange = () => {
     const files = Array.from(input.files);
-    if (files.length === 0 || !saveDraft()) return;
-    leaveEditPage();
+    if (files.length === 0) return;
+    keepItem();
     attachPhotos(ref, files);
   };
   const parts = [fieldLabel("Photos")];
@@ -3633,7 +3648,7 @@ function photoSection(ref, entity) {
       img.src = photo.thumb || "";
       img.alt = photo.name || "photo";
       img.onclick = () => openPhotoViewer(photo);
-      cell.append(img, pageButton("Remove", () => runEditAction(() => removePhotoWithUndo(ref, photo.id)), "action-btn"));
+      cell.append(img, pageButton("Remove", () => removePhotoWithUndo(ref, photo.id), "action-btn"));
       grid.appendChild(cell);
     }
     parts.push(grid);
@@ -3741,8 +3756,8 @@ function pageSection(ref, entity) {
   let replacing = null; // the page id a pick replaces, or null to add one
   input.onchange = () => {
     const file = input.files[0];
-    if (!file || !saveDraft()) return;
-    leaveEditPage();
+    if (!file) return;
+    keepItem();
     attachPage(ref, file, replacing);
   };
   const pick = (pageId) => { replacing = pageId; input.value = ""; input.click(); };
@@ -3755,7 +3770,7 @@ function pageSection(ref, entity) {
     row.className = "action-btn-row";
     row.append(
       pageButton("Replace…", () => pick(page.id), "action-btn"),
-      pageButton("Remove", () => runEditAction(() => removePageWithUndo(ref, page.id)), "action-btn"),
+      pageButton("Remove", () => removePageWithUndo(ref, page.id), "action-btn"),
     );
     parts.push(name, row);
   }

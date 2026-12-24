@@ -418,8 +418,8 @@
   .page-viewer.open { display: flex; }
   /* Photos on an item: thumbnails on the row and on the edit page, and the
      full-screen view a tap opens. */
-  .photo-strip { display: inline-flex; gap: 4px; align-items: center; flex-shrink: 0; }
-  .photo-thumb { width: 32px; height: 32px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); cursor: pointer; }
+  .photo-strip { display: flex; flex-wrap: wrap; padding: 4px 0; gap: 4px; align-items: center; flex-shrink: 0; }
+  .photo-thumb { width: 56px; height: 56px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); cursor: pointer; }
   .photo-more { font-size: 0.8rem; color: var(--muted); }
   .photo-grid { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
   .photo-cell { display: flex; flex-direction: column; gap: 4px; align-items: stretch; width: 96px; }
