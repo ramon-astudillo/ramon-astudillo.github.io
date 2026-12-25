@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "164";
+const APP_JS_VERSION = "165";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -2404,7 +2404,7 @@ const Stats = {
     const seen = new Set();
     for (const f of fs) if (!seen.has(f[0])) { seen.add(f[0]); rows.push(Index.byHash.get(f[0])); }
     box.innerHTML = '<button class="rv-back" id="st-back">‹ People</button>' +
-      '<div class="row" style="align-items:center"><h2 style="margin:4px 0;flex:1">' + esc(this.person) + '</h2><button id="st-order">⇅ Order</button><button id="st-rename">✎ Rename</button></div>' +
+      '<div class="row" style="align-items:center"><h2 style="margin:4px 0;flex:1">' + esc(this.person) + '</h2><button id="st-all">🔍 All photos</button><button id="st-order">⇅ Order</button><button id="st-rename">✎ Rename</button></div>' +
       '<div class="pt-row">' + Array.from(Labels.personTags(this.person)).sort().map((t) => '<span class="chip">' + esc(t) +
         ' <button data-untag="' + esc(t) + '" aria-label="Remove tag ' + esc(t) + '">✕</button></span>').join("") +
         '<form id="pt-form" class="pt-add"><input name="t" list="dl-tags" placeholder="Add a tag, e.g. family" autocomplete="off"><button>＋ Tag</button></form></div>' +
@@ -2420,6 +2420,8 @@ const Stats = {
       b.onclick = () => UI.open(rows.findIndex((r) => r.h === f[0]), rows);
     });
     $("#st-back").onclick = () => history.back();
+
+    $("#st-all").onclick = () => this.search("", [{ key: "people", value: this.person }]);
     $("#st-order").onclick = () => { Order.person = People.canon(this.person); Order.undo = null; Order.shown = 120; UI.show("order"); };
 
     $("#st-rename").onclick = () => People.namesSheet(this.person, (to) => {
