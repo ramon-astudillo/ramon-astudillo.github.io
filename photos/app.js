@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "166";
+const APP_JS_VERSION = "167";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -1020,6 +1020,8 @@ const FIELDS = [
   { key: "tags", name: "Tag", neg: true, multi: true },
 
   { key: "people", name: "Person", neg: true, multi: true },
+
+  { key: "place", name: "Place", neg: true, text: "Place contains, e.g. Lisbon" },
   { key: "label", name: "Label", neg: true },
   { key: "album", name: "Folder", neg: true },
   { key: "kind", name: "Type" },
@@ -1166,7 +1168,7 @@ const Search = {
     form.to.classList.toggle("bad", to === null);
     if (from) form.from.value = from;
     if (to) form.to.value = to;
-    const f = { from: from || "", to: to || "", place: form.place.value.trim(),
+    const f = { from: from || "", to: to || "", place: "",
       sort: $("#sort").value, random: $("#random").checked, variety: $("#variety").value, close: $("#closeness").value || "1" };
     this.extra.forEach((x, i) => {
       if (i === skip) return;
@@ -1294,7 +1296,7 @@ const Search = {
     const form = $("#filters");
     const dated = !!(form.from.value || form.to.value);
     $("#clear-dates").hidden = !dated;
-    $("#clear-all").hidden = !(dated || form.place.value.trim() || this.extra.length);
+    $("#clear-all").hidden = !(dated || this.extra.length);
   },
 
   addField(key) {
@@ -1314,7 +1316,7 @@ const Search = {
 
   restore(f) {
     const form = $("#filters");
-    ["from", "to", "place"].forEach((n) => (form[n].value = f[n] || ""));
+    ["from", "to"].forEach((n) => (form[n].value = f[n] || ""));
     if (f.sort === "random") {
       f.sort = "old";
       f.random = true;
@@ -2104,8 +2106,7 @@ const Stats = {
     const form = $("#filters");
     form.from.value = day;
     form.to.value = to || day;
-    form.place.value = place || "";
-    Search.extra = extra;
+    Search.extra = place ? extra.concat([{ key: "place", value: place }]) : extra;
     $("#random").checked = false;
     Search.drawChips();
     UI.show("search");
@@ -3613,8 +3614,8 @@ const UI = {
       form.from.value = day ? from : "";
       form.to.value = day ? to : "";
       if (sim === "subject") $("#closeness").value = $("#closeness").value || "1";
-      form.place.value = atPlace ? lab.place.place : "";
       Search.extra = who.map((n) => ({ key: "people", value: n }));
+      if (atPlace) Search.extra.push({ key: "place", value: lab.place.place });
       tg.forEach((t) => Search.extra.push({ key: "tags", value: t }));
 
       if (every) Search.extra.unshift({ key: "md", value: d.slice(5) });
@@ -6280,7 +6281,7 @@ function wire() {
     Search.run();
   }, 0);
 
-  ["from", "to", "place"].forEach((n) => ($("#filters")[n].onchange = () => {
+  ["from", "to"].forEach((n) => ($("#filters")[n].onchange = () => {
     Search.drawChips();
     Search.run();
   }));
