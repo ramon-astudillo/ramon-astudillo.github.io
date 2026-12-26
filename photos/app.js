@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "168";
+const APP_JS_VERSION = "169";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -1169,7 +1169,7 @@ const Search = {
     if (from) form.from.value = from;
     if (to) form.to.value = to;
     const f = { from: from || "", to: to || "", place: "",
-      sort: $("#sort").value, random: $("#random").checked, variety: $("#variety").value, close: $("#closeness").value || "1" };
+      sort: $("#sort").value, random: $("#sort").value === "random", variety: $("#variety").value, close: $("#closeness").value || "1" };
     this.extra.forEach((x, i) => {
       if (i === skip) return;
       const fd = FIELD.get(x.key);
@@ -1248,6 +1248,9 @@ const Search = {
 
   drawChips() {
     const box = $("#chips");
+
+    $("#close-home").appendChild($("#closeness"));
+    let closeAt = false;
     box.innerHTML = "";
     this.extra.forEach((x, i) => {
       const fd = FIELD.get(x.key);
@@ -1256,6 +1259,7 @@ const Search = {
       row.innerHTML = '<span class="fname">' + (x.not ? "not " : "") + esc(fd.name) + "</span>";
       if (fd.flag) row.insertAdjacentHTML("beforeend", '<span style="flex:1">Yes</span>');
       else row.appendChild(this.valueControl(fd, x.value, (v) => { x.value = v; this.drawChips(); this.run(); }, this.base(i)));
+      if (!closeAt && (fd.clip || (x.key === "sim" && String(x.value).endsWith(":subject")))) { row.appendChild($("#closeness")); closeAt = true; }
       if (fd.neg) {
         const neg = document.createElement("button");
         neg.type = "button";
@@ -1275,13 +1279,32 @@ const Search = {
       row.appendChild(del);
       box.appendChild(row);
     });
-    const used = new Set(this.extra.map((x) => x.key));
-    const sel = $("#addf-field");
-    sel.innerHTML = '<option value="">+ Add filter…</option>' +
-      FIELDS.filter((fd) => !fd.photo && (!fd.clip || Clip.ready) && (fd.multi || !used.has(fd.key))).map((fd) => '<option value="' + fd.key + '">' + esc(fd.name) + "</option>").join("");
-    sel.value = "";
+    this.addOptions(null);
+    $("#addf-field").value = "";
     $("#addf-value").innerHTML = "";
     this.drawClear();
+  },
+
+  addOptions(rows) {
+    const used = new Set(this.extra.map((x) => x.key));
+    const sel = $("#addf-field");
+    const n = (fd) => {
+      if (!rows || fd.text || fd.flag) return -1;
+      if (fd.key === "people") {
+        const here = new Set(rows.map((r) => r.h));
+        let c = 0;
+        for (const p of People.everyone().values()) for (const h of p.photos) if (here.has(h)) { c++; break; }
+        return c;
+      }
+      return this.choices(fd.key, rows).filter(([v]) => v !== NO_TAG && v !== NO_PERSON).length;
+    };
+    sel.innerHTML = '<option value="">＋ Add photo filter</option>' +
+      FIELDS.filter((fd) => !fd.photo && (!fd.clip || Clip.ready) && (fd.multi || !used.has(fd.key))).map((fd) => {
+        const c = n(fd);
+        return '<option value="' + fd.key + '"' + (c === 0 ? " disabled" : "") + ">" + esc(fd.name) + (c >= 0 ? " (" + c.toLocaleString() + ")" : "") + "</option>";
+      }).join("");
+    sel.value = "";
+    this.addCounted = rows;
   },
 
   setAround(day, days) {
@@ -1321,9 +1344,8 @@ const Search = {
       f.sort = "old";
       f.random = true;
     }
-    $("#sort").value = f.sort === "new" ? "new" : "old";
+    $("#sort").value = f.random ? "random" : f.sort === "new" ? "new" : "old";
     $("#closeness").value = CLOSENESS.some(([v]) => v === f.close) ? f.close : "1";
-    $("#random").checked = !!f.random;
     if (f.tag && !f.tags) f.tags = [f.tag];
     this.extra = [];
     FIELDS.forEach((fd) => {
@@ -1398,21 +1420,22 @@ const Search = {
     });
   },
 
-  seen: { key: "", hashes: new Set() },
-
   likeSeen: new Set(),
   likeShown: new Set(),
   likeActive: false,
 
   size() {
-    const n = parseInt(lsGet("photos_pagesize") || "120", 10);
-    return [1, 2, 3, 6, 10, 12, 20, 30, 60, 120, 240, 480].includes(n) ? n : 120;
+    const n = parseInt(lsGet("photos_pagesize") || "450", 10);
+    return [1, 2, 3, 6, 10, 12, 20, 30, 60, 120, 240, 450, 480].includes(n) ? n : 450;
   },
 
-  run(resample) {
+  run() {
     const f = this.filters();
 
     const sem = (f.con || f.q || f.like || [].concat(f.sim || []).some((v) => v.endsWith(":subject")));
+    this.bestMatch(!!sem);
+    f.sort = $("#sort").value;
+    f.random = f.sort === "random";
     let qv = null;
     if (sem) {
       if (!Clip.ready) {
@@ -1424,7 +1447,7 @@ const Search = {
       qv = Clip.query(f, note);
       if (qv && qv.wait) {
         const key = JSON.stringify(f);
-        qv.wait.then(() => { if (JSON.stringify(this.filters()) === key) this.run(resample); },
+        qv.wait.then(() => { if (JSON.stringify(this.filters()) === key) this.run(); },
           (e) => note("Search by meaning failed: " + e.message));
         $(".batchnav").hidden = true;
         return UI.grid([]);
@@ -1439,7 +1462,6 @@ const Search = {
       return;
     }
 
-    $("#closeness").hidden = !qv;
     if (qv) {
       const sc = Clip.scores(qv);
       const pct = parseFloat(f.close || "1");
@@ -1447,8 +1469,8 @@ const Search = {
       const cutAt = sorted[Math.max(0, Math.min(sorted.length - 1, Math.floor(sorted.length * (1 - pct / 100))))];
       found = found.filter((r) => Clip.rows.has(r.h) && !(f.like && (Bag.has(r.h) || this.likeSeen.has(r.h)))).map((r) => [r, sc[Clip.rows.get(r.h)]])
         .filter(([, v]) => v >= cutAt).sort((a, b) => b[1] - a[1]).map(([r]) => r);
-      f.sort = "score";
     }
+    this.matched = found;
 
     const all = found.length;
     if (GROUP_NAME[f.variety]) {
@@ -1465,50 +1487,35 @@ const Search = {
     if (!f.like) { this.likeSeen = new Set(); this.likeShown = new Set(); }
     this.emptyNote = !(f.like && !found.length) ? "" : "Nothing: " + Bag.count() + " in the bag, the closest " + (f.close || "1") + "% of the library, other filters kept: " +
       (Search.extra.filter((x) => x.key !== "like").map((x) => x.key + (x.value ? "=" + x.value : "")).join(", ") || "none");
-    $("#bag-all").textContent = "👜 Bag all " + found.length.toLocaleString();
-    let shown = found;
-    let note;
-    $(".batchnav").hidden = true;
-    if (!f.random || qv) {
-
-      lsSet("photos_filters", JSON.stringify(f));
-      $("#resample").hidden = true;
-      return this.batches(found, f.sort);
-    }
-    if (found.length > this.size()) {
-      const key = JSON.stringify(f);
-      if (!resample || this.seen.key !== key) this.seen = { key, hashes: new Set() };
-      let left = found.filter((r) => !this.seen.hashes.has(r.h));
-      if (!left.length) {
-        this.seen.hashes.clear();
-        left = found;
-      }
-      shown = sample(left, this.size());
-      shown.forEach((r) => this.seen.hashes.add(r.h));
-      note = found.length.toLocaleString() + " photos: showing a random " + shown.length +
-        " (" + this.seen.hashes.size.toLocaleString() + " seen)";
-      $("#resample").hidden = false;
-      $("#resample").textContent = "New sample";
-    } else {
-      note = found.length + (found.length === 1 ? " photo" : " photos");
-      $("#resample").hidden = true;
-    }
-
-    if (shown !== found) sortRows(shown, f.sort);
-    else shown = sample(found, found.length);
-    $("#result-count").textContent = note + this.groupNote;
-    UI.grid(shown);
+    $("#bag-all").title = "Put all " + found.length.toLocaleString() + " in the bag (not only those shown)";
     lsSet("photos_filters", JSON.stringify(f));
-  },
 
-  batches(found, how) {
-
+    const key = JSON.stringify(f);
     let rows = found.slice();
-    if (how !== "score") {
+    if (f.sort === "random") {
+      if (!this.shuf || this.shuf.key !== key) this.shuf = { key, rank: new Map() };
+      const rk = this.shuf.rank, r0 = (h) => { if (!rk.has(h)) rk.set(h, Math.random()); return rk.get(h); };
+      rows.sort((a, b) => r0(a.h) - r0(b.h));
+    } else if (f.sort !== "score") {
       rows = found.filter((r) => dateOf(r));
-      sortRows(rows, how);
+      sortRows(rows, f.sort);
       found.forEach((r) => dateOf(r) || rows.push(r));
     }
+    this.rank = qv ? new Map(found.map((r, i) => [r.h, i])) : null;
+    const same = this.lastKey === key;
+    this.lastKey = key;
+    this.batches(rows, f.sort, same ? this.page : 0);
+  },
+
+  bestMatch(on) {
+    for (const [id, text] of [["#sort", "best match"], ["#show", "best match first"]]) {
+      const sel = $(id), opt = sel.querySelector('option[value="score"]');
+      if (on && !opt) { sel.insertAdjacentHTML("beforeend", '<option value="score">' + text + "</option>"); sel.value = "score"; }
+      if (!on && opt) { const was = sel.value === "score"; opt.remove(); if (was) sel.value = "random"; }
+    }
+  },
+
+  batches(rows, how, at) {
     const n = this.size();
     this.pages = [];
     for (let i = 0; i < rows.length; i += n) this.pages.push(rows.slice(i, i + n));
@@ -1516,13 +1523,13 @@ const Search = {
 
     const span = (a, b) => (a === b ? a : a + "–" + b);
     $("#batch").innerHTML = this.pages.map((pg, i) => {
-      if (how === "score") return '<option value="' + i + '">Best ' + (i * n + 1) + "–" + (i * n + pg.length) + "</option>";
-      const a = day(pg[0]), b = day(pg[pg.length - 1]);
-      return '<option value="' + i + '">' + esc(span(a, b)) + "</option>";
+      const nums = (i * n + 1) + "–" + (i * n + pg.length);
+      if (how === "score") return '<option value="' + i + '">Best ' + nums + "</option>";
+      if (how === "random") return '<option value="' + i + '">Random ' + nums + "</option>";
+      return '<option value="' + i + '">' + esc(span(day(pg[0]), day(pg[pg.length - 1]))) + "</option>";
     }).join("");
-    this.ranked = how === "score";
     $(".batchnav").hidden = this.pages.length < 2;
-    this.showBatch(0);
+    this.showBatch(at || 0);
   },
 
   showBatch(i, scroll) {
@@ -1539,19 +1546,22 @@ const Search = {
     const left = pages.length - 1 - i;
     $("#batch-left").textContent = (i + 1) + " of " + pages.length + " · " + (left ? left + " left" : "last");
     const total = pages.reduce((s, pg) => s + pg.length, 0);
-    const first = i * this.size() + 1;
-
-    $("#resample").hidden = left === 0;
-    $("#resample").textContent = "Next";
-    $("#result-count").textContent = (this.ranked ? "Best matches first: " : "") + total.toLocaleString() + (total === 1 ? " photo" : " photos") +
-      (pages.length > 1 ? ": " + first.toLocaleString() + "–" + (first + pages[i].length - 1).toLocaleString() +
-        " (batch " + (i + 1) + " of " + pages.length + ")" : "") + (this.groupNote || "");
+    $("#result-count").textContent = total.toLocaleString() + (total === 1 ? " photo" : " photos") +
+      (pages.length > 1 ? " · " + pages.length + " batches of " + this.size() : "") + (this.groupNote || "");
+    $("#show-k").textContent = pages[i].length.toLocaleString();
     if (this.likeActive) pages[i].forEach((r) => this.likeShown.add(r.h));
     if (this.likeActive) {
       const n = new Set(Array.from(this.likeSeen).concat(Array.from(this.likeShown)).filter((h) => !Bag.set.has(h))).size;
       if (n) $("#result-count").textContent += " · the next round leaves out these " + n.toLocaleString() + " shown, not bagged";
     }
-    UI.grid(pages[i]);
+
+    const how = $("#show").value;
+    let shown = pages[i].slice();
+
+    if (how === "random") { const rk = this.showRank || (this.showRank = new Map()), r0 = (h) => (rk.has(h) ? rk.get(h) : rk.set(h, Math.random()).get(h)); shown.sort((a, b) => r0(a.h) - r0(b.h)); }
+    else if (how === "score" && this.rank) shown.sort((a, b) => this.rank.get(a.h) - this.rank.get(b.h));
+    else sortRows(shown, how === "new" ? "new" : "old");
+    UI.grid(shown);
     if (scroll) {
       const m = $("main");
       m.scrollTop += $("#view-search .resultbar").getBoundingClientRect().top - m.getBoundingClientRect().top - 8;
@@ -2107,7 +2117,8 @@ const Stats = {
     form.from.value = day;
     form.to.value = to || day;
     Search.extra = place ? extra.concat([{ key: "place", value: place }]) : extra;
-    $("#random").checked = false;
+    $("#sort").value = "old";
+    $("#show").value = "old";
     Search.drawChips();
     UI.show("search");
     Search.run();
@@ -3828,7 +3839,7 @@ const UI = {
     try { f = JSON.parse(lsGet("photos_filters") || "null"); } catch (e) { f = null; }
     if (f) Search.restore(f);
 
-    $("#random").checked = true;
+    $("#sort").value = "random";
     $("#variety").hidden = false;
   },
 
@@ -6296,12 +6307,16 @@ function wire() {
   $("#closeness").innerHTML = CLOSENESS.map(([v, tx]) => '<option value="' + v + '">' + tx + "</option>").join("");
   $("#closeness").value = "1";
   $("#closeness").onchange = () => Search.run();
-  $("#random").onchange = () => Search.run();
+  $("#show").onchange = () => Search.showBatch(Search.page || 0);
 
   $("#variety").onchange = () => Search.run();
   $("#variety").value = "";
   $("#addf-field").onchange = (ev) => Search.addField(ev.target.value);
-  $("#resample").onclick = () => ($("#random").checked ? Search.run(true) : Search.showBatch(Search.page + 1, true));
+
+  const countAdd = () => { if (Search.matched && Search.addCounted !== Search.matched) Search.addOptions(Search.matched); };
+  $("#addf-field").addEventListener("pointerdown", countAdd);
+  $("#addf-field").addEventListener("focus", countAdd);
+  $("#addf-field").addEventListener("keydown", countAdd);
   $("#pagesize").value = String(Search.size());
   $("#pagesize").onchange = (ev) => {
     lsSet("photos_pagesize", ev.target.value);

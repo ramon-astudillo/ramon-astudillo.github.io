@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-v="168">
+<html lang="en" data-v="169">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dropboxusercontent.com; media-src https://*.dropboxusercontent.com; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
@@ -280,9 +280,13 @@
     background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 4px 16px rgba(0,0,0,.25); padding: 4px; }
   .find-list button { display: block; width: 100%; text-align: left; border: 0; border-radius: 6px; padding: 9px 10px; }
   .find-list .muted { display: block; padding: 9px 10px; }
-  .resultbar label.check { display: flex; align-items: center; gap: 4px; }
-  .resultbar label.check input { width: auto; }
-  .resultbar #sort, .resultbar #pagesize { width: auto; padding-left: 8px; padding-right: 4px; }
+  .ctlrow { display: flex; gap: 6px; margin-top: 8px; }
+  .ctlrow .stk { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .ctlrow .stk > span, .showrow > span { font-size: 13px; color: var(--muted); padding-left: 4px; }
+  .showrow { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; }
+  .showrow select { width: auto; }
+  .resultbar .mini { padding: 2px 8px; font-size: 14px; }
+  .frow #closeness { flex: none; width: auto; }
   #view-search .resultbar { gap: 6px; }
   @media (min-width: 700px) { #filters { grid-template-columns: repeat(4, 1fr); } }
   .resultbar { display: flex; align-items: center; gap: 10px; margin: 6px 0 10px; }
@@ -554,16 +558,20 @@
         <div id="addf" class="wide frow"><select id="addf-field" aria-label="Add a filter"></select><span id="addf-value"></span>
           <button type="reset" id="clear-all" hidden>Clear search</button></div>
       </form>
-      <div class="resultbar"><span id="result-count" class="muted" style="flex-basis:100%"></span>
-        <select id="sort" aria-label="Order"><option value="old">Oldest</option><option value="new">Newest</option></select>
-        <label class="check"><input type="checkbox" id="random" checked> Random</label>
-        <select id="variety" aria-label="Grouping" title="Keep only one photo of each group">
-          <option value="">No grouping</option><option value="copy">No copies</option><option value="moment">One per moment</option><option value="event">One per event</option></select>
-        <select id="closeness" aria-label="How close by meaning" title="Search by meaning: how close to the query, as a share of all photos" hidden></select>
-        <select id="pagesize" aria-label="Photos at a time"><option>1</option><option>2</option><option>3</option><option>6</option><option>10</option><option>12</option><option>20</option><option>30</option><option>60</option><option>120</option><option>240</option><option>480</option></select>
-        <button id="bag-all" type="button" title="Put every result in the bag (not only those shown)" hidden>👜 Bag all</button>
-        <button id="like-again" type="button" title="Search again for photos like the bag (now with what you added)" hidden>🔎 Like the bag again</button>
-        <span class="spacer"></span><button id="resample" hidden>New sample</button></div>
+      <!-- After the filters (fafea3): group, which K are taken, then their order on screen. -->
+      <div class="ctlrow">
+        <label class="stk"><span>group by</span><select id="variety" aria-label="Group by" title="Keep only one photo of each group">
+          <option value="">nothing</option><option value="copy">copies</option><option value="moment">moment</option><option value="event">event</option></select></label>
+        <label class="stk"><span>sort</span><select id="sort" aria-label="Which photos are taken">
+          <option value="random">random</option><option value="new">newest</option><option value="old">oldest</option></select></label>
+        <label class="stk"><span>top k</span><select id="pagesize" aria-label="Photos at a time"><option>1</option><option>2</option><option>3</option><option>6</option><option>10</option><option>12</option><option>20</option><option>30</option><option>60</option><option>120</option><option>240</option><option>450</option><option>480</option></select></label>
+      </div>
+      <div class="resultbar"><span id="result-count" class="muted"></span>
+        <button id="bag-all" class="mini" type="button" title="Put every result in the bag (not only those shown)" hidden>👜 all</button>
+        <button id="like-again" class="mini" type="button" title="Search again for photos like the bag (now with what you added)" hidden>🔎 Like the bag again</button></div>
+      <div class="showrow"><span class="muted">show the <span id="show-k"></span></span><select id="show" aria-label="Order on screen">
+        <option value="random">random</option><option value="new">newest first</option><option value="old">oldest first</option></select></div>
+      <span id="close-home" hidden><select id="closeness" aria-label="How close by meaning" title="Search by meaning: how close to the query, as a share of all photos"></select></span>
       <div class="selbar" id="sel-grid" hidden></div>
       <div id="grid" class="grid"></div>
       <div class="bottombar"><span class="batchnav" hidden><span id="batch-left"></span><button type="button" id="batch-prev" aria-label="Earlier batch">‹</button><select id="batch"></select><button type="button" id="batch-next" aria-label="Later batch">›</button></span><span class="colpick"></span></div>
