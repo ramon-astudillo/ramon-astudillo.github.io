@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "167";
+const APP_JS_VERSION = "168";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -1226,14 +1226,14 @@ const Search = {
       box.hidden = false;
     };
 
-    box.onpointerdown = (ev) => {
+    box.onclick = (ev) => {
       const b = ev.target.closest("[data-i]");
-      ev.preventDefault();
-      if (b) { box.hidden = true; onPick(hits[parseInt(b.dataset.i, 10)][0]); }
+      if (b) { clearTimeout(hide); box.hidden = true; onPick(hits[parseInt(b.dataset.i, 10)][0]); }
     };
-    inp.onfocus = () => { inp.select(); fill(); };
+    let hide = 0;
+    inp.onfocus = () => { clearTimeout(hide); inp.select(); fill(); };
     inp.oninput = fill;
-    inp.onblur = () => { box.hidden = true; if (cur) inp.value = bare(cur[1]); };
+    inp.onblur = () => { hide = setTimeout(() => { box.hidden = true; if (cur) inp.value = bare(cur[1]); }, 400); };
     inp.onkeydown = (ev) => {
       if (ev.key !== "Enter") return;
       ev.preventDefault();
@@ -3819,7 +3819,8 @@ const UI = {
   },
 
   tagOptions() {
-    if (!$("#addf-value").childElementCount) Search.drawChips();
+    const a = document.activeElement;
+    if (!$("#addf-value").childElementCount && !(a && $("#chips").contains(a))) Search.drawChips();
   },
 
   restoreFilters() {
