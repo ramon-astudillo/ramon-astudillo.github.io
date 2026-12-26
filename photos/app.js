@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "165";
+const APP_JS_VERSION = "166";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -257,31 +257,9 @@ const Sim = {
     }
     return n;
   },
-
-  varied(rows, n, t) {
-    const out = [];
-    for (const r of sample(rows, rows.length)) {
-      if (out.length >= n) break;
-      if (r.fi < 0 || out.every((o) => this.dist(o, r) > t)) out.push(r);
-    }
-    return out;
-  },
 };
 
-const Events = {
-  varied(rows, n) {
-    const out = [], used = new Set();
-    for (const r of sample(rows, rows.length)) {
-      if (out.length >= n) break;
-      const s = Labels.get(r.h);
-      const id = s && s.event;
-      if (id && used.has(id)) continue;
-      if (id) used.add(id);
-      out.push(r);
-    }
-    return out;
-  },
-};
+const Events = {};
 
 Events.span = function (rows, dOf, keep) {
   let lo = "", hi = "";
@@ -307,9 +285,32 @@ Events.members = function () {
   return m;
 };
 
-function varied(rows, n, variety) {
-  if (variety === "event") return Events.varied(rows, n);
-  return VARIETY[variety] ? Sim.varied(rows, n, VARIETY[variety]) : sample(rows, n);
+const GROUP_WINDOW = 300;
+const GROUP_NAME = { event: "one per event", copy: "no copies", moment: "one per moment" };
+function grouped(rows, variety) {
+  if (variety === "event") {
+    const used = new Set();
+    return rows.filter((r) => {
+      const s = Labels.get(r.h), id = s && s.event;
+      if (!id) return true;
+      if (used.has(id)) return false;
+      used.add(id);
+      return true;
+    });
+  }
+  const t = VARIETY[variety];
+  if (t === undefined) return rows;
+  const out = [];
+  for (const r of rows) {
+    let ok = true;
+    if (r.fi >= 0) for (let i = out.length - 1, j = 0; i >= 0 && j < GROUP_WINDOW; i--) {
+      if (out[i].fi < 0) continue;
+      j++;
+      if (Sim.dist(out[i], r) <= t) { ok = false; break; }
+    }
+    if (ok) out.push(r);
+  }
+  return out;
 }
 
 const CLOSENESS = [["0.05", "Closest 0.05%"], ["0.1", "Closest 0.1%"], ["0.25", "Closest 0.25%"], ["0.5", "Closest 0.5%"],
@@ -485,6 +486,8 @@ const Clip = {
 };
 
 const NO_ALBUM = "(no album)";
+
+const NO_TAG = "(no tag)", NO_PERSON = "(no one)";
 
 const EMPTY_LABELS = Object.freeze({ rot: 0, fav: false, del: false, baddate: false, dateTo: "", approx: false, rel: "", tags: new Set(), albums: new Set(), event: "", people: new Set(), spots: new Map(), faces: new Map(), unknown: new Set(), date: "", place: null, move: "", dup: "", seq: null });
 
@@ -1045,6 +1048,8 @@ const FIELDS = [
 ];
 const FIELD = new Map(FIELDS.map((x) => [x.key, x]));
 
+const FIND_KEYS = new Set(["tags", "people", "event", "album"]);
+
 const LABEL_TEST = {
   fav: (s) => !!(s && s.fav),
   del: (s) => !!(s && s.del),
@@ -1102,13 +1107,18 @@ const Search = {
         for (const h of set) if (all ? Index.byHash.has(h) : here.has(h)) c++;
         if (c) n.set(t, c);
       }
-      return counted(most(n));
+      const anyTag = new Set(); for (const set of tp.values()) for (const h of set) anyTag.add(h);
+      const none = rows.reduce((c, r) => c + (anyTag.has(r.h) ? 0 : 1), 0);
+      return (none ? [[NO_TAG, "No tag (" + none.toLocaleString() + ")"]] : []).concat(counted(most(n)));
     }
 
     if (key === "people") {
       const all = rows === Index.rows, here = all ? null : new Set(rows.map((r) => r.h));
       const inRows = (set) => { if (all) return set.size; let c = 0; for (const h of set) if (here.has(h)) c++; return c; };
-      return counted(most(new Map(People.names().map((n) => [n, inRows(People.photosOf(n))]).filter(([, c]) => c))));
+      const anyone = People.anyonePhotos();
+      const none = rows.reduce((c, r) => c + (anyone.has(r.h) ? 0 : 1), 0);
+      return (none ? [[NO_PERSON, "No one (" + none.toLocaleString() + ")"]] : [])
+        .concat(counted(most(new Map(People.names().map((n) => [n, inRows(People.photosOf(n))]).filter(([, c]) => c)))));
     }
     if (key === "label") {
 
@@ -1172,6 +1182,7 @@ const Search = {
 
   valueControl(fd, value, onPick, rows) {
     let el;
+    if (FIND_KEYS.has(fd.key)) return this.findControl(fd, value, onPick, rows);
     if (fd.text) {
       el = document.createElement("input");
       el.placeholder = fd.text;
@@ -1188,6 +1199,49 @@ const Search = {
       el.onchange = () => el.value && onPick(el.value);
     }
     return el;
+  },
+
+  findControl(fd, value, onPick, rows) {
+    const list = this.choices(fd.key, rows);
+    const bare = (t) => t.replace(/ \([\d,.\s]+\)$/, "");
+    const wrap = document.createElement("span");
+    wrap.className = "findbox";
+    const inp = document.createElement("input");
+    inp.placeholder = "Type to find a " + fd.name.toLowerCase() + "…";
+    inp.enterKeyHint = "search";
+    inp.autocomplete = "off";
+    const cur = list.find(([v]) => v === value);
+    inp.value = value ? (cur ? bare(cur[1]) : value) : "";
+    const box = document.createElement("div");
+    box.className = "find-list";
+    box.hidden = true;
+    let hits = [];
+    const fill = () => {
+      const q = inp.value.trim().toLowerCase();
+      hits = (q && !(cur && inp.value === bare(cur[1])) ? list.filter(([, t]) => bare(t).toLowerCase().includes(q)) : list).slice(0, 30);
+      box.innerHTML = hits.length ? hits.map(([v, t], i) => '<button type="button" data-i="' + i + '">' + esc(t) + "</button>").join("")
+        : '<span class="muted small">Nothing matches</span>';
+      box.hidden = false;
+    };
+
+    box.onpointerdown = (ev) => {
+      const b = ev.target.closest("[data-i]");
+      ev.preventDefault();
+      if (b) { box.hidden = true; onPick(hits[parseInt(b.dataset.i, 10)][0]); }
+    };
+    inp.onfocus = () => { inp.select(); fill(); };
+    inp.oninput = fill;
+    inp.onblur = () => { box.hidden = true; if (cur) inp.value = bare(cur[1]); };
+    inp.onkeydown = (ev) => {
+      if (ev.key !== "Enter") return;
+      ev.preventDefault();
+      const q = inp.value.trim().toLowerCase();
+      const one = hits.find(([, t]) => bare(t).toLowerCase() === q) || (hits.length === 1 ? hits[0] : null);
+      if (one) { box.hidden = true; onPick(one[0]); }
+    };
+    wrap.append(inp, box);
+    wrap.focus = () => inp.focus();
+    return wrap;
   },
 
   drawChips() {
@@ -1286,10 +1340,13 @@ const Search = {
     const from = f.from || "";
     const to = f.to || "";
     const place = f.place.toLowerCase();
-    const people = (f.people || []).map((n) => People.photosOf(n));
+
+    const people = (f.people || []).map((n) => (n === NO_PERSON ? [People.anyonePhotos(), false] : [People.photosOf(n), true]));
 
     const tp = f.tags && f.tags.length ? Labels.tagPhotos() : null;
-    const tagSets = tp ? f.tags.map((t) => tp.get(t) || new Set()) : null;
+    let anyTag = null;
+    if (tp && f.tags.includes(NO_TAG)) { anyTag = new Set(); for (const set of tp.values()) for (const h of set) anyTag.add(h); }
+    const tagSets = tp ? f.tags.map((t) => (t === NO_TAG ? [anyTag, false] : [tp.get(t) || new Set(), true])) : null;
     const fsize = f.fg ? People.faceSize() : null;
 
     const nots = (f.not || []).map(([k, v]) => new Set(this.match({ from: "", to: "", place: "", showdel: true,
@@ -1325,8 +1382,8 @@ const Search = {
       if (f.added && !(f.added === "latest" ? Index.freshKeys.has(r.h.slice(0, 12))
         : f.added.startsWith("d:") && r.ad >= f.added.slice(2))) return false;
       if (f.ym && monthOf(r) !== f.ym) return false;
-      if (tagSets && !tagSets.every((set) => set.has(r.h))) return false;
-      if (people.length && !people.every((set) => set.has(r.h))) return false;
+      if (tagSets && !tagSets.every(([set, inIt]) => set.has(r.h) === inIt)) return false;
+      if (people.length && !people.every(([set, inIt]) => set.has(r.h) === inIt)) return false;
       if (sims.length && !sims.every((set) => set.has(r.h))) return false;
       if (f.ev && EV_TEST[f.ev] && !EV_TEST[f.ev](r)) return false;
       if (place && !(s && s.place && s.place.place.toLowerCase().includes(place))) return false;
@@ -1390,6 +1447,14 @@ const Search = {
         .filter(([, v]) => v >= cutAt).sort((a, b) => b[1] - a[1]).map(([r]) => r);
       f.sort = "score";
     }
+
+    const all = found.length;
+    if (GROUP_NAME[f.variety]) {
+      let ordered = found;
+      if (!qv) { ordered = found.filter((r) => dateOf(r)); sortRows(ordered, "old"); found.forEach((r) => dateOf(r) || ordered.push(r)); }
+      found = grouped(ordered, f.variety);
+    }
+    this.groupNote = found.length < all ? " · " + GROUP_NAME[f.variety] + ", " + (all - found.length).toLocaleString() + " of " + all.toLocaleString() + " left out" : "";
     this.found = found;
 
     $("#bag-all").hidden = !found.length;
@@ -1416,7 +1481,7 @@ const Search = {
         this.seen.hashes.clear();
         left = found;
       }
-      shown = varied(left, this.size(), f.variety);
+      shown = sample(left, this.size());
       shown.forEach((r) => this.seen.hashes.add(r.h));
       note = found.length.toLocaleString() + " photos: showing a random " + shown.length +
         " (" + this.seen.hashes.size.toLocaleString() + " seen)";
@@ -1428,11 +1493,8 @@ const Search = {
     }
 
     if (shown !== found) sortRows(shown, f.sort);
-    else if (f.variety && (VARIETY[f.variety] || f.variety === "event")) {
-      shown = varied(found, found.length, f.variety);
-      note = shown.length + " of " + found.length + " photos (" + (f.variety === "event" ? "one per event" : "no two alike") + ")";
-    } else shown = sample(found, found.length);
-    $("#result-count").textContent = note;
+    else shown = sample(found, found.length);
+    $("#result-count").textContent = note + this.groupNote;
     UI.grid(shown);
     lsSet("photos_filters", JSON.stringify(f));
   },
@@ -1481,7 +1543,7 @@ const Search = {
     $("#resample").textContent = "Next";
     $("#result-count").textContent = (this.ranked ? "Best matches first: " : "") + total.toLocaleString() + (total === 1 ? " photo" : " photos") +
       (pages.length > 1 ? ": " + first.toLocaleString() + "–" + (first + pages[i].length - 1).toLocaleString() +
-        " (batch " + (i + 1) + " of " + pages.length + ")" : "");
+        " (batch " + (i + 1) + " of " + pages.length + ")" : "") + (this.groupNote || "");
     if (this.likeActive) pages[i].forEach((r) => this.likeShown.add(r.h));
     if (this.likeActive) {
       const n = new Set(Array.from(this.likeSeen).concat(Array.from(this.likeShown)).filter((h) => !Bag.set.has(h))).size;
@@ -4797,6 +4859,15 @@ const People = {
     return m;
   },
 
+  anyonePhotos() {
+    const m = this.everyone();
+    if (this._any && this._anyOf === m) return this._any;
+    const out = new Set();
+    for (const p of m.values()) for (const h of p.photos) out.add(h);
+    this._any = out; this._anyOf = m;
+    return out;
+  },
+
   namesSheet(pick, done) {
     const sheet = $("#sheet");
     const names = this.names();
@@ -6223,10 +6294,10 @@ function wire() {
   $("#closeness").innerHTML = CLOSENESS.map(([v, tx]) => '<option value="' + v + '">' + tx + "</option>").join("");
   $("#closeness").value = "1";
   $("#closeness").onchange = () => Search.run();
-  $("#random").onchange = () => { $("#variety").hidden = !$("#random").checked; Search.run(); };
-  $("#variety").onchange = () => { lsSet("photos_variety", $("#variety").value); Search.run(); };
-  $("#variety").value = VARIETY[lsGet("photos_variety")] || lsGet("photos_variety") === "event" ? lsGet("photos_variety") : "";
-  $("#variety").hidden = !$("#random").checked;
+  $("#random").onchange = () => Search.run();
+
+  $("#variety").onchange = () => Search.run();
+  $("#variety").value = "";
   $("#addf-field").onchange = (ev) => Search.addField(ev.target.value);
   $("#resample").onclick = () => ($("#random").checked ? Search.run(true) : Search.showBatch(Search.page + 1, true));
   $("#pagesize").value = String(Search.size());
