@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "169";
+const APP_JS_VERSION = "170";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -488,6 +488,9 @@ const Clip = {
 const NO_ALBUM = "(no album)";
 
 const NO_TAG = "(no tag)", NO_PERSON = "(no one)";
+
+const SOMEONE = "(someone)", UNKNOWN_PERSON = "(unknown)";
+const PERSON_ANY = [NO_PERSON, SOMEONE, UNKNOWN_PERSON];
 
 const EMPTY_LABELS = Object.freeze({ rot: 0, fav: false, del: false, baddate: false, dateTo: "", approx: false, rel: "", tags: new Set(), albums: new Set(), event: "", people: new Set(), spots: new Map(), faces: new Map(), unknown: new Set(), date: "", place: null, move: "", dup: "", seq: null });
 
@@ -1117,9 +1120,10 @@ const Search = {
     if (key === "people") {
       const all = rows === Index.rows, here = all ? null : new Set(rows.map((r) => r.h));
       const inRows = (set) => { if (all) return set.size; let c = 0; for (const h of set) if (here.has(h)) c++; return c; };
-      const anyone = People.anyonePhotos();
-      const none = rows.reduce((c, r) => c + (anyone.has(r.h) ? 0 : 1), 0);
-      return (none ? [[NO_PERSON, "No one (" + none.toLocaleString() + ")"]] : [])
+      const n = { [NO_PERSON]: 0, [SOMEONE]: 0, [UNKNOWN_PERSON]: 0 };
+      for (const r of rows) for (const v of PERSON_ANY) if (People.anyTest(v, r.h)) n[v]++;
+      return [[SOMEONE, "Someone"], [UNKNOWN_PERSON, "Unknown (faces, nobody named)"], [NO_PERSON, "No one (no face found)"]]
+        .filter(([v]) => n[v]).map(([v, t]) => [v, t + " (" + n[v].toLocaleString() + ")"])
         .concat(counted(most(new Map(People.names().map((n) => [n, inRows(People.photosOf(n))]).filter(([, c]) => c)))));
     }
     if (key === "label") {
@@ -1296,7 +1300,7 @@ const Search = {
         for (const p of People.everyone().values()) for (const h of p.photos) if (here.has(h)) { c++; break; }
         return c;
       }
-      return this.choices(fd.key, rows).filter(([v]) => v !== NO_TAG && v !== NO_PERSON).length;
+      return this.choices(fd.key, rows).filter(([v]) => v !== NO_TAG && !PERSON_ANY.includes(v)).length;
     };
     sel.innerHTML = '<option value="">＋ Add photo filter</option>' +
       FIELDS.filter((fd) => !fd.photo && (!fd.clip || Clip.ready) && (fd.multi || !used.has(fd.key))).map((fd) => {
@@ -1365,7 +1369,11 @@ const Search = {
     const to = f.to || "";
     const place = f.place.toLowerCase();
 
-    const people = (f.people || []).map((n) => (n === NO_PERSON ? [People.anyonePhotos(), false] : [People.photosOf(n), true]));
+    const people = (f.people || []).map((n) => {
+      if (PERSON_ANY.includes(n)) return (h) => People.anyTest(n, h);
+      const set = People.photosOf(n);
+      return (h) => set.has(h);
+    });
 
     const tp = f.tags && f.tags.length ? Labels.tagPhotos() : null;
     let anyTag = null;
@@ -1407,7 +1415,7 @@ const Search = {
         : f.added.startsWith("d:") && r.ad >= f.added.slice(2))) return false;
       if (f.ym && monthOf(r) !== f.ym) return false;
       if (tagSets && !tagSets.every(([set, inIt]) => set.has(r.h) === inIt)) return false;
-      if (people.length && !people.every(([set, inIt]) => set.has(r.h) === inIt)) return false;
+      if (people.length && !people.every((t) => t(r.h))) return false;
       if (sims.length && !sims.every((set) => set.has(r.h))) return false;
       if (f.ev && EV_TEST[f.ev] && !EV_TEST[f.ev](r)) return false;
       if (place && !(s && s.place && s.place.place.toLowerCase().includes(place))) return false;
@@ -4870,6 +4878,13 @@ const People = {
     }
     this._ev = m; this._evList = this.list; this._evN = Labels.applied;
     return m;
+  },
+
+  anyTest(v, h) {
+    const face = this.faceSize().has(h), named = this.anyonePhotos().has(h);
+    if (v === SOMEONE) return face || named;
+    if (v === UNKNOWN_PERSON) return face && !named;
+    return !face && !named;
   },
 
   anyonePhotos() {
