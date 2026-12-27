@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "170";
+const APP_JS_VERSION = "171";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -3460,6 +3460,8 @@ const UI = {
       .filter(([, v]) => v && v !== (d || "").slice(0, 10));
     const sheet = $("#sheet");
 
+    if (sheet.hidden) FigZoom.st = null;
+
     const ed = (k, v, btn) => "<span>" + esc(k) + "</span><span>" + v + "</span>" + (btn || "<span></span>");
     const btn = (kind, text) => '<button type="button" data-edit="' + kind + '">' + text + "</button>";
     const chips = (arr, cls, attr) => '<span class="chips">' + arr.map((t) => '<span class="chip ' + cls + '">' + esc(t) +
@@ -4099,6 +4101,8 @@ const FigZoom = {
     const apply = () => {
       if (img.naturalWidth) fig.style.setProperty("--ar", img.naturalWidth / img.naturalHeight);
       const w = fig.clientWidth;
+
+      if (!w && z.s > 1) { fig.style.height = ""; inner.style.width = ""; requestAnimationFrame(() => fig.isConnected && apply()); return; }
 
       const h0 = img.naturalWidth ? w * img.naturalHeight / img.naturalWidth : fig.clientHeight;
       fig.style.height = z.s > 1 ? h0 + "px" : "";
