@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "173";
+const APP_JS_VERSION = "174";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -286,7 +286,23 @@ Events.members = function () {
 };
 
 const GROUP_WINDOW = 300;
-const GROUP_NAME = { event: "one per event", copy: "no copies" };
+const GROUP_NAME = { event: "one per event", copy: "no copies", scene: "one per scene" };
+
+const SCENE_MIN = 30, SCENE_COS = 0.85;
+
+function minuteOf(r) {
+  const d = dateOf(r);
+  if (!d || d.length < 16) return null;
+  const t = Date.parse(d.slice(0, 10) + "T" + d.slice(11, 16) + ":00Z");
+  return isNaN(t) ? null : t / 60000;
+}
+
+function clipCos(i, j) {
+  const v = Clip.vec, d = Clip.dim, a = i * d, b = j * d;
+  let s = 0, na = 0, nb = 0;
+  for (let k = 0; k < d; k++) { const x = v[a + k], y = v[b + k]; s += x * y; na += x * x; nb += y * y; }
+  return na && nb ? s / Math.sqrt(na * nb) : 0;
+}
 
 function grouped(rows, variety, members) {
   const join = (keep, r) => { if (members) { if (!members.has(keep.h)) members.set(keep.h, [keep]); if (keep !== r) members.get(keep.h).push(r); } };
@@ -300,6 +316,22 @@ function grouped(rows, variety, members) {
       join(r, r);
       return true;
     });
+  }
+  if (variety === "scene") {
+    if (!Clip.ready) return rows;
+
+    const out = [];
+    let win = [];
+    for (const r of rows) {
+      const m = minuteOf(r), ci = Clip.rows.get(r.h);
+      if (m === null || ci === undefined) { out.push(r); join(r, r); continue; }
+      win = win.filter((w) => m - w[1] <= SCENE_MIN);
+      let best = null, bc = SCENE_COS;
+      for (const w of win) { const c = clipCos(w[2], ci); if (c >= bc) { bc = c; best = w[0]; } }
+      if (best) join(best, r);
+      else { out.push(r); join(r, r); win.push([r, m, ci]); }
+    }
+    return out;
   }
   const t = VARIETY[variety];
   if (t === undefined) return rows;
@@ -1444,7 +1476,12 @@ const Search = {
     if (this.groupSets.has(value)) return this.groupSets.get(value);
     const [h, v] = value.split(":"), row = Index.byHash.get(h), out = new Set([h]);
     const ev = v === "event" && (Labels.get(h) || EMPTY_LABELS).event;
-    if (row) for (const r of Index.rows) {
+    const m0 = row && v === "scene" && Clip.ready ? minuteOf(row) : null, c0 = row && Clip.ready ? Clip.rows.get(h) : undefined;
+    if (m0 !== null && c0 !== undefined) for (const r of Index.rows) {
+      const m = minuteOf(r), ci = Clip.rows.get(r.h);
+      if (m !== null && ci !== undefined && Math.abs(m - m0) <= SCENE_MIN && clipCos(c0, ci) >= SCENE_COS) out.add(r.h);
+    }
+    else if (row) for (const r of Index.rows) {
       if (ev ? (Labels.get(r.h) || EMPTY_LABELS).event === ev : VARIETY[v] !== undefined && row.fi >= 0 && Sim.dist(row, r) <= VARIETY[v]) out.add(r.h);
     }
     this.groupSets.set(value, out);
@@ -1518,11 +1555,14 @@ const Search = {
     this.groupOf = null;
     if (GROUP_NAME[f.variety] && !f.grp) {
       let ordered = found;
-      if (!qv) { ordered = found.filter((r) => dateOf(r)); sortRows(ordered, "old"); found.forEach((r) => dateOf(r) || ordered.push(r)); }
+
+      if (!qv || f.variety === "scene") { ordered = found.filter((r) => dateOf(r)); sortRows(ordered, "old"); found.forEach((r) => dateOf(r) || ordered.push(r)); }
       this.groupOf = new Map();
-      found = grouped(ordered, f.variety, this.groupOf);
+      const keep = new Set(grouped(ordered, f.variety, this.groupOf));
+      found = found.filter((r) => keep.has(r));
     }
-    this.groupNote = found.length < all ? " · " + GROUP_NAME[f.variety] + ", " + (all - found.length).toLocaleString() + " of " + all.toLocaleString() + " left out" : "";
+    this.groupNote = f.variety === "scene" && !f.grp && !Clip.ready ? " · scene grouping needs the photo vectors (not loaded yet)" :
+      found.length < all ? " · " + GROUP_NAME[f.variety] + ", " + (all - found.length).toLocaleString() + " of " + all.toLocaleString() + " left out" : "";
     this.found = found;
 
     $("#bag-all").hidden = !found.length;
@@ -6260,7 +6300,7 @@ async function start() {
     if (!Clip.ready) return;
     Search.drawChips();
     const f = Search.filters();
-    if (f.con || f.q || [].concat(f.sim || []).some((v) => v.endsWith(":subject"))) Search.run();
+    if (f.con || f.q || f.variety === "scene" || [].concat(f.sim || []).some((v) => v.endsWith(":subject"))) Search.run();
   }, (e) => UI.toast("Search by meaning: " + e.message));
   Review.badge();
   UI.tagOptions();
