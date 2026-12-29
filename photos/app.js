@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "172";
+const APP_JS_VERSION = "173";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -220,7 +220,7 @@ const Uploads = {
 
 const SIM_BANDS = { copy: [0, 4, "copies"], moment: [5, 14, "same moment"] };
 
-const VARIETY = { copy: 4, moment: 14 };
+const VARIETY = { copy: 4 };
 
 function popcount32(x) {
   x -= (x >>> 1) & 0x55555555;
@@ -286,7 +286,7 @@ Events.members = function () {
 };
 
 const GROUP_WINDOW = 300;
-const GROUP_NAME = { event: "one per event", copy: "no copies", moment: "one per moment" };
+const GROUP_NAME = { event: "one per event", copy: "no copies" };
 
 function grouped(rows, variety, members) {
   const join = (keep, r) => { if (members) { if (!members.has(keep.h)) members.set(keep.h, [keep]); if (keep !== r) members.get(keep.h).push(r); } };
