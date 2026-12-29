@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "174";
+const APP_JS_VERSION = "175";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -1161,7 +1161,8 @@ const Search = {
       for (const r of rows) for (const v of PERSON_ANY) if (People.anyTest(v, r.h)) n[v]++;
       return [[SOMEONE, "Someone"], [UNKNOWN_PERSON, "Unknown (faces, nobody named)"], [NO_PERSON, "No one (no face found)"]]
         .filter(([v]) => n[v]).map(([v, t]) => [v, t + " (" + n[v].toLocaleString() + ")"])
-        .concat(counted(most(new Map(People.names().map((n) => [n, inRows(People.photosOf(n))]).filter(([, c]) => c)))));
+
+        .concat(counted(most(new Map(Array.from(People.everyone(), ([n, p]) => [n, inRows(p.photos)]).filter(([, c]) => c)))));
     }
     if (key === "label") {
 
@@ -1230,6 +1231,7 @@ const Search = {
   valueControl(fd, value, onPick, rows) {
     let el;
     if (FIND_KEYS.has(fd.key)) return this.findControl(fd, value, onPick, rows);
+    if (typeof rows === "function") rows = rows();
     if (fd.text) {
       el = document.createElement("input");
       el.placeholder = fd.text;
@@ -1249,23 +1251,25 @@ const Search = {
   },
 
   findControl(fd, value, onPick, rows) {
-    const list = this.choices(fd.key, rows);
+    let list = null;
+    const getList = () => list || (list = this.choices(fd.key, typeof rows === "function" ? rows() : rows));
     const bare = (t) => t.replace(/ \([\d,.\s]+\)$/, "");
+    const shown = { [NO_TAG]: "No tag", [SOMEONE]: "Someone", [UNKNOWN_PERSON]: "Unknown (faces, nobody named)", [NO_PERSON]: "No one (no face found)" };
+    const label = fd.key === "album" ? (value === "dated" ? "Dated folders only" : "Undated folder: " + value) : shown[value] || value;
     const wrap = document.createElement("span");
     wrap.className = "findbox";
     const inp = document.createElement("input");
     inp.placeholder = "Type to find a " + fd.name.toLowerCase() + "…";
     inp.enterKeyHint = "search";
     inp.autocomplete = "off";
-    const cur = list.find(([v]) => v === value);
-    inp.value = value ? (cur ? bare(cur[1]) : value) : "";
+    inp.value = value ? label : "";
     const box = document.createElement("div");
     box.className = "find-list";
     box.hidden = true;
     let hits = [];
     const fill = () => {
       const q = inp.value.trim().toLowerCase();
-      hits = (q && !(cur && inp.value === bare(cur[1])) ? list.filter(([, t]) => bare(t).toLowerCase().includes(q)) : list).slice(0, 30);
+      hits = (q && !(value && inp.value === label) ? getList().filter(([, t]) => bare(t).toLowerCase().includes(q)) : getList()).slice(0, 30);
       box.innerHTML = hits.length ? hits.map(([v, t], i) => '<button type="button" data-i="' + i + '">' + esc(t) + "</button>").join("")
         : '<span class="muted small">Nothing matches</span>';
       box.hidden = false;
@@ -1278,7 +1282,7 @@ const Search = {
     let hide = 0;
     inp.onfocus = () => { clearTimeout(hide); inp.select(); fill(); };
     inp.oninput = fill;
-    inp.onblur = () => { hide = setTimeout(() => { box.hidden = true; if (cur) inp.value = bare(cur[1]); }, 400); };
+    inp.onblur = () => { hide = setTimeout(() => { box.hidden = true; if (value) inp.value = label; }, 400); };
     inp.onkeydown = (ev) => {
       if (ev.key !== "Enter") return;
       ev.preventDefault();
@@ -1303,7 +1307,7 @@ const Search = {
       row.className = "frow" + (x.not ? " not" : "");
       row.innerHTML = '<span class="fname">' + (x.not ? "not " : "") + esc(fd.name) + "</span>";
       if (fd.flag) row.insertAdjacentHTML("beforeend", '<span style="flex:1">Yes</span>');
-      else row.appendChild(this.valueControl(fd, x.value, (v) => { x.value = v; this.drawChips(); this.run(); }, this.base(i)));
+      else row.appendChild(this.valueControl(fd, x.value, (v) => { x.value = v; this.drawChips(); this.run(); }, () => this.base(i)));
       if (!closeAt && (fd.clip || (x.key === "sim" && String(x.value).endsWith(":subject")))) { row.appendChild($("#closeness")); closeAt = true; }
       if (fd.neg) {
         const neg = document.createElement("button");
