@@ -1,7 +1,7 @@
 const Backend = new URLSearchParams(location.search).has("mock") ? MockBackend : DropboxBackend;
 
 const SHELL_URLS = ["./", "./index.html", "./config.js", "./dropbox.js", "./app.js", "./sw.js", "./manifest.json"];
-const APP_JS_VERSION = "171";
+const APP_JS_VERSION = "172";
 
 const OWN_SCOPE = new URL("./", location.href).href;
 async function dropOwnCaches() {
@@ -287,14 +287,17 @@ Events.members = function () {
 
 const GROUP_WINDOW = 300;
 const GROUP_NAME = { event: "one per event", copy: "no copies", moment: "one per moment" };
-function grouped(rows, variety) {
+
+function grouped(rows, variety, members) {
+  const join = (keep, r) => { if (members) { if (!members.has(keep.h)) members.set(keep.h, [keep]); if (keep !== r) members.get(keep.h).push(r); } };
   if (variety === "event") {
-    const used = new Set();
+    const used = new Map();
     return rows.filter((r) => {
       const s = Labels.get(r.h), id = s && s.event;
       if (!id) return true;
-      if (used.has(id)) return false;
-      used.add(id);
+      if (used.has(id)) { join(used.get(id), r); return false; }
+      used.set(id, r);
+      join(r, r);
       return true;
     });
   }
@@ -302,13 +305,13 @@ function grouped(rows, variety) {
   if (t === undefined) return rows;
   const out = [];
   for (const r of rows) {
-    let ok = true;
+    let at = -1;
     if (r.fi >= 0) for (let i = out.length - 1, j = 0; i >= 0 && j < GROUP_WINDOW; i--) {
       if (out[i].fi < 0) continue;
       j++;
-      if (Sim.dist(out[i], r) <= t) { ok = false; break; }
+      if (Sim.dist(out[i], r) <= t) { at = i; break; }
     }
-    if (ok) out.push(r);
+    if (at < 0) { out.push(r); join(r, r); } else join(out[at], r);
   }
   return out;
 }
@@ -1042,6 +1045,8 @@ const FIELDS = [
 
   { key: "sim", name: "Similar to", photo: true },
 
+  { key: "grp", name: "Group of", photo: true },
+
   { key: "md", name: "Day of the year", text: "MM-DD, e.g. 09-13" },
 
   { key: "event", name: "Event", neg: true },
@@ -1142,6 +1147,10 @@ const Search = {
       const h = x.value.split(":")[0], r = Index.byHash.get(h);
       return Object.keys(SIM_BANDS).map((k) => [h + ":" + k, (r ? r.name : h.slice(0, 8)) + " · " + SIM_BANDS[k][2] + " (" + SIM_BANDS[k][0] + "–" + SIM_BANDS[k][1] + " bits)"])
         .concat(Clip.ready ? [[h + ":subject", (r ? r.name : h.slice(0, 8)) + " · same subject (by meaning)"]] : []);
+    });
+    if (key === "grp") return this.extra.filter((x) => x.key === "grp").map((x) => {
+      const [h, v] = x.value.split(":"), r = Index.byHash.get(h);
+      return [x.value, (r ? r.name : h.slice(0, 8)) + " · " + (GROUP_NAME[v] || v).replace(/^one per |^no /, "") + " (" + this.groupSet(x.value).size.toLocaleString() + ")"];
     });
     if (key === "con") return Clip.concepts.map((c) => [c.text, c.text]);
     if (key === "event") return counted(most(tally((r) => { const s = lab(r); return s && !s.del ? [s.event] : []; })));
@@ -1383,6 +1392,7 @@ const Search = {
 
     const nots = (f.not || []).map(([k, v]) => new Set(this.match({ from: "", to: "", place: "", showdel: true,
       [k]: FIELD.get(k).multi ? [v] : v }).map((r) => r.h)));
+    const grp = f.grp ? this.groupSet(f.grp) : null;
     const sims = [].concat(f.sim || []).filter((v) => v.split(":")[1] !== "subject")
       .map((v) => Sim.band(Index.byHash.get(v.split(":")[0]), v.split(":")[1] || "moment"));
     return Index.rows.filter((r) => {
@@ -1390,6 +1400,7 @@ const Search = {
       const d = dateOf(r);
       if (f.md && (dateBound(s) || (d || "").slice(5, 10) !== f.md)) return false;
       if (f.event && !(s && s.event === f.event)) return false;
+      if (grp && !grp.has(r.h)) return false;
       if (f.fg) {
         const v = fsize.get(r.h) || 0;
         if (f.fg === "none" ? v > 0 : v < ({ close: FACE_CLOSE, fore: FACE_FORE }[f.fg] || 1e-9)) return false;
@@ -1426,6 +1437,29 @@ const Search = {
       if (nots.some((set) => set.has(r.h))) return false;
       return true;
     });
+  },
+
+  groupSets: new Map(),
+  groupSet(value) {
+    if (this.groupSets.has(value)) return this.groupSets.get(value);
+    const [h, v] = value.split(":"), row = Index.byHash.get(h), out = new Set([h]);
+    const ev = v === "event" && (Labels.get(h) || EMPTY_LABELS).event;
+    if (row) for (const r of Index.rows) {
+      if (ev ? (Labels.get(r.h) || EMPTY_LABELS).event === ev : VARIETY[v] !== undefined && row.fi >= 0 && Sim.dist(row, r) <= VARIETY[v]) out.add(r.h);
+    }
+    this.groupSets.set(value, out);
+    return out;
+  },
+
+  openGroup(r) {
+    const v = $("#variety").value, rows = (this.groupOf && this.groupOf.get(r.h)) || [r];
+    const value = r.h + ":" + v;
+    this.groupSets.set(value, new Set(rows.map((x) => x.h)));
+    this.extra = this.extra.filter((x) => x.key !== "grp");
+    this.extra.push({ key: "grp", value });
+    this.drawChips();
+    this.run();
+    $("main").scrollTop = 0;
   },
 
   likeSeen: new Set(),
@@ -1481,10 +1515,12 @@ const Search = {
     this.matched = found;
 
     const all = found.length;
-    if (GROUP_NAME[f.variety]) {
+    this.groupOf = null;
+    if (GROUP_NAME[f.variety] && !f.grp) {
       let ordered = found;
       if (!qv) { ordered = found.filter((r) => dateOf(r)); sortRows(ordered, "old"); found.forEach((r) => dateOf(r) || ordered.push(r)); }
-      found = grouped(ordered, f.variety);
+      this.groupOf = new Map();
+      found = grouped(ordered, f.variety, this.groupOf);
     }
     this.groupNote = found.length < all ? " · " + GROUP_NAME[f.variety] + ", " + (all - found.length).toLocaleString() + " of " + all.toLocaleString() + " left out" : "";
     this.found = found;
@@ -2790,6 +2826,9 @@ const UI = {
       tile.dataset.i = i;
       tile.innerHTML = '<img alt="">' + (r.k === "video" ? '<span class="badge vid">▶</span>' : "");
       this.tileBadges(tile, r);
+
+      const grp = g.id === "grid" && Search.groupOf && Search.groupOf.get(r.h);
+      if (grp && grp.length > 1) tile.insertAdjacentHTML("beforeend", '<span class="badge grp" title="Show all ' + grp.length + ' photos of this group">⧉ ' + grp.length.toLocaleString() + "</span>");
       const pick = () => {
         this.sel.has(r.h) ? this.sel.delete(r.h) : this.sel.add(r.h);
         tile.classList.toggle("sel", this.sel.has(r.h));
@@ -2803,6 +2842,7 @@ const UI = {
           if (g.id === "bag-grid") this.renderBag();
           return this.toast("Taken out of the bag (" + Bag.count().toLocaleString() + " in it)");
         }
+        if (this.selMode !== g.id && ev.target.closest(".badge.grp")) return Search.openGroup(rows[i]);
         if (this.selMode !== g.id) return this.open(i, rows);
         pick();
       };
