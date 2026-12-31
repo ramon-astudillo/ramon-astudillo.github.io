@@ -229,6 +229,9 @@
   }
   .counter-btn:active { background: var(--accent); color: white; }
   .counter-btn.sub-check { font-size: 0.95rem; }
+  /* A timer: ▶ while stopped; a filled ■ and an accent clock while it runs. */
+  .counter-btn.running { background: var(--accent); color: white; font-size: 0.8rem; }
+  .counter-value.running { color: var(--accent); font-weight: 600; }
   .counter-value { font-size: 0.85rem; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
   .todo-icon { font-size: 1.25rem; line-height: 1.2; flex-shrink: 0; }
   .todo-item.sub-item .todo-icon { font-size: 1.05rem; }

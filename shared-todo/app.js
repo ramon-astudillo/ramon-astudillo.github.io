@@ -338,6 +338,14 @@ function setSearch(value) {
   render();
 }
 
+// Running timers' clocks, once a second, without redrawing the list.
+function tickTimers() {
+  for (const v of document.querySelectorAll(".counter-value.running")) {
+    v.textContent = "▶ " + formatClock(Date.now() - new Date(v.dataset.since));
+  }
+}
+setInterval(tickTimers, 1000);
+
 function render() {
   const list = el("todoList");
   list.innerHTML = "";
@@ -529,8 +537,60 @@ const COUNTER_DISPLAYS = [
   ["average", "Average between"],
 ];
 
+// A timer is a counter whose button is ▶ / ■ and that records stretches of
+// time instead of moments: `segments`, `[{ start, end }]` sorted by start,
+// the last one without `end` while it runs. Its count, days since and
+// average between read the segment starts, as a counter's read its presses;
+// it adds the average segment length and the total for this month. Every
+// rule that holds for a counter (no sub-items, can be one) holds for it.
+const TIMER_DISPLAYS = [
+  ...COUNTER_DISPLAYS,
+  ["length", "Average length"],
+  ["month", "This month"],
+];
+
 function isCounter(entity) {
-  return entity.type === "counter";
+  return entity.type === "counter" || entity.type === "timer";
+}
+
+function isTimer(entity) {
+  return entity.type === "timer";
+}
+
+function runningSegment(entity) {
+  const segs = entity.segments || [];
+  const last = segs[segs.length - 1];
+  return last && !last.end ? last : null;
+}
+
+// The moments the shared displays count: a timer's segment starts.
+function counterMoments(entity) {
+  return isTimer(entity) ? (entity.segments || []).map((s) => s.start) : (entity.presses || []);
+}
+
+function segmentMinutes(seg, now) {
+  return (new Date(seg.end || now) - new Date(seg.start)) / 60000;
+}
+
+// Minutes of every segment that fall in this calendar month, a running one
+// up to now and one begun last month from the 1st on.
+function monthMinutes(entity, now) {
+  const from = new Date(now.getFullYear(), now.getMonth(), 1);
+  let total = 0;
+  for (const seg of entity.segments || []) {
+    const start = Math.max(new Date(seg.start), from);
+    const end = new Date(seg.end || now);
+    if (end > start) total += (end - start) / 60000;
+  }
+  return total;
+}
+
+// A running segment's time, as the row's live clock: 4:07, 1:02:09.
+function formatClock(ms) {
+  const secs = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(secs / 3600), m = Math.floor(secs / 60) % 60, sec = secs % 60;
+  const pad = (n) => String(n).padStart(2, "0");
+  return h ? h + ":" + pad(m) + ":" + pad(sec) : m + ":" + pad(sec);
 }
 
 // --- Changing an item's type ------------------------------------------
@@ -546,11 +606,12 @@ const ITEM_TYPES = [
   ["todo", "Checklist item"],
   ["note", "Note"],
   ["counter", "Counter"],
+  ["timer", "Timer"],
 ];
-const TYPE_FIELDS = ["done", "done_at", "due_date", "due_time", "bold", "presses", "display"];
+const TYPE_FIELDS = ["done", "done_at", "due_date", "due_time", "bold", "presses", "segments", "display"];
 
 function typeOf(entity) {
-  return entity.type === "note" ? "note" : isCounter(entity) ? "counter" : "todo";
+  return entity.type === "note" ? "note" : isTimer(entity) ? "timer" : isCounter(entity) ? "counter" : "todo";
 }
 
 function setType(t, to) {
@@ -562,6 +623,10 @@ function setType(t, to) {
     t.type = "counter";
     t.presses = [];
     t.display = "count";
+  } else if (to === "timer") {
+    t.type = "timer";
+    t.segments = [];
+    t.display = "month";
   } else {
     delete t.type;
     t.done = false;
@@ -572,8 +637,8 @@ function setType(t, to) {
 // holds that the new type has no place for, in words for the toast.
 function typeChangeLoss(entity, to) {
   const subs = (entity.children || []).length;
-  if (to === "counter" && subs > 0) {
-    return { refuse: "A counter can't hold sub-items: move or delete its " + subs + " sub-item" + (subs === 1 ? "" : "s") + " first." };
+  if ((to === "counter" || to === "timer") && subs > 0) {
+    return { refuse: "A " + to + " can't hold sub-items: move or delete its " + subs + " sub-item" + (subs === 1 ? "" : "s") + " first." };
   }
   const lost = [];
   const from = typeOf(entity);
@@ -582,6 +647,8 @@ function typeChangeLoss(entity, to) {
   if (from === "note" && entity.bold) lost.push("bold");
   const presses = (entity.presses || []).length;
   if (from === "counter" && presses > 0) lost.push(presses + " press" + (presses === 1 ? "" : "es"));
+  const segs = (entity.segments || []).length;
+  if (from === "timer" && segs > 0) lost.push(segs + " timed segment" + (segs === 1 ? "" : "s"));
   return { lost };
 }
 
@@ -608,9 +675,20 @@ function localDayStart(date) {
 // What the row shows, per `display`. Days since is counted in calendar
 // days, as the deadline badge is, so a press late last night is "1d ago"
 // this morning. The average is over the gaps between presses,
-// (last - first) / (presses - 1), so it needs two of them.
+// (last - first) / (presses - 1), so it needs two of them. A timer's
+// moments are its segment starts; its own two displays are the average
+// length of the finished segments and this month's total.
 function counterValue(entity) {
-  const presses = entity.presses || [];
+  const presses = counterMoments(entity);
+  if (isTimer(entity) && entity.display === "length") {
+    const done = (entity.segments || []).filter((s) => s.end);
+    if (done.length === 0) return "—";
+    const avg = done.reduce((n, s) => n + segmentMinutes(s), 0) / done.length;
+    return "avg " + formatDuration(Math.round(avg));
+  }
+  if (isTimer(entity) && entity.display === "month") {
+    return formatDuration(Math.round(monthMinutes(entity, new Date()))) + " this month";
+  }
   if (entity.display === "since") {
     if (presses.length === 0) return "—";
     const last = new Date(presses[presses.length - 1]);
@@ -676,8 +754,10 @@ function renderRow(entity, { ref, isSub, onToggle, onPress, onMenu, onRowClick, 
   if (isCounter(entity)) {
     check = document.createElement("button");
     check.type = "button";
-    check.className = "counter-btn" + (isSub ? " sub-check" : "");
-    check.textContent = "+";
+    const running = isTimer(entity) && runningSegment(entity);
+    check.className = "counter-btn" + (isSub ? " sub-check" : "") + (running ? " running" : "");
+    check.textContent = isTimer(entity) ? (running ? "■" : "▶") : "+";
+    if (isTimer(entity)) check.title = running ? "Stop" : "Start";
     check.onclick = (e) => { e.stopPropagation(); onPress(); };
     row.appendChild(check);
   } else if (!isNote) {
@@ -740,7 +820,15 @@ function renderRow(entity, { ref, isSub, onToggle, onPress, onMenu, onRowClick, 
   if (isCounter(entity)) {
     const value = document.createElement("span");
     value.className = "counter-value";
-    value.textContent = counterValue(entity);
+    const running = isTimer(entity) && runningSegment(entity);
+    if (running) {
+      // Ticked every second by tickTimers while it runs.
+      value.classList.add("running");
+      value.dataset.since = running.start;
+      value.textContent = "▶ " + formatClock(Date.now() - new Date(running.start));
+    } else {
+      value.textContent = counterValue(entity);
+    }
     row.appendChild(value);
   }
 
@@ -812,6 +900,10 @@ function markdownLine(entity, indent) {
   const deadline = entity.due_date ? " @" + entity.due_date + (entity.due_time ? "T" + entity.due_time : "") : "";
   if (entity.type === "note") return prefix + textWithIcon(entity);
   // Not round-trippable: the importer reads this back as a plain todo.
+  if (isTimer(entity)) {
+    const mins = (entity.segments || []).reduce((n, s) => n + segmentMinutes(s, new Date()), 0);
+    return prefix + textWithIcon(entity) + ": " + formatDuration(Math.round(mins));
+  }
   if (isCounter(entity)) return prefix + textWithIcon(entity) + ": " + (entity.presses || []).length;
   return prefix + "- [" + (entity.done ? "x" : " ") + "] " + textWithIcon(entity) + deadline;
 }
@@ -971,9 +1063,19 @@ function formatPress(at) {
 // history is cut to the latest PRESS_LIST_LIMIT, with a button for the rest.
 const PRESS_LIST_LIMIT = 50;
 
+function formatSegment(seg) {
+  if (!seg.end) return formatPress(seg.start) + " – running";
+  const sameDay = new Date(seg.start).toDateString() === new Date(seg.end).toDateString();
+  const end = sameDay
+    ? new Date(seg.end).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })
+    : formatPress(seg.end);
+  return formatPress(seg.start) + " – " + end + " · " + formatDuration(Math.round(segmentMinutes(seg)));
+}
+
 function counterSections(entity, initial) {
+  const timer = isTimer(entity);
   const radios = document.createElement("div");
-  for (const [key, label] of COUNTER_DISPLAYS) {
+  for (const [key, label] of timer ? TIMER_DISPLAYS : COUNTER_DISPLAYS) {
     const row = document.createElement("div");
     row.className = "edit-toggle";
     const input = document.createElement("input");
@@ -989,7 +1091,11 @@ function counterSections(entity, initial) {
     radios.appendChild(row);
   }
 
-  const presses = (entity.presses || []).slice().reverse();
+  // A timer lists its segments, each struck out by its start; a counter
+  // its presses.
+  const noun = timer ? "segment" : "press";
+  const presses = (timer ? (entity.segments || []).map((s) => s.start) : (entity.presses || [])).slice().reverse();
+  const segByStart = new Map((entity.segments || []).map((s) => [s.start, s]));
   const removed = new Set();
   const list = document.createElement("div");
   const addRows = (from, to) => {
@@ -997,14 +1103,14 @@ function counterSections(entity, initial) {
       const row = document.createElement("div");
       row.className = "press-row";
       const when = document.createElement("span");
-      when.textContent = formatPress(at);
+      when.textContent = timer ? formatSegment(segByStart.get(at)) : formatPress(at);
       const strike = pageButton("✕", () => {
         if (removed.has(at)) removed.delete(at); else removed.add(at);
         row.classList.toggle("removed", removed.has(at));
         strike.textContent = removed.has(at) ? "↺" : "✕";
-        strike.title = removed.has(at) ? "Keep this press" : "Delete this press";
+        strike.title = removed.has(at) ? "Keep this " + noun : "Delete this " + noun;
       }, "press-delete");
-      strike.title = "Delete this press";
+      strike.title = "Delete this " + noun;
       row.append(when, strike);
       list.appendChild(row);
     }
@@ -1012,11 +1118,11 @@ function counterSections(entity, initial) {
   if (presses.length === 0) {
     const empty = document.createElement("p");
     empty.className = "assign-empty";
-    empty.textContent = "No presses yet.";
+    empty.textContent = timer ? "No segments yet." : "No presses yet.";
     list.appendChild(empty);
   }
   addRows(0, PRESS_LIST_LIMIT);
-  const section = editSection(fieldLabel("Presses (" + presses.length + ")"), list);
+  const section = editSection(fieldLabel((timer ? "Segments" : "Presses") + " (" + presses.length + ")"), list);
   if (presses.length > PRESS_LIST_LIMIT) {
     const more = pageButton("Show all " + presses.length, () => {
       more.remove();
@@ -1083,7 +1189,7 @@ function openEditPage(ref, { fresh = false } = {}) {
   const back = pageButton("←", () => history.back(), "edit-back");
   back.title = "Back without saving";
   const heading = document.createElement("h2");
-  heading.textContent = fresh ? "New item" : isNote ? "Edit note" : counter ? "Edit counter" : "Edit item";
+  heading.textContent = fresh ? "New item" : isNote ? "Edit note" : isTimer(entity) ? "Edit timer" : counter ? "Edit counter" : "Edit item";
   header.append(back, heading, pageButton("Save", saveAndLeave, "action-btn accent"));
 
   const body = document.createElement("div");
@@ -1246,7 +1352,11 @@ function saveDraft() {
     undos.push(editOp(ref, patchSnapshot(entity, patch)));
     ops.push(editOp(ref, patch));
   }
-  if (draft.removed.length > 0) {
+  if (draft.removed.length > 0 && isTimer(entity)) {
+    const gone = (entity.segments || []).filter((seg) => draft.removed.includes(seg.start));
+    ops.push(segmentOp(ref, "unsegment", { starts: draft.removed }));
+    undos.push(segmentOp(ref, "segment", { segs: structuredClone(gone) }));
+  } else if (draft.removed.length > 0) {
     ops.push(pressOp(ref, "unpress", draft.removed));
     undos.push(pressOp(ref, "press", draft.removed));
   }
@@ -2248,6 +2358,52 @@ function applyOp(list, op) {
       t.updated_at = op.now;
       break;
     }
+    // A timer's segments, at either level. Each is named by its start, so
+    // replaying an op is harmless. A start while one already runs (someone
+    // else pressed ▶ first) is dropped; a stop ends every open segment that
+    // began before it, so two phones can never leave two running.
+    case "timerStart": {
+      const t = findInList(list, op.id, op.parentId);
+      if (!t) break;
+      const segs = t.segments || (t.segments = []);
+      if (segs.some((x) => !x.end || x.start === op.at)) break;
+      segs.push({ start: op.at });
+      segs.sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
+      t.updated_at = op.now;
+      break;
+    }
+    case "timerStop": {
+      const t = findInList(list, op.id, op.parentId);
+      if (!t) break;
+      for (const x of t.segments || []) if (!x.end && x.start <= op.at) x.end = op.at;
+      t.updated_at = op.now;
+      break;
+    }
+    // Undo of a stop: the segment named by `start` runs again.
+    case "timerUnstop": {
+      const t = findInList(list, op.id, op.parentId);
+      const x = t && (t.segments || []).find((y) => y.start === op.start);
+      if (!x) break;
+      delete x.end;
+      t.updated_at = op.now;
+      break;
+    }
+    case "segment":
+    case "unsegment": {
+      const t = findInList(list, op.id, op.parentId);
+      if (!t) break;
+      let segs = t.segments || [];
+      if (op.type === "unsegment") {
+        const drop = new Set(op.starts);
+        segs = segs.filter((x) => !drop.has(x.start));
+      } else {
+        const have = new Set(segs.map((x) => x.start));
+        segs = segs.concat(op.segs.filter((x) => !have.has(x.start)));
+      }
+      t.segments = segs.sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
+      t.updated_at = op.now;
+      break;
+    }
     // Questions on an item's page (see "Questions on a page" below). Each
     // op names one thread by id, so two people asking at once, or Claude
     // answering while someone asks, never overwrite each other.
@@ -2590,6 +2746,7 @@ function newEntity(mode, text, now) {
   const base = { id: crypto.randomUUID(), text, created_at: now, updated_at: now };
   if (mode === "note") return { ...base, type: "note", bold: false };
   if (mode === "counter") return { ...base, type: "counter", presses: [], display: "count" };
+  if (mode === "timer") return { ...base, type: "timer", segments: [], display: "month" };
   return { ...base, done: false };
 }
 
@@ -2736,9 +2893,32 @@ function pressOp(ref, type, ats) {
   return { type, id: ref.id, parentId: ref.parentId || null, ats, now: new Date().toISOString() };
 }
 
+function segmentOp(ref, type, fields) {
+  return { type, id: ref.id, parentId: ref.parentId || null, ...fields, now: new Date().toISOString() };
+}
+
+// A timer's ▶ starts a segment and its ■ ends it, each with an Undo that
+// takes back exactly that step.
+function toggleTimer(ref) {
+  const entity = findEntity(ref);
+  if (!entity) return;
+  const at = new Date().toISOString();
+  const running = runningSegment(entity);
+  if (running) {
+    applyEdit(segmentOp(ref, "timerStop", { at }));
+    const mins = Math.round(segmentMinutes({ start: running.start, end: at }));
+    toast("Stopped · " + formatDuration(mins), { label: "Undo", onClick: () => applyEdit(segmentOp(ref, "timerUnstop", { start: running.start })) });
+  } else {
+    applyEdit(segmentOp(ref, "timerStart", { at }));
+    toast("Started", { label: "Undo", onClick: () => applyEdit(segmentOp(ref, "unsegment", { starts: [at] })) });
+  }
+}
+
 // One press of a counter's +. Mis-taps are easy, so it offers an Undo,
-// which takes back exactly that press.
+// which takes back exactly that press. A timer's button starts or stops it.
 function pressCounter(ref) {
+  const entity = findEntity(ref);
+  if (entity && isTimer(entity)) return toggleTimer(ref);
   const at = new Date().toISOString();
   applyEdit(pressOp(ref, "press", [at]));
   toast("Counted", { label: "Undo", onClick: () => applyEdit(pressOp(ref, "unpress", [at])) });
@@ -2777,7 +2957,8 @@ function duplicateWithUndo(ref) {
     copy.id = crypto.randomUUID();
     copy.created_at = now;
     copy.updated_at = now;
-    if (isCounter(copy)) copy.presses = [];
+    if (isTimer(copy)) copy.segments = [];
+    else if (isCounter(copy)) copy.presses = [];
     else if (copy.type !== "note") copy.done = false;
     delete copy.done_at;
     if (copy.children) copy.children = copy.children.map(fresh);
